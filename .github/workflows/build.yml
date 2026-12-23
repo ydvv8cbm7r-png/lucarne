@@ -29,7 +29,7 @@ jobs:
           LUCARNE_SELFTEST=1 LUCARNE_APERCUS="$RUNNER_TEMP/apercus" \
             build/Lucarne.app/Contents/MacOS/Lucarne > essai.log 2>&1 & pid=$!
           # Une photo de l'écran pendant l'essai : on y voit les fenêtres d'autorisation de macOS.
-          (sleep 5; screencapture -x "$RUNNER_TEMP/ecran.png" \
+          (sleep 10; screencapture -x "$RUNNER_TEMP/ecran.png" \
              && sips -Z 960 "$RUNNER_TEMP/ecran.png" --out "$RUNNER_TEMP/apercus/9-ecran.png" >/dev/null) &
           for _ in $(seq 1 120); do kill -0 $pid 2>/dev/null || break; sleep 0.5; done
           if kill -0 $pid 2>/dev/null; then
@@ -42,6 +42,9 @@ jobs:
           fi
           code=0; wait $pid || code=$?
           cat essai.log
+          # Les demandes d'autorisation vues par macOS pendant l'essai.
+          log show --last 2m --style compact --predicate 'subsystem == "com.apple.TCC"' 2>/dev/null \
+            | grep -E "AudioCapture|local\.lucarne" | cut -c1-260 | head -30 || true
           exit $code
       - name: Installation
         timeout-minutes: 5

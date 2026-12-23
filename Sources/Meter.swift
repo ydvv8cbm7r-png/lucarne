@@ -25,6 +25,8 @@ final class LevelMeter: ObservableObject {
     /// Images passées depuis le branchement sans rien entendre.
     private var deaf = 0
     private var retries = 0
+    /// Lecteur dont le vrai son a déjà été entendu : ses silences restent des silences.
+    private var proven: String?
 
     init() {
         var address = AudioObjectPropertyAddress(
@@ -96,11 +98,14 @@ final class LevelMeter: ObservableObject {
         if !connected && ticks % 60 == 1 { connect() }
         var target: [Float]
         if let reading = sound(), reading.quiet.isFinite {
+            proven = player
             target = reading.bars
             // Une écoute devenue muette se rebranche.
             if reading.quiet > 12 { disconnect() }
         } else {
-            target = Spectrum.imitation(at: ProcessInfo.processInfo.systemUptime)
+            target = listen && proven == player
+                ? [Float](repeating: 0, count: Spectrum.count)
+                : Spectrum.imitation(at: ProcessInfo.processInfo.systemUptime)
             // L'autorisation donnée après le branchement n'est pas toujours prise en
             // compte : au bout de 10 s sans rien, on rebranche, trois fois au plus.
             if connected && !pending {
