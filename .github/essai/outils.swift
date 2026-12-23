@@ -89,6 +89,9 @@ case "annonce":
                    "Album": arguments.count > 3 ? arguments[3] : ""],
         deliverImmediately: true)
 
+case "mouvement":
+    print(NSWorkspace.shared.accessibilityDisplayShouldReduceMotion ? "réduit" : "complet")
+
 case "arret":
     DistributedNotificationCenter.default().postNotificationName(
         Notification.Name("com.apple.Music.playerInfo"), object: nil,

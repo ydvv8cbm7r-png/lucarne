@@ -18,6 +18,12 @@ jobs:
         shell: bash
         run: |
           xcrun swiftc -swift-version 5 .github/essai/outils.swift -o outils
+          # Les Mac de GitHub peuvent avoir « Réduire les animations » : le film ne montrerait
+          # alors que la version sobre.
+          echo "::notice::Animations de la machine, au départ : $(./outils mouvement)"
+          defaults write com.apple.universalaccess reduceMotion -bool false || true
+          sleep 2
+          echo "::notice::Animations pour le film : $(./outils mouvement)"
           # Un fond clair derrière l'encoche : sur le fond noir de la machine, rien ne se verrait.
           mkdir -p Fond.app/Contents/MacOS
           cp outils Fond.app/Contents/MacOS/Fond
