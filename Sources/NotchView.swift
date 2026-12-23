@@ -405,6 +405,8 @@ private struct BigCover: View {
                     .transition(.opacity)
             }
         }
+        // Ronde sous le vinyle, pour que la lumière suive la forme du disque.
+        .clipShape(RoundedRectangle(cornerRadius: model.coverStyle == .vinyl ? 31 : 12))
         .blur(radius: 15)
         .saturation(1.4)
         .offset(y: 7)
