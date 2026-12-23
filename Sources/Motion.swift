@@ -86,7 +86,8 @@ struct Reveal: ViewModifier {
             .opacity(shown ? 1 : 0)
             .offset(y: waiting ? -8 : 0)
             .onAppear {
-                withAnimation(Springs.content.delay(0.06 + 0.04 * Double(order))) { shown = true }
+                // Court : au-delà, le panneau s'ouvrait en grand rectangle noir encore vide.
+                withAnimation(Springs.content.delay(0.02 * Double(order))) { shown = true }
             }
     }
 }
