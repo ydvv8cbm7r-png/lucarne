@@ -14,7 +14,8 @@ func spaces() -> String {
     return list.map { display in
         let id = display["Display Identifier"] as? String ?? "?"
         let current = display["Current Space"] as? [String: Any]
-        return "\(id) type=\(current?["type"] ?? "?")"
+        let all = (display["Spaces"] as? [[String: Any]] ?? []).map { "\($0["type"] ?? "?")" }
+        return "\(id) type=\(current?["type"] ?? "?") tous=\(all)"
     }.joined(separator: " | ")
 }
 
@@ -30,6 +31,7 @@ func report() {
     for w in list {
         var rect = CGRect.zero
         if let b = w[kCGWindowBounds as String] { rect = CGRect(dictionaryRepresentation: b as! CFDictionary) ?? .zero }
+        if rect.width < 100 { continue }
         print("  \(w[kCGWindowOwnerName as String] ?? "?") couche \(w[kCGWindowLayer as String] ?? "?") alpha \(w[kCGWindowAlpha as String] ?? "?") \(rect)")
     }
 }

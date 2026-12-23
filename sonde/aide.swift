@@ -1,7 +1,7 @@
 // Aide pour la sonde : une app ordinaire avec une fenêtre dans l'état demandé.
 import AppKit
 
-final class Delegate: NSObject, NSApplicationDelegate {
+final class Delegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
     var window: NSWindow!
     func applicationDidFinishLaunching(_ note: Notification) {
         let mode = CommandLine.arguments.dropFirst().first ?? "bureau"
@@ -11,8 +11,10 @@ final class Delegate: NSObject, NSApplicationDelegate {
                           styleMask: style, backing: .buffered, defer: false)
         window.backgroundColor = .systemBlue
         window.collectionBehavior = [.fullScreenPrimary]
+        window.delegate = self
         window.makeKeyAndOrderFront(nil)
         NSApp.activate(ignoringOtherApps: true)
+        Timer.scheduledTimer(withTimeInterval: 1, repeats: true) { _ in self.say("état") }
         switch mode {
         case "agrandie": window.setFrame(screen.visibleFrame, display: true)
         case "sansbord":
@@ -23,6 +25,17 @@ final class Delegate: NSObject, NSApplicationDelegate {
         default: break
         }
     }
+
+    func say(_ what: String) {
+        let line = "AIDE \(what) : plein=\(window.styleMask.contains(.fullScreen)) surLeBureauActif=\(window.isOnActiveSpace) actif=\(NSApp.isActive) cadre=\(window.frame)\n"
+        let url = URL(fileURLWithPath: "/tmp/aide.log")
+        let old = (try? String(contentsOf: url, encoding: .utf8)) ?? ""
+        try? (old + line).write(to: url, atomically: true, encoding: .utf8)
+    }
+    func windowWillEnterFullScreen(_ note: Notification) { say("entre") }
+    func windowDidEnterFullScreen(_ note: Notification) { say("entré") }
+    func windowDidExitFullScreen(_ note: Notification) { say("sorti") }
+    func windowDidFailToEnterFullScreen(_ window: NSWindow) { say("échec") }
 }
 let app = NSApplication.shared
 app.setActivationPolicy(.regular)

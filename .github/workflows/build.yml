@@ -27,16 +27,20 @@ jobs:
           </dict></plist>
           PLIST
           codesign --force --sign - Aide.app
+          photo() {
+            screencapture -x "$1.png"; sips -Z 480 "$1.png" >/dev/null
+            echo "IMAGE $1"; base64 -i "$1.png" | fold -w 200; echo FIN
+          }
           essai() {
-            open -n Aide.app --args "$1"; sleep 7
+            rm -f /tmp/aide.log
+            open -n Aide.app --args "$1"; sleep 6
+            photo "$2-avant"
             echo "=== $2"; ./sonde
-            screencapture -x "$2.png"; sips -Z 480 "$2.png" >/dev/null
-            echo "IMAGE $2"; base64 -i "$2.png" | fold -w 200; echo FIN
+            sleep 3; echo "=== $2 (3 s plus tard)"; ./sonde
+            cat /tmp/aide.log | tail -8
             pkill -x Aide; sleep 4
           }
-          essai bureau bureau
-          essai agrandie agrandie
-          essai sansbord sansbord
           essai plein plein
-          defaults write com.apple.dock autohide -bool true; killall Dock; sleep 3
-          essai agrandie agrandie-dock-masque
+          open -a TextEdit; sleep 3; osascript -e 'tell application "TextEdit" to make new document' || true; sleep 2
+          echo "=== textedit-plein"; osascript -e 'tell application "System Events" to keystroke "f" using {command down, control down}' && echo "raccourci envoyé" || echo "raccourci refusé"
+          sleep 5; photo textedit; ./sonde
