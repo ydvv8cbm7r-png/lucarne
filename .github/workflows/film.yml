@@ -45,12 +45,18 @@ jobs:
           haut="$(( milieu - 340 )),0,680,272"
           ./outils souris 100 600
           sleep 1
-          screencapture -v -V 14 -x "$RUNNER_TEMP/film.mov" & film=$!
+          screencapture -v -V 9 -x "$RUNNER_TEMP/film.mov" & film=$!
           sleep 1.5
           ./outils souris "$milieu" 8      # ouvre, avec la musique
           sleep 2.5
-          ./outils souris 100 600          # referme : il ne doit rester que les ailes
-          sleep 1.5
+          ./outils souris 100 600          # referme
+          sleep 2
+          ./outils souris "$milieu" 8
+          sleep 0.5
+          ./outils souris 100 600          # aller-retour rapide
+          wait $film || true
+          # Les photos, film terminé : prises pendant l'enregistrement, elles le bloquaient.
+          sleep 1
           screencapture -x -R "$haut" "$RUNNER_TEMP/referme-musique.png"
           ./outils arret
           sleep 1.5
@@ -60,7 +66,6 @@ jobs:
           ./outils souris 100 600          # referme : il ne doit rien rester
           sleep 2
           screencapture -x -R "$haut" "$RUNNER_TEMP/apres.png"
-          wait $film || true
           kill $pid || true
           pkill -x Fond || true
           ./outils planche "$RUNNER_TEMP/film.mov" "$RUNNER_TEMP/planche.png"
