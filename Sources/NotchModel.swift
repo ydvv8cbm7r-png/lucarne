@@ -12,7 +12,9 @@ final class NotchModel: ObservableObject {
 
     // MARK: Réglages (enregistrés dès qu'ils changent)
 
-    @Published var showMusic = true { didSet { defaults.set(!showMusic, forKey: "noMusic"); update() } }
+    @Published var showMusic = true {
+        didSet { defaults.set(!showMusic, forKey: "noMusic"); loadCover(); update() }
+    }
     @Published var musicWings = true { didSet { defaults.set(!musicWings, forKey: "noMusicWings"); update() } }
     @Published var showFiles = true { didSet { defaults.set(!showFiles, forKey: "noFiles") } }
     @Published var showAgenda = true { didSet { defaults.set(!showAgenda, forKey: "noAgenda") } }
@@ -26,6 +28,14 @@ final class NotchModel: ObservableObject {
     @Published var showLevels = true { didSet { defaults.set(!showLevels, forKey: "noLevels") } }
     @Published var openOnHover = true { didSet { defaults.set(!openOnHover, forKey: "openOnClick") } }
     @Published var showDock = true { didSet { defaults.set(!showDock, forKey: "noDock"); dockChanged() } }
+    /// La pochette de l'album, et la couleur qu'on en tire.
+    @Published var showCover = true { didSet { defaults.set(!showCover, forKey: "noCover"); loadCover() } }
+    /// Chercher la pochette chez Apple quand Musique ne la donne pas.
+    @Published var onlineCover = true {
+        didSet { defaults.set(!onlineCover, forKey: "noOnlineCover") }
+    }
+    /// Barres au rythme du vrai son (sinon simple animation).
+    @Published var followSound = true { didSet { defaults.set(!followSound, forKey: "noSound"); update() } }
     @Published private(set) var openAtLogin = false
 
     // MARK: État affiché
@@ -36,6 +46,10 @@ final class NotchModel: ObservableObject {
     @Published private(set) var state = NotchState.closed
     @Published private(set) var activity: Activity? = nil
     @Published private(set) var track: NowPlaying? = nil
+    @Published private(set) var cover: NSImage? = nil
+    @Published private(set) var tint = Palette.neutral
+    /// Musique a refusé à Lucarne la lecture de la pochette.
+    @Published private(set) var musicRefused = false
     @Published private(set) var battery: BatteryState? = nil
     @Published private(set) var shelf: [URL] = []
     @Published private(set) var event: NextEvent? = nil
@@ -48,6 +62,7 @@ final class NotchModel: ObservableObject {
         didSet { if mirrorOn { camera.start() } else { camera.stop() } }
     }
 
+    let meter = LevelMeter()
     let camera = CameraMirror()
     let thumbnails = Thumbnails()
 
@@ -65,6 +80,9 @@ final class NotchModel: ObservableObject {
     private let volume = VolumeWatcher()
     private let power = BatteryWatcher()
     private let agenda = Agenda()
+    private let artwork = ArtworkLoader()
+    private var coverKey: String?
+    private var coverTask: Task<Void, Never>?
 
     init() {
         showMusic = !defaults.bool(forKey: "noMusic")
@@ -76,6 +94,9 @@ final class NotchModel: ObservableObject {
         showLevels = !defaults.bool(forKey: "noLevels")
         openOnHover = !defaults.bool(forKey: "openOnClick")
         showDock = !defaults.bool(forKey: "noDock")
+        showCover = !defaults.bool(forKey: "noCover")
+        onlineCover = !defaults.bool(forKey: "noOnlineCover")
+        followSound = !defaults.bool(forKey: "noSound")
         shelf = (defaults.stringArray(forKey: "shelf") ?? [])
             .filter { FileManager.default.fileExists(atPath: $0) }
             .map { URL(fileURLWithPath: $0) }
@@ -90,9 +111,15 @@ final class NotchModel: ObservableObject {
             self?.showLevel(LevelNotice(kind: .volume, value: value))
         }
         volume.start()
+        meter.volume = { [weak self] in self?.volume.current ?? 1 }
         power.changed = { [weak self] found in self?.batteryChanged(found) }
         power.start()
         refresh()
+        // Musique joue peut-être déjà : on n'attend pas le morceau suivant.
+        Task { [weak self] in
+            guard let found = await self?.artwork.currentTrack(), self?.track == nil else { return }
+            self?.musicChanged(found, found.source)
+        }
     }
 
     /// Relit ce qui a pu changer, pour la fenêtre des réglages.
@@ -117,8 +144,12 @@ final class NotchModel: ObservableObject {
     }
 
     private func update() {
-        let playing = showMusic && musicWings && track?.playing == true
-        let next = NotchRules.activity(level: level, charge: charge, musicPlaying: playing)
+        let playing = showMusic && track?.playing == true
+        // Les barres ne tournent que si on peut les voir.
+        let heard = playing && (musicWings || isOpen)
+        meter.run(heard ? (track?.source == "Spotify" ? "com.spotify.client" : "com.apple.Music") : nil,
+                  listen: followSound)
+        let next = NotchRules.activity(level: level, charge: charge, musicPlaying: playing && musicWings)
         if next != activity { activity = next }
         let wanted = NotchRules.state(open: isOpen, activity: next)
         if wanted != state {
@@ -161,7 +192,36 @@ final class NotchModel: ObservableObject {
 
     private func musicChanged(_ found: NowPlaying?, _ source: String) {
         track = NowPlaying.merge(current: track, new: found, source: source)
+        loadCover()
         update()
+    }
+
+    /// Va chercher la pochette quand le morceau change. L'ancienne reste affichée
+    /// en attendant la nouvelle, pour éviter un clignotement.
+    private func loadCover() {
+        guard showMusic, showCover, let track = track else {
+            coverTask?.cancel()
+            coverKey = nil
+            setCover(nil)
+            return
+        }
+        let key = ArtworkLoader.key(track)
+        guard key != coverKey else { return }
+        coverKey = key
+        coverTask?.cancel()
+        coverTask = Task { [weak self] in
+            guard let self = self else { return }
+            let found = await self.artwork.load(track, online: self.onlineCover)
+            guard !Task.isCancelled, self.coverKey == key else { return }
+            self.musicRefused = self.artwork.refused
+            if found == nil { self.coverKey = nil }   // on réessaiera à la prochaine annonce
+            self.setCover(found)
+        }
+    }
+
+    func setCover(_ found: ArtworkLoader.Found?) {
+        cover = found?.image
+        tint = found?.tint ?? Palette.neutral
     }
 
     func press(_ key: MediaKey) {

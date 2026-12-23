@@ -7,11 +7,13 @@
   <key>CFBundleExecutable</key><string>Lucarne</string>
   <key>CFBundleIconFile</key><string>AppIcon</string>
   <key>CFBundlePackageType</key><string>APPL</string>
-  <key>CFBundleShortVersionString</key><string>0.1.0</string>
-  <key>CFBundleVersion</key><string>1</string>
+  <key>CFBundleShortVersionString</key><string>0.2.0</string>
+  <key>CFBundleVersion</key><string>2</string>
   <key>LSMinimumSystemVersion</key><string>14.0</string>
   <key>LSApplicationCategoryType</key><string>public.app-category.utilities</string>
   <key>NSHighResolutionCapable</key><true/>
+  <key>NSAppleEventsUsageDescription</key><string>Lucarne demande à Musique la pochette du morceau en cours, pour l'afficher dans l'encoche.</string>
+  <key>NSAudioCaptureUsageDescription</key><string>Lucarne écoute le son de Musique pour faire bouger les barres au rythme. Rien n'est enregistré ni envoyé.</string>
   <key>NSCameraUsageDescription</key><string>Lucarne affiche la caméra comme un miroir, seulement quand tu l'ouvres.</string>
   <key>NSCalendarsFullAccessUsageDescription</key><string>Lucarne affiche ton prochain rendez-vous dans l'encoche. Rien n'est modifié ni envoyé.</string>
 </dict>

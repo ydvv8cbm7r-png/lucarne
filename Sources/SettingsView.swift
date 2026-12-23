@@ -27,10 +27,26 @@ struct SettingsView: View {
             .padding(.top, 14)
 
             Form {
-                Section("Dans l'encoche") {
+                Section("Musique") {
                     Toggle("Musique", isOn: $model.showMusic)
                     Toggle("Animation autour de l'encoche pendant la musique", isOn: $model.musicWings)
                         .disabled(!model.showMusic)
+                    Toggle("Pochette de l'album et ses couleurs", isOn: $model.showCover)
+                        .disabled(!model.showMusic)
+                    Toggle("Chercher la pochette chez Apple si Musique ne la donne pas", isOn: $model.onlineCover)
+                        .disabled(!model.showMusic || !model.showCover)
+                    Toggle("Barres au rythme du son", isOn: $model.followSound)
+                        .disabled(!model.showMusic)
+                    LabeledContent("Pochette ou rythme absents ?") {
+                        Button("Automatisation") { model.openPrivacySettings("Automation") }
+                        Button("Son du système") { model.openPrivacySettings("ScreenCapture") }
+                    }
+                    if model.musicRefused {
+                        Text("Lucarne n'est pas autorisée à lire Musique.")
+                            .font(.system(size: 11)).foregroundStyle(.orange)
+                    }
+                }
+                Section("Dans l'encoche") {
                     Toggle("Fichiers et AirDrop", isOn: $model.showFiles)
                     Toggle("Prochain rendez-vous", isOn: $model.showAgenda)
                     Toggle("Miroir (caméra)", isOn: $model.showMirror)
@@ -57,7 +73,7 @@ struct SettingsView: View {
             .padding(.horizontal, 20)
             .padding(.bottom, 14)
         }
-        .frame(width: 440, height: 620)
+        .frame(width: 440, height: 720)
         .environment(\.locale, Locale(identifier: "fr_FR"))
     }
 }

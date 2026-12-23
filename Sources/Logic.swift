@@ -12,7 +12,7 @@ struct NotchGeometry: Equatable {
 
     static let virtualWidth: CGFloat = 190
     static let wing: CGFloat = 46                            // débord d'une activité, de chaque côté
-    static let openArea = CGSize(width: 580, height: 176)    // panneau ouvert, sous l'encoche
+    static let openArea = CGSize(width: 600, height: 176)    // panneau ouvert, sous l'encoche
 
     static func make(screen: CGRect, safeTop: CGFloat, leftArea: CGFloat?, rightArea: CGFloat?,
                      menuBar: CGFloat) -> NotchGeometry {
@@ -88,6 +88,7 @@ enum NotchRules {
 struct NowPlaying: Equatable {
     var title: String
     var artist: String
+    var album: String = ""
     var playing: Bool
     var source: String
 
@@ -99,6 +100,7 @@ struct NowPlaying: Equatable {
         guard let state = info["Player State"] as? String, state != "Stopped",
               let title = info["Name"] as? String else { return nil }
         return NowPlaying(title: title, artist: info["Artist"] as? String ?? "",
+                          album: info["Album"] as? String ?? "",
                           playing: state == "Playing", source: source)
     }
 

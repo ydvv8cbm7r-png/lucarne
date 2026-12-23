@@ -1,5 +1,6 @@
 import AppKit
 import ApplicationServices
+@preconcurrency import AVFoundation
 import CoreServices
 import SwiftUI
 
@@ -20,6 +21,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
     private var window: NSWindow?      // les réglages, créés à la première ouverture
     private var testStep = 0
     private var failures = 0
+    private var player: Process?      // essai : un son joué par le Mac
+    private var listener: AnyObject?  // essai : l'écoute de ce son
 
     private var testing: Bool { ProcessInfo.processInfo.environment["LUCARNE_SELFTEST"] != nil }
 
@@ -186,6 +189,73 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
         try? data.write(to: URL(fileURLWithPath: folder).appendingPathComponent(name + ".png"))
     }
 
+    /// Une pochette inventée pour l'essai : orange, un disque jaune.
+    private func testCover() -> NSImage {
+        NSImage(size: NSSize(width: 200, height: 200), flipped: false) { rect in
+            NSColor(srgbRed: 0.93, green: 0.36, blue: 0.12, alpha: 1).setFill()
+            rect.fill()
+            NSColor(srgbRed: 0.99, green: 0.78, blue: 0.2, alpha: 1).setFill()
+            NSBezierPath(ovalIn: rect.insetBy(dx: 55, dy: 55)).fill()
+            return true
+        }
+    }
+
+    /// La recherche chez Apple, avec un morceau connu. Pour information : elle dépend du réseau.
+    private func tryStore() {
+        Task {
+            let known = NowPlaying(title: "Get Lucky", artist: "Daft Punk", album: "Random Access Memories",
+                                   playing: true, source: "Musique")
+            if let image = await ArtworkLoader.fromStore(known), let found = ArtworkLoader.Found(image) {
+                print("SONDE info pochette en ligne : \(Int(found.image.size.width))×\(Int(found.image.size.height)), \(found.tint)")
+            } else {
+                print("SONDE info pochette en ligne : introuvable")
+            }
+        }
+    }
+
+    /// Joue un son de 8 secondes, pour vérifier ensuite que l'écoute se branche.
+    private func trySound() {
+        let url = FileManager.default.temporaryDirectory.appendingPathComponent("lucarne-son.wav")
+        do {
+            let format = AVAudioFormat(standardFormatWithSampleRate: 48_000, channels: 1)!
+            let frames = AVAudioFrameCount(48_000 * 8)
+            let buffer = AVAudioPCMBuffer(pcmFormat: format, frameCapacity: frames)!
+            buffer.frameLength = frames
+            for i in 0..<Int(frames) {
+                buffer.floatChannelData![0][i] = 0.3 * sin(2 * Float.pi * 440 * Float(i) / 48_000)
+            }
+            try AVAudioFile(forWriting: url, settings: format.settings).write(from: buffer)
+            let process = Process()
+            process.executableURL = URL(fileURLWithPath: "/usr/bin/afplay")
+            process.arguments = [url.path]
+            try process.run()
+            player = process
+        } catch {
+            print("SONDE info écoute : son impossible à jouer, \(error.localizedDescription)")
+        }
+    }
+
+    /// Pour information : sans autorisation (le Mac d'essai n'en donne pas), le son reste muet.
+    private func tapSound() {
+        guard #available(macOS 14.2, *), let player = player,
+              let object = MusicTap.process(pid: player.processIdentifier) else {
+            print("SONDE info écoute : le son d'essai n'apparaît pas côté audio")
+            return
+        }
+        let tap = MusicTap()
+        listener = tap
+        tap.start([object]) { ok in print("SONDE info écoute : branchement \(ok ? "réussi" : "refusé")") }
+    }
+
+    private func endSound() {
+        if #available(macOS 14.2, *), let tap = listener as? MusicTap {
+            let reading = tap.read()
+            print("SONDE info écoute : \(tap.blocks) paquets, son entendu : \(reading.quiet.isFinite), barres \(reading.bars)")
+            tap.stop()
+        }
+        player?.terminate()
+    }
+
     @objc private func selfTest() {
         if testStep == 0 { setvbuf(stdout, nil, _IONBF, 0) }  // lisible même si l'essai bloque
         testStep += 1
@@ -194,7 +264,11 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
         switch testStep {
         case 1:
             model.showMusic = true; model.musicWings = true; model.showFiles = true
-            model.showLevels = true
+            model.showLevels = true; model.showCover = true; model.followSound = true
+            model.onlineCover = false          // pas de réseau pour le faux morceau
+            model.meter.volume = { 0.8 }       // quel que soit le volume du Mac d'essai
+            trySound()
+            tryStore()
             model.clearShelf()
             let screen = model.geometry
             let kind = screen.real ? "réelle" : "simulée"
@@ -220,55 +294,64 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
             check("fichier posé une seule fois", model.shelf.count == 1
                   && model.shelf.first?.lastPathComponent == "lucarne-essai.txt")
             post(NowPlaying.musicNotice, ["Player State": "Playing", "Name": "Morceau d'essai",
-                                          "Artist": "Lucarne"])
+                                          "Artist": "Lucarne", "Album": "Essais"])
         case 3:
             check("titre reçu", model.track?.title == "Morceau d'essai", model.track?.title ?? "rien")
-            snapshot(notch.content, "1-ouverte")
-            click(CGPoint(x: 370, y: 36))  // le bouton « Vider »
+            if let found = ArtworkLoader.Found(testCover()) { model.setCover(found) }
+            tapSound()
         case 4:
+            check("couleur tirée de la pochette", model.cover != nil && model.tint.r > model.tint.b,
+                  "\(model.tint)")
+            check("barres en mouvement", (model.meter.bars.max() ?? 0) > 0.05, "\(model.meter.bars)")
+            snapshot(notch.content, "1-ouverte")
+            click(CGPoint(x: 395, y: 36))  // le bouton « Vider »
+        case 5:
             check("le bouton « Vider » répond au clic", model.shelf.isEmpty, "(\(model.shelf.count) fichier)")
             model.setOpen(false)
-        case 5:
+        case 6:
+            endSound()
             checkSize("encoche avec musique", model.geometry.activitySize)
             check("musique à côté de l'encoche", model.activity == .music)
             snapshot(notch.content, "2-musique")
             post(LevelNotice.name, ["kind": "keyboard", "value": 0.4])
-        case 6:
+        case 7:
             check("liaison Rebord", model.activity == .level(LevelNotice(kind: .keyboard, value: 0.4)))
             snapshot(notch.content, "3-reglage")
-        case 7, 8:
+        case 8, 9:
             break  // le réglage s'efface au bout de 1,6 s
-        case 9:
+        case 10:
             check("retour à la musique", model.activity == .music)
             post(NowPlaying.musicNotice, ["Player State": "Stopped"])
-        case 10:
+        case 11:
             check("lecture arrêtée", model.activity == nil && model.track == nil)
+            check("barres à plat et pochette retirée",
+                  model.meter.bars.allSatisfy { $0 == 0 } && model.cover == nil)
             checkSize("encoche refermée", model.geometry.closedSize)
             _ = applicationShouldHandleReopen(NSApp, hasVisibleWindows: false)  // comme un clic dans le Dock
-        case 11:
+        case 12:
             let size = window?.frame.size ?? .zero
             check("réglages affichés", window?.isVisible == true, "(\(Int(size.width))×\(Int(size.height)))")
             check("icône dans le Dock", NSApp.activationPolicy() == .regular)
             snapshot(window?.contentView, "4-reglages")
             window?.performClose(nil)
             model.showDock = false
-        case 12:
+        case 13:
             check("sans icône dans le Dock", NSApp.activationPolicy() == .accessory)
             check("réglages fermés", window?.isVisible == false)
             model.showDock = true
             // La souris tout en haut de l'écran, sur l'encoche : le cas le plus courant.
             CGWarpMouseCursorPosition(CGPoint(x: model.geometry.screen.midX, y: 0))
-        case 13:
+        case 14:
             let mouse = NSEvent.mouseLocation
             print("SONDE souris à \(Int(mouse.x)), \(Int(mouse.y)) ; ouverte d'elle-même : \(model.isOpen)")
             notch.followsPointer = true
             if !model.isOpen { notch.hover() }
-        case 14:
+        case 15:
             check("s'ouvre quand la souris est sur l'encoche", model.isOpen && model.state == .open)
             CGWarpMouseCursorPosition(CGPoint(x: model.geometry.screen.midX, y: model.geometry.screen.height / 2))
-        case 15:
-            break  // le temps de constater que la souris est partie
         case 16:
+            break  // le temps de constater que la souris est partie
+        case 17:
             check("se referme quand la souris s'éloigne", !model.isOpen && model.state == .closed)
             checkSize("encoche refermée après le survol", model.geometry.closedSize)
             notch.followsPointer = false

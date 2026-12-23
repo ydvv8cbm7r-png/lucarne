@@ -25,11 +25,12 @@ touch "$DEST/Lucarne.app"  # pour que le Finder relise l'icône
 # L'app doit être en place, sinon macOS ne la retrouve pas et n'efface rien.
 LSREGISTER=/System/Library/Frameworks/CoreServices.framework/Frameworks/LaunchServices.framework/Support/lsregister
 "$LSREGISTER" -f "$DEST/Lucarne.app" >/dev/null 2>&1 || true
-for service in Accessibility Camera Calendar; do
+for service in Accessibility Camera Calendar AppleEvents AudioCapture; do
   if ! tccutil reset "$service" local.lucarne.app >/dev/null 2>&1; then
     echo "Attention : l'ancienne autorisation « $service » n'a pas pu être effacée."
   fi
 done
 open "$DEST/Lucarne.app"
-echo "Installé dans $DEST. Passe la souris sur l'encoche pour ouvrir Lucarne."
+VERSION="$(plutil -extract CFBundleShortVersionString raw -o - Info.plist)"
+echo "Lucarne $VERSION installée dans $DEST. Passe la souris sur l'encoche pour l'ouvrir."
 echo "Les réglages s'ouvrent depuis le Dock ou l'icône dans la barre des menus."

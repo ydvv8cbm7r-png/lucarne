@@ -30,8 +30,10 @@ struct NotchShape: Shape {
 }
 
 private let secondary = Color.white.opacity(0.6)
-private let accent = LinearGradient(colors: [Color(red: 0.55, green: 0.5, blue: 1), Color(red: 0.3, green: 0.7, blue: 1)],
-                                    startPoint: .topLeading, endPoint: .bottomTrailing)
+
+private extension Color {
+    init(_ color: RGB) { self.init(.sRGB, red: color.r, green: color.g, blue: color.b) }
+}
 
 struct NotchView: View {
     @ObservedObject var model: NotchModel
@@ -94,10 +96,7 @@ struct ActivityStrip: View {
                 .font(.system(size: 13, weight: .semibold))
                 .foregroundStyle(battery.plugged ? Color.green : Color.white)
         case .music?:
-            Image(systemName: "music.note")
-                .font(.system(size: 11, weight: .bold))
-                .frame(width: 20, height: 20)
-                .background(RoundedRectangle(cornerRadius: 5).fill(accent))
+            Cover(image: model.cover, tint: model.tint, size: 22)
         case .none:
             EmptyView()
         }
@@ -116,25 +115,58 @@ struct ActivityStrip: View {
                 .font(.system(size: 11, weight: .semibold)).monospacedDigit()
                 .fixedSize()
         case .music?:
-            MusicBars()
+            SoundBars(meter: model.meter, tint: model.tint)
         case .none:
             EmptyView()
         }
     }
 }
 
-struct MusicBars: View {
+/// La pochette, ou une note de musique sur la couleur du moment.
+struct Cover: View {
+    let image: NSImage?
+    let tint: RGB
+    let size: CGFloat
+
     var body: some View {
-        TimelineView(.animation(minimumInterval: 1.0 / 15)) { timeline in
-            let time = timeline.date.timeIntervalSinceReferenceDate
-            HStack(alignment: .center, spacing: 2) {
-                ForEach(0..<4, id: \.self) { bar in
-                    Capsule().fill(accent)
-                        .frame(width: 3, height: 4 + 10 * CGFloat(abs(sin(time * (2.4 + Double(bar) * 0.8) + Double(bar)))))
-                }
+        ZStack {
+            if let image = image {
+                Image(nsImage: image)
+                    .resizable()
+                    .interpolation(.high)
+                    .scaledToFill()
+                    .frame(width: size, height: size)
+                    .id(ObjectIdentifier(image))
+                    .transition(.opacity.combined(with: .scale(scale: 1.15)))
+            } else {
+                LinearGradient(colors: [Color(tint.lighter(0.25)), Color(tint)],
+                               startPoint: .topLeading, endPoint: .bottomTrailing)
+                Image(systemName: "music.note").font(.system(size: size * 0.45, weight: .bold))
             }
-            .frame(height: 16)
         }
+        .frame(width: size, height: size)
+        .clipShape(RoundedRectangle(cornerRadius: size * 0.22, style: .continuous))
+        .animation(.easeInOut(duration: 0.4), value: image.map { ObjectIdentifier($0) })
+    }
+}
+
+/// Les barres qui suivent la musique, aux couleurs de la pochette.
+struct SoundBars: View {
+    @ObservedObject var meter: LevelMeter
+    let tint: RGB
+    var height: CGFloat = 16
+    var width: CGFloat = 2.5
+
+    var body: some View {
+        HStack(alignment: .center, spacing: 2) {
+            ForEach(meter.bars.indices, id: \.self) { bar in
+                Capsule()
+                    .fill(LinearGradient(colors: [Color(tint.lighter(0.4)), Color(tint)],
+                                         startPoint: .top, endPoint: .bottom))
+                    .frame(width: width, height: max(width, height * CGFloat(meter.bars[bar])))
+            }
+        }
+        .frame(height: height)
     }
 }
 
@@ -148,7 +180,7 @@ struct OpenPanel: View {
             header
             HStack(spacing: 10) {
                 if model.showMusic {
-                    MusicCard(model: model).frame(width: 190)
+                    MusicCard(model: model).frame(width: 216)
                 }
                 if model.mirrorOn {
                     MirrorCard(camera: model.camera, model: model)
@@ -202,10 +234,16 @@ struct OpenPanel: View {
 }
 
 private extension View {
-    func card() -> some View {
-        padding(10)
+    /// Une carte du panneau ; avec une couleur, elle s'en teinte depuis le coin.
+    func card(tint: RGB? = nil) -> some View {
+        let plain = Color.white.opacity(0.09)
+        let top: Color = tint.map { Color($0).opacity(0.34) } ?? plain
+        let bottom: Color = tint.map { Color($0).opacity(0.08) } ?? plain
+        let fill = LinearGradient(colors: [top, bottom], startPoint: .topLeading, endPoint: .bottomTrailing)
+        return padding(10)
             .frame(maxWidth: .infinity, maxHeight: .infinity)
-            .background(RoundedRectangle(cornerRadius: 14, style: .continuous).fill(Color.white.opacity(0.09)))
+            .background(RoundedRectangle(cornerRadius: 14, style: .continuous).fill(fill))
+            .animation(.easeInOut(duration: 0.5), value: tint)
     }
 }
 
@@ -214,14 +252,17 @@ private struct RoundButton: View {
     let symbol: String
     let help: String
     var size: CGFloat = 28
+    var tint: RGB? = nil
     let action: () -> Void
 
     var body: some View {
-        Button(action: action) {
+        let fill: Color = tint.map { Color($0) } ?? Color.white.opacity(0.13)
+        return Button(action: action) {
             Image(systemName: symbol)
                 .font(.system(size: size * 0.42, weight: .semibold))
                 .frame(width: size, height: size)
-                .background(Circle().fill(Color.white.opacity(0.13)))
+                .foregroundStyle(tint == nil ? Color.white : Color.black)
+                .background(Circle().fill(fill))
                 .contentShape(Circle())
         }
         .buttonStyle(.plain)
@@ -252,18 +293,20 @@ struct MusicCard: View {
     @ObservedObject var model: NotchModel
 
     var body: some View {
-        VStack(spacing: 6) {
-            HStack(spacing: 8) {
-                Image(systemName: "music.note")
-                    .font(.system(size: 18, weight: .bold))
-                    .frame(width: 40, height: 40)
-                    .background(RoundedRectangle(cornerRadius: 9, style: .continuous).fill(accent))
+        VStack(spacing: 8) {
+            HStack(alignment: .top, spacing: 10) {
+                BigCover(model: model, meter: model.meter)
                 VStack(alignment: .leading, spacing: 2) {
                     Text(model.track?.title ?? "Aucun morceau")
                         .font(.system(size: 12, weight: .semibold)).lineLimit(2)
                     Text(subtitle)
-                        .font(.system(size: 10)).foregroundStyle(secondary).lineLimit(2)
+                        .font(.system(size: 10)).foregroundStyle(secondary).lineLimit(1)
+                    Spacer(minLength: 2)
+                    if model.track != nil {
+                        SoundBars(meter: model.meter, tint: model.tint, height: 18, width: 3)
+                    }
                 }
+                .frame(height: 68, alignment: .top)
                 Spacer(minLength: 0)
             }
             Spacer(minLength: 0)
@@ -271,7 +314,8 @@ struct MusicCard: View {
                 HStack(spacing: 14) {
                     RoundButton(symbol: "backward.fill", help: "Précédent") { model.press(.previous) }
                     RoundButton(symbol: model.track?.playing == true ? "pause.fill" : "play.fill",
-                                help: "Lecture ou pause", size: 36) { model.press(.playPause) }
+                                help: "Lecture ou pause", size: 36,
+                                tint: model.track == nil ? nil : model.tint) { model.press(.playPause) }
                     RoundButton(symbol: "forward.fill", help: "Suivant") { model.press(.next) }
                 }
             } else {
@@ -280,12 +324,27 @@ struct MusicCard: View {
                     .font(.system(size: 9)).foregroundStyle(secondary)
             }
         }
-        .card()
+        .card(tint: model.track == nil ? nil : model.tint)
     }
 
     private var subtitle: String {
         guard let track = model.track else { return "Musique ou Spotify" }
         return track.artist.isEmpty ? track.source : track.artist
+    }
+}
+
+/// La grande pochette : elle respire avec les graves, entourée d'une lueur de sa couleur.
+private struct BigCover: View {
+    @ObservedObject var model: NotchModel
+    @ObservedObject var meter: LevelMeter
+
+    var body: some View {
+        let bass = CGFloat(meter.bars.first ?? 0)
+        let glow: Double = model.track == nil ? 0 : 0.3 + 0.5 * Double(bass)
+        let halo: CGFloat = 5 + 7 * bass
+        return Cover(image: model.cover, tint: model.tint, size: 68)
+            .scaleEffect(1 + 0.05 * bass)
+            .shadow(color: Color(model.tint).opacity(glow), radius: halo)
     }
 }
 

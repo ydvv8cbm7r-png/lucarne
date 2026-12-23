@@ -10,6 +10,8 @@ final class VolumeWatcher {
     private var device = AudioObjectID(0)
     private var listener: AudioObjectPropertyListenerBlock?
     private var last: Double?
+    /// Volume actuel, de 0 à 1 (1 si la sortie ne le dit pas).
+    var current: Double { last ?? 1 }
 
     private static func address(_ selector: AudioObjectPropertySelector,
                                 _ scope: AudioObjectPropertyScope) -> AudioObjectPropertyAddress {
