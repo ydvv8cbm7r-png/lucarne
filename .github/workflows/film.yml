@@ -1,0 +1,44 @@
+name: Film
+# Filme l'ouverture et la fermeture de l'encoche, pour les regarder image par image.
+on:
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  film:
+    runs-on: xcode-27
+    timeout-minutes: 12
+    steps:
+      - uses: actions/checkout@v4
+      - name: Compilation comme sur le Mac
+        run: DEVELOPER_DIR=/Library/Developer/CommandLineTools bash build.sh
+      - name: Tournage
+        shell: bash
+        run: |
+          xcrun swiftc -swift-version 5 .github/essai/outils.swift -o outils
+          for n in 1 2 3; do echo "essai $n" > "$RUNNER_TEMP/notes-$n.txt"; done
+          defaults write local.lucarne.app noSound -bool true
+          defaults write local.lucarne.app noDock -bool true
+          defaults write local.lucarne.app shelf -array "$RUNNER_TEMP/notes-1.txt" "$RUNNER_TEMP/notes-2.txt" "$RUNNER_TEMP/notes-3.txt"
+          build/Lucarne.app/Contents/MacOS/Lucarne > app.log 2>&1 & pid=$!
+          sleep 3
+          ./outils annonce "Get Lucky" "Daft Punk" "Random Access Memories"
+          sleep 4
+          largeur=$(system_profiler SPDisplaysDataType | grep -oE 'Resolution: [0-9]+' | grep -oE '[0-9]+' | head -1)
+          milieu=$(( ${largeur:-1024} / 2 ))
+          ./outils souris 100 600
+          sleep 1
+          screencapture -v -V 9 -x "$RUNNER_TEMP/film.mov" & film=$!
+          sleep 1.5
+          ./outils souris "$milieu" 8
+          sleep 2.5
+          ./outils souris 100 600
+          sleep 2
+          ./outils souris "$milieu" 8
+          sleep 0.5
+          ./outils souris 100 600
+          wait $film || true
+          kill $pid || true
+          ls -la "$RUNNER_TEMP/film.mov"
+          ./outils planche "$RUNNER_TEMP/film.mov" "$RUNNER_TEMP/planche.png"
+          echo "IMAGE planche"; base64 -i "$RUNNER_TEMP/planche.png" | fold -w 200; echo "FIN"

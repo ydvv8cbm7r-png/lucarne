@@ -1,5 +1,6 @@
 // Outils de l'essai « Plein écran, pour de vrai » (GitHub seulement, pas dans l'app).
 import AppKit
+import AVFoundation
 
 typealias MainConnection = @convention(c) () -> Int32
 typealias CopySpaces = @convention(c) (Int32) -> Unmanaged<CFArray>?
@@ -35,7 +36,9 @@ case "annonce":
     // Une musique « en cours », comme l'app Musique la signale.
     DistributedNotificationCenter.default().postNotificationName(
         Notification.Name("com.apple.Music.playerInfo"), object: nil,
-        userInfo: ["Player State": "Playing", "Name": "Essai", "Artist": "Lucarne"],
+        userInfo: ["Player State": "Playing", "Name": arguments.count > 1 ? arguments[1] : "Essai",
+                   "Artist": arguments.count > 2 ? arguments[2] : "Lucarne",
+                   "Album": arguments.count > 3 ? arguments[3] : ""],
         deliverImmediately: true)
 
 case "attendre":
@@ -75,6 +78,70 @@ case "couvrir":
         DispatchQueue.main.asyncAfter(deadline: .now() + seconds) { exit(0) }
     }
     app.run()
+
+case "souris":
+    // souris X Y : déplace la souris (origine en haut à gauche de l'écran).
+    let point = CGPoint(x: Double(arguments[1]) ?? 0, y: Double(arguments[2]) ?? 0)
+    CGWarpMouseCursorPosition(point)
+    CGAssociateMouseAndMouseCursorPosition(1)
+    CGEvent(mouseEventSource: nil, mouseType: .mouseMoved, mouseCursorPosition: point,
+            mouseButton: .left)?.post(tap: .cghidEventTap)
+
+case "planche":
+    // planche FILM PNG : les images où le haut de l'écran change, numérotées, en planche.
+    let asset = AVURLAsset(url: URL(fileURLWithPath: arguments[1]))
+    let generator = AVAssetImageGenerator(asset: asset)
+    generator.requestedTimeToleranceBefore = .zero
+    generator.requestedTimeToleranceAfter = .zero
+    let duration = CMTimeGetSeconds(asset.duration)
+    func small(_ image: CGImage) -> [UInt8] {
+        var data = [UInt8](repeating: 0, count: 170 * 68)
+        data.withUnsafeMutableBytes { raw in
+            let context = CGContext(data: raw.baseAddress, width: 170, height: 68, bitsPerComponent: 8,
+                                    bytesPerRow: 170, space: CGColorSpaceCreateDeviceGray(),
+                                    bitmapInfo: CGImageAlphaInfo.none.rawValue)
+            context?.draw(image, in: CGRect(x: 0, y: 0, width: 170, height: 68))
+        }
+        return data
+    }
+    var kept: [(Double, CGImage)] = []
+    var previous: [UInt8] = []
+    var time = 0.0, seen = 0
+    while time < duration {
+        if let frame = try? generator.copyCGImage(at: CMTime(seconds: time, preferredTimescale: 600),
+                                                  actualTime: nil),
+           let top = frame.cropping(to: CGRect(x: frame.width / 2 - 340, y: 0, width: 680, height: 272)) {
+            seen += 1
+            let now = small(top)
+            let moved = previous.isEmpty ? 999 : zip(now, previous).filter { abs(Int($0) - Int($1)) > 12 }.count
+            if moved > 6 { kept.append((time, top)); previous = now }
+        }
+        time += 1.0 / 60
+    }
+    print("durée \(duration) s, images lues \(seen), images qui changent \(kept.count)")
+    let shown = Array(kept.prefix(96))
+    let columns = 4, cell = CGSize(width: 340, height: 136)
+    let rows = max(1, (shown.count + columns - 1) / columns)
+    let sheet = NSImage(size: NSSize(width: CGFloat(columns) * (cell.width + 4),
+                                     height: CGFloat(rows) * (cell.height + 4)), flipped: true) { rect in
+        NSColor(white: 0.55, alpha: 1).setFill()
+        rect.fill()
+        for (index, item) in shown.enumerated() {
+            let origin = CGPoint(x: CGFloat(index % columns) * (cell.width + 4),
+                                 y: CGFloat(index / columns) * (cell.height + 4))
+            NSImage(cgImage: item.1, size: cell).draw(in: CGRect(origin: origin, size: cell),
+                from: .zero, operation: .sourceOver, fraction: 1, respectFlipped: true, hints: nil)
+            (String(format: "%d  %.3f s", index, item.0) as NSString).draw(
+                at: CGPoint(x: origin.x + 4, y: origin.y + cell.height - 16),
+                withAttributes: [.font: NSFont.monospacedDigitSystemFont(ofSize: 11, weight: .bold),
+                                 .foregroundColor: NSColor.systemGreen])
+        }
+        return true
+    }
+    if let tiff = sheet.tiffRepresentation, let bitmap = NSBitmapImageRep(data: tiff),
+       let png = bitmap.representation(using: .png, properties: [:]) {
+        try? png.write(to: URL(fileURLWithPath: arguments[2]))
+    }
 
 default:
     print(state())
