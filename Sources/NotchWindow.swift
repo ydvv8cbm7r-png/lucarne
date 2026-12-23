@@ -158,6 +158,9 @@ final class NotchController: NSObject {
 
     // MARK: Ouverture
 
+    /// Pour l'essai automatique : comme si la souris venait d'entrer.
+    func hover() { pointerEntered() }
+
     private var pointerInside: Bool {
         panel.frame.insetBy(dx: -4, dy: -4).contains(NSEvent.mouseLocation)
     }

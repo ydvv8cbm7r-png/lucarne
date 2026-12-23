@@ -256,6 +256,22 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
             check("sans icône dans le Dock", NSApp.activationPolicy() == .accessory)
             check("réglages fermés", window?.isVisible == false)
             model.showDock = true
+            // La souris tout en haut de l'écran, sur l'encoche : le cas le plus courant.
+            CGWarpMouseCursorPosition(CGPoint(x: model.geometry.screen.midX, y: 0))
+        case 13:
+            let mouse = NSEvent.mouseLocation
+            print("SONDE souris à \(Int(mouse.x)), \(Int(mouse.y)) ; ouverte d'elle-même : \(model.isOpen)")
+            notch.followsPointer = true
+            if !model.isOpen { notch.hover() }
+        case 14:
+            check("s'ouvre quand la souris est sur l'encoche", model.isOpen && model.state == .open)
+            CGWarpMouseCursorPosition(CGPoint(x: model.geometry.screen.midX, y: model.geometry.screen.height / 2))
+        case 15:
+            break  // le temps de constater que la souris est partie
+        case 16:
+            check("se referme quand la souris s'éloigne", !model.isOpen && model.state == .closed)
+            checkSize("encoche refermée après le survol", model.geometry.closedSize)
+            notch.followsPointer = false
         default:
             model.clearShelf()
             try? FileManager.default.removeItem(at: sample)
