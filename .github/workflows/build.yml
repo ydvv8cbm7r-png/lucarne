@@ -28,6 +28,9 @@ jobs:
           mkdir -p "$RUNNER_TEMP/apercus"
           LUCARNE_SELFTEST=1 LUCARNE_APERCUS="$RUNNER_TEMP/apercus" \
             build/Lucarne.app/Contents/MacOS/Lucarne > essai.log 2>&1 & pid=$!
+          # Une photo de l'écran pendant l'essai : on y voit les fenêtres d'autorisation de macOS.
+          (sleep 5; screencapture -x "$RUNNER_TEMP/ecran.png" \
+             && sips -Z 960 "$RUNNER_TEMP/ecran.png" --out "$RUNNER_TEMP/apercus/9-ecran.png" >/dev/null) &
           for _ in $(seq 1 120); do kill -0 $pid 2>/dev/null || break; sleep 0.5; done
           if kill -0 $pid 2>/dev/null; then
             # Où l'application est-elle coincée ? La pile du fil principal le dit.

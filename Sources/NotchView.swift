@@ -156,9 +156,10 @@ struct SoundBars: View {
     let tint: RGB
     var height: CGFloat = 16
     var width: CGFloat = 2.5
+    var spacing: CGFloat = 2
 
     var body: some View {
-        HStack(alignment: .center, spacing: 2) {
+        HStack(alignment: .center, spacing: spacing) {
             ForEach(meter.bars.indices, id: \.self) { bar in
                 Capsule()
                     .fill(LinearGradient(colors: [Color(tint.lighter(0.4)), Color(tint)],
@@ -303,7 +304,7 @@ struct MusicCard: View {
                         .font(.system(size: 10)).foregroundStyle(secondary).lineLimit(1)
                     Spacer(minLength: 2)
                     if model.track != nil {
-                        SoundBars(meter: model.meter, tint: model.tint, height: 18, width: 3)
+                        SoundBars(meter: model.meter, tint: model.tint, height: 20, width: 5, spacing: 3)
                     }
                 }
                 .frame(height: 68, alignment: .top)

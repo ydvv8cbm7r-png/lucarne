@@ -69,7 +69,7 @@ enum Palette {
             color.g += sum[near].g
             color.b += sum[near].b
         }
-        guard total > Double(count) * 0.01 else { return monochrome }
+        guard total > Double(count) * 0.005 else { return monochrome }
         color = RGB(r: color.r / total, g: color.g / total, b: color.b / total)
         // Sur fond noir, une couleur sombre disparaît : on la rallume.
         let top = max(color.r, color.g, color.b)

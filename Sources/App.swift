@@ -266,9 +266,34 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
             let reading = tap.read()
             print("SONDE info écoute : étape atteinte « \(tap.progress) »")
             print("SONDE info écoute : \(tap.blocks) paquets, son entendu : \(reading.quiet.isFinite), barres \(reading.bars)")
+            listeningStack()
             tap.stop()
         }
         player?.terminate()
+    }
+
+    /// Pour information : où en est le fil qui branche l'écoute.
+    private func listeningStack() {
+        guard ProcessInfo.processInfo.environment["LUCARNE_APERCUS"] != nil else { return }
+        let file = FileManager.default.temporaryDirectory.appendingPathComponent("lucarne-pile.txt")
+        let tool = Process()
+        tool.executableURL = URL(fileURLWithPath: "/usr/bin/sample")
+        tool.arguments = [String(getpid()), "1", "-file", file.path]
+        tool.standardOutput = FileHandle.nullDevice
+        tool.standardError = FileHandle.nullDevice
+        guard (try? tool.run()) != nil else { return }
+        tool.waitUntilExit()
+        let lines = ((try? String(contentsOf: file, encoding: .utf8)) ?? "").components(separatedBy: "\n")
+        guard let from = lines.firstIndex(where: {
+            $0.contains("local.lucarne.ecoute") && !$0.contains("local.lucarne.ecoute.son")
+        }) else {
+            print("SONDE info pile : aucun branchement en attente")
+            return
+        }
+        for (offset, line) in lines[from...].prefix(40).enumerated() {
+            if offset > 0 && line.contains("Thread_") { break }
+            print("SONDE info pile \(line.prefix(170))")
+        }
     }
 
     @objc private func selfTest() {
