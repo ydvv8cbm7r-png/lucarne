@@ -177,7 +177,17 @@ final class NotchModel: ObservableObject {
     func setOpen(_ open: Bool) {
         guard open != isOpen else { return }
         isOpen = open
-        if open { hovering = false; prepare() } else { mirrorOn = false }
+        if open {
+            hovering = false
+            prepare()
+        } else if mirrorOn {
+            // La caméra s'arrête une fois le panneau rentré : l'éteindre tout de suite
+            // changeait la carte en pleine fermeture.
+            Task { [weak self] in
+                try? await Task.sleep(nanoseconds: UInt64(Springs.tuck * 1_000_000_000))
+                if let self, !self.isOpen { self.mirrorOn = false }
+            }
+        }
         update()
     }
 

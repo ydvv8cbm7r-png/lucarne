@@ -7,6 +7,8 @@ enum Springs {
     static let wings = Animation.spring(response: 0.38, dampingFraction: 0.8)
     static let peek = Animation.spring(response: 0.25, dampingFraction: 0.65)
     static let content = Animation.spring(response: 0.34, dampingFraction: 0.86)
+    /// Le temps laissé au panneau pour rentrer dans l'encoche avant d'être retiré.
+    static let tuck = 0.45
     /// Une image de l'écoute à l'autre (30 par seconde) : l'écran comble l'intervalle.
     static let frame = Animation.linear(duration: 1.0 / 30)
 }
@@ -35,27 +37,23 @@ struct Materialize: ViewModifier {
     }
 }
 
-/// Une taille, ancrée en haut : le panneau sort de l'encoche et y rentre.
-struct Shrunk: ViewModifier {
-    let scale: CGFloat
+/// Le panneau fait corps avec la forme : il grandit avec elle à l'ouverture, et à la
+/// fermeture il rentre avec elle dans l'encoche. Il reste en place le temps de s'y ranger :
+/// l'effet de retrait essayé d'abord n'était pas appliqué, et la forme se contentait de
+/// découper le contenu resté à sa taille.
+struct FollowsNotch: ViewModifier {
+    let open: Bool
+    let reduced: Bool
+    @LocalState private var grown = false
 
     func body(content: Content) -> some View {
-        content.scaleEffect(scale, anchor: .top)
-    }
-}
-
-extension AnyTransition {
-    /// Le panneau suit la forme : il grandit avec elle à l'ouverture, et à la fermeture il
-    /// rentre avec elle dans l'encoche, au lieu de s'effacer sur place.
-    static func intoNotch(reduced: Bool) -> AnyTransition {
-        if reduced { return AnyTransition.opacity.animation(.easeOut(duration: 0.15)) }
-        func scale(_ value: CGFloat) -> AnyTransition {
-            .modifier(active: Shrunk(scale: value), identity: Shrunk(scale: 1))
-        }
-        return .asymmetric(
-            insertion: scale(0.86).animation(Springs.open),
-            removal: scale(0.36).animation(Springs.close)
-                .combined(with: AnyTransition.opacity.animation(.easeOut(duration: 0.18))))
+        let scale: CGFloat = reduced ? 1 : !open ? 0.36 : grown ? 1 : 0.86
+        return content
+            .scaleEffect(scale, anchor: .top)
+            .animation(.easeOut(duration: 0.18)) { $0.opacity(open ? 1 : 0) }
+            .allowsHitTesting(open)
+            .accessibilityHidden(!open)
+            .onAppear { withAnimation(Springs.open) { grown = true } }
     }
 }
 

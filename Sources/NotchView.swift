@@ -34,6 +34,8 @@ private let secondary = Color.white.opacity(0.6)
 struct NotchView: View {
     @ObservedObject var model: NotchModel
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    /// Vrai tant que le panneau est là, fermeture comprise.
+    @LocalState private var lingering = false
 
     private var expanded: Bool { model.state == .open }
 
@@ -65,6 +67,11 @@ struct NotchView: View {
         .contentShape(Rectangle())
         .onTapGesture { if !expanded { model.setOpen(true) } }
         .animation(morph, value: model.state)
+        .task(id: expanded) { @MainActor in
+            // Le panneau reste le temps de rentrer dans l'encoche, puis quitte la hiérarchie.
+            if !expanded { try? await Task.sleep(nanoseconds: UInt64(Springs.tuck * 1_000_000_000)) }
+            if !Task.isCancelled { lingering = expanded }
+        }
         .animation(reduceMotion ? nil : Springs.peek, value: model.hovering)
         .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .top)
         .ignoresSafeArea()
@@ -79,17 +86,19 @@ struct NotchView: View {
         // Les ailes suivent la forme : elles sortent de l'encoche et y rentrent.
         let width = model.state == .open ? geometry.activitySize.width
             : model.state == .closed ? geometry.notch.width : size.width
+        // À la fermeture du panneau, les ailes attendent qu'il soit presque rentré.
         let fade: Animation? = reduceMotion ? nil
-            : wings ? .easeOut(duration: 0.22).delay(0.07) : .easeIn(duration: 0.16)
+            : wings ? .easeOut(duration: 0.2).delay(model.leaving ? 0.14 : 0.07) : .easeIn(duration: 0.16)
         return ZStack(alignment: .top) {
             // Toujours là, même encoche fermée : sinon elles s'effaçaient sur place.
             ActivityStrip(model: model)
                 .animation(fade) { $0.opacity(wings ? 1 : 0) }
                 .frame(width: width, height: geometry.notch.height)
-            if expanded {
+            if expanded || lingering {
                 OpenPanel(model: model)
                     .frame(width: geometry.openedSize.width, height: geometry.openedSize.height, alignment: .top)
-                    .transition(.intoNotch(reduced: reduceMotion))
+                    .modifier(FollowsNotch(open: expanded, reduced: reduceMotion))
+                    .transition(.identity)
             }
         }
     }

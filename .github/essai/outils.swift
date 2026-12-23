@@ -89,6 +89,11 @@ case "annonce":
                    "Album": arguments.count > 3 ? arguments[3] : ""],
         deliverImmediately: true)
 
+case "arret":
+    DistributedNotificationCenter.default().postNotificationName(
+        Notification.Name("com.apple.Music.playerInfo"), object: nil,
+        userInfo: ["Player State": "Stopped"], deliverImmediately: true)
+
 case "attendre":
     // attendre NOM SECONDES : une fenêtre ordinaire de cette app est à l'écran.
     let name = arguments.count > 1 ? arguments[1] : ""

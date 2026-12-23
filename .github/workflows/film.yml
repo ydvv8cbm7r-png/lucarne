@@ -1,5 +1,6 @@
 name: Film
-# Filme l'ouverture et la fermeture de l'encoche, pour les regarder image par image.
+# Filme l'ouverture et la fermeture de l'encoche, pour les regarder image par image, et
+# vérifie qu'il ne reste rien à l'écran une fois refermée.
 on:
   workflow_dispatch:
 permissions:
@@ -17,29 +18,52 @@ jobs:
         shell: bash
         run: |
           xcrun swiftc -swift-version 5 .github/essai/outils.swift -o outils
+          # Un fond clair derrière l'encoche : sur le fond noir de la machine, rien ne se verrait.
+          mkdir -p Fond.app/Contents/MacOS
+          cp outils Fond.app/Contents/MacOS/Fond
+          cat > Fond.app/Contents/Info.plist <<'PLIST'
+          <?xml version="1.0" encoding="UTF-8"?>
+          <plist version="1.0"><dict>
+          <key>CFBundleExecutable</key><string>Fond</string>
+          <key>CFBundleIdentifier</key><string>local.lucarne.essai.fond</string>
+          <key>CFBundlePackageType</key><string>APPL</string>
+          </dict></plist>
+          PLIST
+          codesign --force --sign - Fond.app
           for n in 1 2 3; do echo "essai $n" > "$RUNNER_TEMP/notes-$n.txt"; done
           defaults write local.lucarne.app noSound -bool true
           defaults write local.lucarne.app noDock -bool true
+          # Pochette fixe : seules les transitions changent l'image.
+          defaults write local.lucarne.app coverStyle -string square
           defaults write local.lucarne.app shelf -array "$RUNNER_TEMP/notes-1.txt" "$RUNNER_TEMP/notes-2.txt" "$RUNNER_TEMP/notes-3.txt"
           build/Lucarne.app/Contents/MacOS/Lucarne > app.log 2>&1 & pid=$!
-          sleep 3
+          open -n Fond.app --args fond 60 "$RUNNER_TEMP/clics.txt"
+          sleep 5
           ./outils annonce "Get Lucky" "Daft Punk" "Random Access Memories"
-          sleep 4
-          largeur=$(system_profiler SPDisplaysDataType | grep -oE 'Resolution: [0-9]+' | grep -oE '[0-9]+' | head -1)
-          milieu=$(( ${largeur:-1024} / 2 ))
+          sleep 3
+          milieu=$(( $(./outils largeur) / 2 ))
+          haut="$(( milieu - 340 )),0,680,272"
           ./outils souris 100 600
           sleep 1
-          screencapture -v -V 9 -x "$RUNNER_TEMP/film.mov" & film=$!
+          screencapture -v -V 14 -x "$RUNNER_TEMP/film.mov" & film=$!
           sleep 1.5
-          ./outils souris "$milieu" 8
+          ./outils souris "$milieu" 8      # ouvre, avec la musique
           sleep 2.5
-          ./outils souris 100 600
+          ./outils souris 100 600          # referme : il ne doit rester que les ailes
+          sleep 1.5
+          screencapture -x -R "$haut" "$RUNNER_TEMP/referme-musique.png"
+          ./outils arret
+          sleep 1.5
+          screencapture -x -R "$haut" "$RUNNER_TEMP/avant.png"
+          ./outils souris "$milieu" 8      # ouvre, sans musique
           sleep 2
-          ./outils souris "$milieu" 8
-          sleep 0.5
-          ./outils souris 100 600
+          ./outils souris 100 600          # referme : il ne doit rien rester
+          sleep 2
+          screencapture -x -R "$haut" "$RUNNER_TEMP/apres.png"
           wait $film || true
           kill $pid || true
-          ls -la "$RUNNER_TEMP/film.mov"
+          pkill -x Fond || true
           ./outils planche "$RUNNER_TEMP/film.mov" "$RUNNER_TEMP/planche.png"
-          echo "IMAGE planche"; base64 -i "$RUNNER_TEMP/planche.png" | fold -w 200; echo "FIN"
+          for image in planche referme-musique avant apres; do
+            echo "IMAGE $image"; base64 -i "$RUNNER_TEMP/$image.png" | fold -w 200; echo "FIN"
+          done
