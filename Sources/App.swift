@@ -367,9 +367,10 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
             check("lecture arrêtée", model.activity == nil && model.track == nil)
             check("barres à plat et pochette retirée",
                   model.meter.bars.allSatisfy { $0 == 0 } && model.cover == nil)
-            checkSize("encoche refermée", model.geometry.windowSize(for: .closed))
             _ = applicationShouldHandleReopen(NSApp, hasVisibleWindows: false)  // comme un clic dans le Dock
         case 12:
+            // La fenêtre de l'encoche rétrécit après l'animation : mesurée une étape plus tard.
+            checkSize("encoche refermée", model.geometry.windowSize(for: .closed))
             let size = window?.frame.size ?? .zero
             check("réglages affichés", window?.isVisible == true, "(\(Int(size.width))×\(Int(size.height)))")
             check("icône dans le Dock", NSApp.activationPolicy() == .regular)
