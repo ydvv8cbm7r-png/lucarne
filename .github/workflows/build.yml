@@ -123,3 +123,24 @@ jobs:
             base64 -i "$image" | fold -w 200
             echo "FIN"
           done
+
+  outils-seuls:
+    # Comme sur un Mac sans Xcode : seulement les outils Apple (xcode-select --install).
+    runs-on: xcode-27
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+      - name: Compilation avec les seuls outils Apple
+        shell: bash
+        run: |
+          export DEVELOPER_DIR=/Library/Developer/CommandLineTools
+          if [ ! -x "$DEVELOPER_DIR/usr/bin/swiftc" ]; then echo "::error::Pas d'outils Apple seuls sur cette machine."; exit 1; fi
+          echo "::notice::macOS $(sw_vers -productVersion), outils seuls : SDK $(xcrun --show-sdk-version), extensions $(ls $DEVELOPER_DIR/usr/lib/swift/host/plugins | tr '\n' ' ')"
+          # Témoin : cette machine reproduit-elle le Mac où @State ne compile pas ?
+          printf 'import SwiftUI\nstruct Temoin: View { @State private var x = 1; var body: some View { Text("\\(x)") } }\n' > temoin.swift
+          if xcrun swiftc -swift-version 5 -typecheck temoin.swift > temoin.log 2>&1; then
+            echo "::warning::Ici @State compile : cette machine ne reproduit pas le problème."
+          else
+            echo "::notice::Ici @State échoue comme sur le Mac : $(grep -m1 -o 'error:.*' temoin.log)"
+          fi
+          bash build.sh

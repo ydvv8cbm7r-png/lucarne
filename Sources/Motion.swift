@@ -43,11 +43,23 @@ struct Materialize: ViewModifier {
     }
 }
 
+/// Comme `@State`. Avec le SDK de macOS 27, `@State` passe par une extension que seul Xcode
+/// fournit : sur un Mac avec les seuls outils Apple, l'app ne compilait plus.
+@propertyWrapper
+struct LocalState<Value>: DynamicProperty {
+    private var state: State<Value>
+    init(wrappedValue: Value) { state = State(initialValue: wrappedValue) }
+    var wrappedValue: Value {
+        get { state.wrappedValue }
+        nonmutating set { state.wrappedValue = newValue }
+    }
+}
+
 /// Les cartes du panneau arrivent l'une après l'autre, de gauche à droite.
 struct Reveal: ViewModifier {
     let order: Int
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
-    @State private var shown = false
+    @LocalState private var shown = false
 
     func body(content: Content) -> some View {
         let waiting = !shown && !reduceMotion
@@ -73,7 +85,7 @@ struct LivelyButtonStyle: ButtonStyle {
     private struct Lively: View {
         let configuration: ButtonStyleConfiguration
         let grow: CGFloat
-        @State private var hovering = false
+        @LocalState private var hovering = false
 
         var body: some View {
             configuration.label
