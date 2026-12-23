@@ -1,0 +1,427 @@
+import SwiftUI
+
+/// La silhouette de l'encoche : coins du haut évasés, coins du bas arrondis.
+struct NotchShape: Shape {
+    var top: CGFloat
+    var bottom: CGFloat
+
+    var animatableData: AnimatablePair<CGFloat, CGFloat> {
+        get { AnimatablePair(top, bottom) }
+        set { top = newValue.first; bottom = newValue.second }
+    }
+
+    func path(in rect: CGRect) -> Path {
+        var path = Path()
+        path.move(to: CGPoint(x: rect.minX, y: rect.minY))
+        path.addQuadCurve(to: CGPoint(x: rect.minX + top, y: rect.minY + top),
+                          control: CGPoint(x: rect.minX + top, y: rect.minY))
+        path.addLine(to: CGPoint(x: rect.minX + top, y: rect.maxY - bottom))
+        path.addQuadCurve(to: CGPoint(x: rect.minX + top + bottom, y: rect.maxY),
+                          control: CGPoint(x: rect.minX + top, y: rect.maxY))
+        path.addLine(to: CGPoint(x: rect.maxX - top - bottom, y: rect.maxY))
+        path.addQuadCurve(to: CGPoint(x: rect.maxX - top, y: rect.maxY - bottom),
+                          control: CGPoint(x: rect.maxX - top, y: rect.maxY))
+        path.addLine(to: CGPoint(x: rect.maxX - top, y: rect.minY + top))
+        path.addQuadCurve(to: CGPoint(x: rect.maxX, y: rect.minY),
+                          control: CGPoint(x: rect.maxX - top, y: rect.minY))
+        path.closeSubpath()
+        return path
+    }
+}
+
+private let secondary = Color.white.opacity(0.6)
+private let accent = LinearGradient(colors: [Color(red: 0.55, green: 0.5, blue: 1), Color(red: 0.3, green: 0.7, blue: 1)],
+                                    startPoint: .topLeading, endPoint: .bottomTrailing)
+
+struct NotchView: View {
+    @ObservedObject var model: NotchModel
+
+    private var shape: NotchShape {
+        model.state == .open ? NotchShape(top: 10, bottom: 24) : NotchShape(top: 6, bottom: 10)
+    }
+
+    var body: some View {
+        let size = model.geometry.size(for: model.state)
+        ZStack(alignment: .top) {
+            shape.fill(Color.black)
+            Group {
+                switch model.state {
+                case .closed: EmptyView()
+                case .activity: ActivityStrip(model: model)
+                case .open: OpenPanel(model: model)
+                }
+            }
+            .frame(width: size.width, height: size.height, alignment: .top)
+            .clipShape(shape)
+            .transition(.opacity)
+        }
+        .frame(width: size.width, height: size.height)
+        .contentShape(Rectangle())
+        .onTapGesture { if model.state != .open { model.setOpen(true) } }
+        .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .top)
+        .ignoresSafeArea()
+        .foregroundStyle(Color.white)
+        .animation(.spring(response: 0.36, dampingFraction: 0.86), value: model.state)
+    }
+}
+
+// MARK: De chaque côté de l'encoche
+
+struct ActivityStrip: View {
+    @ObservedObject var model: NotchModel
+
+    var body: some View {
+        HStack(spacing: 0) {
+            leading
+                .frame(width: NotchGeometry.wing - 8, alignment: .center)
+                .padding(.leading, 8)
+            Spacer(minLength: model.geometry.notch.width)
+            trailing
+                .frame(width: NotchGeometry.wing - 8, alignment: .center)
+                .padding(.trailing, 8)
+        }
+        .frame(height: model.geometry.notch.height)
+    }
+
+    @ViewBuilder private var leading: some View {
+        switch model.activity {
+        case .level(let notice)?:
+            Image(systemName: notice.symbol).font(.system(size: 13, weight: .semibold))
+        case .charge(let battery)?:
+            Image(systemName: battery.plugged ? "bolt.fill" : "battery.50")
+                .font(.system(size: 13, weight: .semibold))
+                .foregroundStyle(battery.plugged ? Color.green : Color.white)
+        case .music?:
+            Image(systemName: "music.note")
+                .font(.system(size: 11, weight: .bold))
+                .frame(width: 20, height: 20)
+                .background(RoundedRectangle(cornerRadius: 5).fill(accent))
+        case .none:
+            EmptyView()
+        }
+    }
+
+    @ViewBuilder private var trailing: some View {
+        switch model.activity {
+        case .level(let notice)?:
+            Capsule().fill(Color.white.opacity(0.25))
+                .frame(width: 32, height: 5)
+                .overlay(alignment: .leading) {
+                    Capsule().fill(Color.white).frame(width: max(5, 32 * CGFloat(notice.value)))
+                }
+        case .charge(let battery)?:
+            Text(verbatim: "\(battery.percent) %")
+                .font(.system(size: 11, weight: .semibold)).monospacedDigit()
+                .fixedSize()
+        case .music?:
+            MusicBars()
+        case .none:
+            EmptyView()
+        }
+    }
+}
+
+struct MusicBars: View {
+    var body: some View {
+        TimelineView(.animation(minimumInterval: 1.0 / 15)) { timeline in
+            let time = timeline.date.timeIntervalSinceReferenceDate
+            HStack(alignment: .center, spacing: 2) {
+                ForEach(0..<4, id: \.self) { bar in
+                    Capsule().fill(accent)
+                        .frame(width: 3, height: 4 + 10 * CGFloat(abs(sin(time * (2.4 + Double(bar) * 0.8) + Double(bar)))))
+                }
+            }
+            .frame(height: 16)
+        }
+    }
+}
+
+// MARK: Le panneau ouvert
+
+struct OpenPanel: View {
+    @ObservedObject var model: NotchModel
+
+    var body: some View {
+        VStack(spacing: 8) {
+            header
+            HStack(spacing: 10) {
+                if model.showMusic {
+                    MusicCard(model: model).frame(width: 190)
+                }
+                if model.mirrorOn {
+                    MirrorCard(camera: model.camera, model: model)
+                } else if model.showFiles {
+                    FilesCard(model: model, thumbnails: model.thumbnails)
+                }
+                if model.showAgenda || model.showMirror {
+                    SideColumn(model: model).frame(width: 132)
+                }
+            }
+            .frame(height: NotchGeometry.openArea.height - 22)
+        }
+        .padding(.horizontal, 22)
+        .padding(.bottom, 14)
+    }
+
+    private var header: some View {
+        let side = max(0, (model.geometry.openedSize.width - model.geometry.notch.width) / 2 - 30)
+        return HStack(spacing: 0) {
+            Text(Date(), format: .dateTime.weekday(.wide).day().month(.wide).locale(Locale(identifier: "fr_FR")))
+                .font(.system(size: 12, weight: .semibold))
+                .lineLimit(1)
+                .frame(width: side, alignment: .leading)
+            Spacer(minLength: 0)
+            HStack(spacing: 10) {
+                if model.showBattery, let battery = model.battery {
+                    HStack(spacing: 4) {
+                        Image(systemName: batterySymbol(battery))
+                        Text(verbatim: "\(battery.percent) %").monospacedDigit()
+                    }
+                    .font(.system(size: 12, weight: .medium))
+                }
+                Button { model.openSettings() } label: {
+                    Image(systemName: "gearshape.fill").font(.system(size: 13))
+                }
+                .buttonStyle(.plain)
+                .help("Réglages de Lucarne")
+            }
+            .frame(width: side, alignment: .trailing)
+        }
+        .frame(height: model.geometry.notch.height)
+    }
+
+    private func batterySymbol(_ battery: BatteryState) -> String {
+        if battery.plugged { return "bolt.fill" }
+        if battery.percent > 75 { return "battery.100" }
+        if battery.percent > 50 { return "battery.75" }
+        if battery.percent > 25 { return "battery.50" }
+        return "battery.25"
+    }
+}
+
+private extension View {
+    func card() -> some View {
+        padding(10)
+            .frame(maxWidth: .infinity, maxHeight: .infinity)
+            .background(RoundedRectangle(cornerRadius: 14, style: .continuous).fill(Color.white.opacity(0.09)))
+    }
+}
+
+/// Un petit bouton rond.
+private struct RoundButton: View {
+    let symbol: String
+    let help: String
+    var size: CGFloat = 28
+    let action: () -> Void
+
+    var body: some View {
+        Button(action: action) {
+            Image(systemName: symbol)
+                .font(.system(size: size * 0.42, weight: .semibold))
+                .frame(width: size, height: size)
+                .background(Circle().fill(Color.white.opacity(0.13)))
+                .contentShape(Circle())
+        }
+        .buttonStyle(.plain)
+        .help(help)
+    }
+}
+
+private struct PillButton: View {
+    let title: String
+    let symbol: String
+    let action: () -> Void
+
+    var body: some View {
+        Button(action: action) {
+            Label(title, systemImage: symbol)
+                .font(.system(size: 11, weight: .semibold))
+                .lineLimit(1)
+                .padding(.horizontal, 10)
+                .frame(height: 24)
+                .background(Capsule().fill(Color.white.opacity(0.13)))
+                .contentShape(Capsule())
+        }
+        .buttonStyle(.plain)
+    }
+}
+
+struct MusicCard: View {
+    @ObservedObject var model: NotchModel
+
+    var body: some View {
+        VStack(spacing: 6) {
+            HStack(spacing: 8) {
+                Image(systemName: "music.note")
+                    .font(.system(size: 18, weight: .bold))
+                    .frame(width: 40, height: 40)
+                    .background(RoundedRectangle(cornerRadius: 9, style: .continuous).fill(accent))
+                VStack(alignment: .leading, spacing: 2) {
+                    Text(model.track?.title ?? "Aucun morceau")
+                        .font(.system(size: 12, weight: .semibold)).lineLimit(2)
+                    Text(subtitle)
+                        .font(.system(size: 10)).foregroundStyle(secondary).lineLimit(2)
+                }
+                Spacer(minLength: 0)
+            }
+            Spacer(minLength: 0)
+            if model.canPressKeys {
+                HStack(spacing: 14) {
+                    RoundButton(symbol: "backward.fill", help: "Précédent") { model.press(.previous) }
+                    RoundButton(symbol: model.track?.playing == true ? "pause.fill" : "play.fill",
+                                help: "Lecture ou pause", size: 36) { model.press(.playPause) }
+                    RoundButton(symbol: "forward.fill", help: "Suivant") { model.press(.next) }
+                }
+            } else {
+                PillButton(title: "Autoriser les boutons", symbol: "lock.shield") { model.askForKeys() }
+                Text("Une fois, dans Accessibilité.")
+                    .font(.system(size: 9)).foregroundStyle(secondary)
+            }
+        }
+        .card()
+    }
+
+    private var subtitle: String {
+        guard let track = model.track else { return "Musique ou Spotify" }
+        return track.artist.isEmpty ? track.source : track.artist
+    }
+}
+
+struct FilesCard: View {
+    @ObservedObject var model: NotchModel
+    @ObservedObject var thumbnails: Thumbnails
+
+    var body: some View {
+        VStack(spacing: 6) {
+            if model.shelf.isEmpty {
+                VStack(spacing: 6) {
+                    Image(systemName: "tray.and.arrow.down").font(.system(size: 22))
+                    Text("Glisse des fichiers ici").font(.system(size: 11, weight: .medium))
+                }
+                .foregroundStyle(secondary)
+                .frame(maxWidth: .infinity, maxHeight: .infinity)
+            } else {
+                ScrollView(.horizontal, showsIndicators: false) {
+                    HStack(spacing: 8) {
+                        ForEach(model.shelf, id: \.self) { file in tile(file) }
+                    }
+                    .padding(.top, 2)
+                }
+                .frame(maxHeight: .infinity)
+                HStack {
+                    PillButton(title: "AirDrop", symbol: "square.and.arrow.up") { model.airDrop() }
+                    Spacer(minLength: 0)
+                    PillButton(title: "Vider", symbol: "trash") { model.clearShelf() }
+                }
+            }
+        }
+        .card()
+        .overlay(
+            RoundedRectangle(cornerRadius: 14, style: .continuous)
+                .strokeBorder(Color.white.opacity(model.dropping ? 0.9 : 0.22),
+                              style: StrokeStyle(lineWidth: model.dropping ? 2 : 1, dash: [5, 4]))
+        )
+    }
+
+    private func tile(_ file: URL) -> some View {
+        VStack(spacing: 3) {
+            Group {
+                if let image = thumbnails.image(file) {
+                    Image(nsImage: image).resizable().scaledToFit()
+                } else {
+                    Image(systemName: "doc.fill").font(.system(size: 26))
+                }
+            }
+            .frame(width: 46, height: 46)
+            Text(file.lastPathComponent)
+                .font(.system(size: 9)).lineLimit(1).truncationMode(.middle)
+                .frame(width: 58)
+        }
+        .overlay(alignment: .topTrailing) {
+            Button { model.remove(file) } label: {
+                Image(systemName: "xmark.circle.fill").font(.system(size: 11))
+            }
+            .buttonStyle(.plain)
+            .foregroundStyle(secondary)
+            .help("Retirer de l'encoche (le fichier n'est pas supprimé)")
+        }
+        .contentShape(Rectangle())
+        .onDrag { NSItemProvider(contentsOf: file) ?? NSItemProvider() }
+        .onTapGesture(count: 2) { NSWorkspace.shared.open(file) }
+        .help(file.lastPathComponent)
+    }
+}
+
+struct SideColumn: View {
+    @ObservedObject var model: NotchModel
+
+    var body: some View {
+        VStack(spacing: 8) {
+            if model.showAgenda {
+                agenda.card()
+            }
+            if model.showMirror {
+                Button { model.mirrorOn.toggle() } label: {
+                    Label(model.mirrorOn ? "Fermer" : "Miroir", systemImage: "camera.fill")
+                        .font(.system(size: 11, weight: .semibold))
+                        .frame(maxWidth: .infinity, maxHeight: .infinity)
+                        .background(RoundedRectangle(cornerRadius: 14, style: .continuous)
+                            .fill(Color.white.opacity(model.mirrorOn ? 0.22 : 0.09)))
+                        .contentShape(Rectangle())
+                }
+                .buttonStyle(.plain)
+                .frame(height: model.showAgenda ? 46 : nil)
+            }
+        }
+    }
+
+    @ViewBuilder private var agenda: some View {
+        switch model.agendaAccess {
+        case .unknown:
+            PillButton(title: "Mon agenda", symbol: "calendar") { model.askAgenda() }
+        case .refused:
+            VStack(spacing: 5) {
+                Text("Agenda non autorisé").font(.system(size: 10)).foregroundStyle(secondary)
+                PillButton(title: "Réglages", symbol: "gearshape") { model.openPrivacySettings("Calendars") }
+            }
+        case .granted:
+            VStack(alignment: .leading, spacing: 3) {
+                if let event = model.event {
+                    Text(event.start, format: .dateTime.weekday(.abbreviated).hour().minute().locale(Locale(identifier: "fr_FR")))
+                        .font(.system(size: 11, weight: .bold)).foregroundStyle(Color(red: 1, green: 0.45, blue: 0.4))
+                    Text(event.title).font(.system(size: 11, weight: .medium)).lineLimit(3)
+                } else {
+                    Text("Rien dans les 48 heures").font(.system(size: 11)).foregroundStyle(secondary)
+                }
+                Spacer(minLength: 0)
+            }
+            .frame(maxWidth: .infinity, alignment: .leading)
+        }
+    }
+}
+
+struct MirrorCard: View {
+    @ObservedObject var camera: CameraMirror
+    @ObservedObject var model: NotchModel
+
+    var body: some View {
+        Group {
+            switch camera.state {
+            case .running:
+                CameraPreview(session: camera.session)
+                    .clipShape(RoundedRectangle(cornerRadius: 14, style: .continuous))
+            case .denied:
+                VStack(spacing: 6) {
+                    Text("Caméra non autorisée").font(.system(size: 11))
+                    PillButton(title: "Réglages", symbol: "gearshape") { model.openPrivacySettings("Camera") }
+                }
+                .card()
+            case .missing:
+                Text("Aucune caméra trouvée").font(.system(size: 11)).card()
+            case .off:
+                Text("Caméra en préparation…").font(.system(size: 11)).foregroundStyle(secondary).card()
+            }
+        }
+        .frame(maxWidth: .infinity, maxHeight: .infinity)
+    }
+}
