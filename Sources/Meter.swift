@@ -62,8 +62,6 @@ final class LevelMeter: ObservableObject {
 
     private func connect() {
         guard #available(macOS 14.2, *), listen, let player = player else { return }
-        let found = MusicTap.processes(bundlePrefix: player)
-        guard !found.isEmpty else { return }
         let made = (tap as? MusicTap) ?? MusicTap()
         tap = made
         connected = true
@@ -71,7 +69,7 @@ final class LevelMeter: ObservableObject {
         deaf = 0
         attempt += 1
         let mine = attempt
-        made.start(found) { [weak self] ok in
+        made.start(prefix: player) { [weak self] ok in
             Task { @MainActor [weak self] in
                 guard let self = self, self.attempt == mine else { return }
                 self.pending = false

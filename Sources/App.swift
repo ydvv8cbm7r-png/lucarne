@@ -20,6 +20,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
     private var item: NSStatusItem!
     private var window: NSWindow?      // les réglages, créés à la première ouverture
     private var testStep = 0
+    private var testStarted = 0.0
     private var failures = 0
     private var player: Process?      // essai : un son joué par le Mac
     private var listener: AnyObject?  // essai : l'écoute de ce son
@@ -266,40 +267,19 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
             let reading = tap.read()
             print("SONDE info écoute : étape atteinte « \(tap.progress) »")
             print("SONDE info écoute : \(tap.blocks) paquets, son entendu : \(reading.quiet.isFinite), barres \(reading.bars)")
-            listeningStack()
             tap.stop()
         }
         player?.terminate()
     }
 
-    /// Pour information : où en est le fil qui branche l'écoute.
-    private func listeningStack() {
-        guard ProcessInfo.processInfo.environment["LUCARNE_APERCUS"] != nil else { return }
-        let file = FileManager.default.temporaryDirectory.appendingPathComponent("lucarne-pile.txt")
-        let tool = Process()
-        tool.executableURL = URL(fileURLWithPath: "/usr/bin/sample")
-        tool.arguments = [String(getpid()), "1", "-file", file.path]
-        tool.standardOutput = FileHandle.nullDevice
-        tool.standardError = FileHandle.nullDevice
-        guard (try? tool.run()) != nil else { return }
-        tool.waitUntilExit()
-        let lines = ((try? String(contentsOf: file, encoding: .utf8)) ?? "").components(separatedBy: "\n")
-        guard let from = lines.firstIndex(where: {
-            $0.contains("local.lucarne.ecoute") && !$0.contains("local.lucarne.ecoute.son")
-        }) else {
-            print("SONDE info pile : aucun branchement en attente")
-            return
-        }
-        for (offset, line) in lines[from...].prefix(40).enumerated() {
-            if offset > 0 && line.contains("Thread_") { break }
-            print("SONDE info pile \(line.prefix(170))")
-        }
-    }
-
     @objc private func selfTest() {
-        if testStep == 0 { setvbuf(stdout, nil, _IONBF, 0) }  // lisible même si l'essai bloque
+        if testStep == 0 {
+            setvbuf(stdout, nil, _IONBF, 0)  // lisible même si l'essai bloque
+            testStarted = ProcessInfo.processInfo.systemUptime
+            watchMainThread()
+        }
         testStep += 1
-        print("SONDE étape \(testStep)")
+        print("SONDE étape \(testStep) à \(String(format: "%.1f", ProcessInfo.processInfo.systemUptime - testStarted)) s")
         let sample = FileManager.default.temporaryDirectory.appendingPathComponent("lucarne-essai.txt")
         switch testStep {
         case 1:
@@ -408,5 +388,38 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
             return
         }
         perform(#selector(selfTest), with: nil, afterDelay: 0.7)
+    }
+}
+
+/// Essai : quand le fil principal ne répond plus, dit où il attend.
+/// Hors de la classe, pour tourner sur son propre fil.
+private func watchMainThread() {
+    let file = FileManager.default.temporaryDirectory.appendingPathComponent("lucarne-blocage.txt")
+    Thread.detachNewThread {
+        var reports = 0
+        while reports < 3 {
+            Thread.sleep(forTimeInterval: 0.25)
+            let answered = DispatchSemaphore(value: 0)
+            let asked = ProcessInfo.processInfo.systemUptime
+            DispatchQueue.main.async { answered.signal() }
+            if answered.wait(timeout: .now() + 1.5) == .success { continue }
+            reports += 1
+            let tool = Process()
+            tool.executableURL = URL(fileURLWithPath: "/usr/bin/sample")
+            tool.arguments = [String(getpid()), "1", "-file", file.path]
+            tool.standardOutput = FileHandle.nullDevice
+            tool.standardError = FileHandle.nullDevice
+            if (try? tool.run()) != nil { tool.waitUntilExit() }
+            let lines = ((try? String(contentsOf: file, encoding: .utf8)) ?? "").components(separatedBy: "\n")
+            if let from = lines.firstIndex(where: { $0.contains("com.apple.main-thread") }) {
+                for (offset, line) in lines[from...].prefix(45).enumerated() {
+                    if offset > 0 && line.contains("Thread_") { break }
+                    print("SONDE info pile \(line.prefix(150))")
+                }
+            }
+            answered.wait()
+            let waited = ProcessInfo.processInfo.systemUptime - asked
+            print("SONDE info blocage : le fil principal n'a pas répondu pendant \(String(format: "%.1f", waited)) s")
+        }
     }
 }

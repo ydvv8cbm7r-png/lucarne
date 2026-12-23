@@ -38,6 +38,16 @@ final class MusicTap: @unchecked Sendable {
         }
     }
 
+    /// Branche l'écoute sur les apps dont l'identifiant commence par `prefix`.
+    /// Même la recherche se fait hors du fil principal : tant que macOS attend
+    /// l'autorisation, Core Audio peut ne pas répondre.
+    func start(prefix: String, done: @escaping @Sendable (Bool) -> Void) {
+        control.async { [self] in
+            close()
+            done(open(Self.processes(bundlePrefix: prefix)))
+        }
+    }
+
     func stop() {
         control.async { [self] in close() }
     }
