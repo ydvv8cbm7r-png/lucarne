@@ -96,11 +96,36 @@ check("fenêtre agrandie : pas un plein écran",
       !FullScreenRule.covers(CGRect(x: 0, y: 32, width: 1470, height: 924), screen: laptop))
 check("fenêtre ordinaire : pas un plein écran",
       !FullScreenRule.covers(CGRect(x: 100, y: 100, width: 800, height: 600), screen: laptop))
-check("fenêtre ouverte : marge pour l'ombre",
-      real.windowSize(for: .open).width > real.openedSize.width
-      && real.windowSize(for: .open).height > real.openedSize.height)
-check("fenêtre fermée : marge pour grossir sous la souris",
-      real.windowSize(for: .closed).width >= real.closedSize.width + NotchGeometry.peek.width)
+check("fenêtre : de la place pour le panneau et son ombre",
+      real.windowSize.width > real.openedSize.width && real.windowSize.height > real.openedSize.height)
+let hot = real.hotRect(for: .closed)
+check("zone sensible : la forme, en haut au centre",
+      hot.width == real.closedSize.width && hot.maxY == real.windowSize.height + 2
+      && abs(hot.midX - real.windowSize.width / 2) < 0.5)
+
+// La platine.
+var platter = Platter()
+check("à l'arrêt, le disque ne bouge pas", platter.angle(at: 10) == 0 && platter.speed(at: 10) == 0)
+platter.set(spinning: true, at: 10)
+check("il part avec de l'élan", platter.speed(at: 10.1) > 0 && platter.speed(at: 10.1) < Platter.speed / 2)
+check("puis tourne à 33 tours", abs(platter.speed(at: 15) - Platter.speed) < 0.01)
+let before = platter.angle(at: 15)
+platter.set(spinning: false, at: 15)
+check("à la pause, l'angle ne saute pas", abs(platter.angle(at: 15) - before.truncatingRemainder(dividingBy: 360)) < 0.001)
+check("il ralentit puis s'arrête", platter.speed(at: 15.2) > 50 && platter.speed(at: 20) < 0.01)
+
+// Styles.
+check("un clic fait le tour des pochettes",
+      CoverStyle.allCases.count == 3 && CoverStyle.square.next.next.next == .square)
+check("un clic fait le tour des spectres",
+      SpectrumStyle.allCases.count == 4 && SpectrumStyle.bars.next.next.next.next == .bars)
+
+// Journal de mise à jour.
+check("étape lue", UpdateLog.read("ETAPE Téléchargement…\n") == .working("Téléchargement…"))
+check("déjà à jour", UpdateLog.read("ETAPE Recherche…\nAJOUR\n") == .upToDate)
+check("échec gardé même après d'autres lignes",
+      UpdateLog.read("ECHEC Pas de réseau.\nautre\n") == .failed("Pas de réseau."))
+check("journal vide", UpdateLog.read("") == nil)
 check("pas à la première lecture", !NotchRules.plugChanged(from: nil, to: battery))
 check("pas pour un simple pourcentage",
       !NotchRules.plugChanged(from: unplugged, to: BatteryState(percent: 79, charging: false, plugged: false)))

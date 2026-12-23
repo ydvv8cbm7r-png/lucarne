@@ -4,13 +4,13 @@ Une petite app pour exploiter l'encoche du MacBook. Elle a sa place dans le Dock
 
 **Passe la souris sur l'encoche**, elle s'ouvre :
 
-- **Musique** : la pochette de l'album, des couleurs qui s'accordent avec elle, des barres qui bougent au rythme du son et selon le volume, et précédent, lecture ou pause, suivant (Musique ou Spotify) ;
+- **Musique** : la pochette de l'album **sur une platine** (le disque tourne, le bras se pose et se relève), en **vinyle** ou carrée ; des couleurs qui s'accordent avec elle ; le spectre du son en **barres, pulsation, onde ou points** ; et précédent, lecture ou pause, suivant (Musique ou Spotify). Un clic sur la pochette ou sur le spectre change de style, ou passe par les réglages ;
 - **Fichiers** : glisse-les sur l'encoche pour les garder sous la main, ressors-les d'un glissement, ou envoie-les par **AirDrop** ;
 - **Agenda** : ton prochain rendez-vous dans les 48 heures ;
 - **Miroir** : la caméra, pour te voir avant une visio ;
 - la date et la **batterie**, et la roue dentée pour les réglages.
 
-**Fermée**, elle affiche de chaque côté, selon le moment : le **volume** quand tu le changes, le **chargeur** quand tu le branches ou le débranches, la **pochette** à gauche et les **barres** à droite quand la musique joue.
+**Fermée**, elle affiche de chaque côté, selon le moment : le **volume** quand tu le changes, le **chargeur** quand tu le branches ou le débranches, la **pochette** (ou son disque qui tourne) à gauche et le **spectre** à droite quand la musique joue.
 
 En **plein écran** (vidéo, jeu, présentation), rien ne s'affiche autour de l'encoche : ni volume, ni pochette, ni barres. Passer la souris dessus l'ouvre toujours, après une petite attente.
 
@@ -20,11 +20,13 @@ Chaque élément se coupe dans les réglages.
 
 Il faut macOS 14 ou plus récent et les outils Apple (`xcode-select --install`).
 
-Sur la page GitHub du projet : **Code** > **Download ZIP**, puis dans le Terminal :
+Dans le Terminal :
 
-    bash ~/Downloads/lucarne-main/install.sh
+    git clone https://github.com/ydvv8cbm7r-png/lucarne.git ~/lucarne && bash ~/lucarne/install.sh
 
-Pour mettre à jour, mets d'abord à la corbeille les anciens dossiers et ZIP `lucarne-main…` des Téléchargements, retélécharge le ZIP, puis relance la même commande.
+## Mettre à jour
+
+Clique sur l'icône de Lucarne dans la barre des menus, puis **Mettre à jour…** (ou le même bouton dans les réglages). L'app télécharge la dernière version de ce dépôt, la compile sur ton Mac, se remplace et redémarre ; compte une à deux minutes. En cas d'échec, l'ancienne version reste en place et le détail est dans `~/Library/Logs/Lucarne-maj.log`.
 
 ## Autorisations
 
@@ -42,7 +44,7 @@ Après une mise à jour, macOS les redemande : le script d'installation efface l
 
 ## Vie privée
 
-Aucune mesure d'audience. Un seul appel réseau : quand Musique ne donne pas la pochette (souvent le cas d'un morceau en streaming hors bibliothèque), Lucarne envoie le titre et l'artiste à la recherche d'Apple (iTunes) ; cela se coupe dans les réglages. Le son de la musique est analysé à la volée, jamais enregistré ni envoyé. L'image de la caméra n'est ni enregistrée ni envoyée. Seuls les réglages et les emplacements des fichiers posés sont enregistrés sur le Mac.
+Aucune mesure d'audience. Deux appels réseau seulement : quand Musique ne donne pas la pochette (souvent le cas d'un morceau en streaming hors bibliothèque), Lucarne envoie le titre et l'artiste à la recherche d'Apple (iTunes), ce qui se coupe dans les réglages ; et quand tu cliques sur « Mettre à jour », elle télécharge la dernière version depuis GitHub. Le son de la musique est analysé à la volée, jamais enregistré ni envoyé. L'image de la caméra n'est ni enregistrée ni envoyée. Seuls les réglages et les emplacements des fichiers posés sont enregistrés sur le Mac.
 
 ## Limites de cette première version
 

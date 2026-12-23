@@ -6,7 +6,7 @@ import SwiftUI
 
 @main
 @MainActor
-final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
+final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMenuItemValidation {
     static func main() {
         let app = NSApplication.shared
         let delegate = AppDelegate()
@@ -16,6 +16,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
     }
 
     private lazy var model = NotchModel()
+    private lazy var updater = Updater()
     private var notch: NotchController!
     private var item: NSStatusItem!
     private var window: NSWindow?      // les réglages, créés à la première ouverture
@@ -38,6 +39,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
                                      accessibilityDescription: "Lucarne")
         let menu = NSMenu()
         menu.addItem(entry("Réglages…", #selector(showWindow)))
+        menu.addItem(entry("Mettre à jour…", #selector(update)))
         menu.addItem(.separator())
         menu.addItem(NSMenuItem(title: "Quitter Lucarne",
                                 action: #selector(NSApplication.terminate(_:)), keyEquivalent: "q"))
@@ -57,9 +59,20 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
             return
         }
         notch.watchFullScreen()
-        if model.showDock && !launchedAtLogin {
+        if (model.showDock || updater.status == .installed) && !launchedAtLogin {
             showWindow()  // ouverte à la main ; au démarrage du Mac, elle reste discrète
         }
+        // Pour l'essai de la mise à jour : comme un clic sur « Mettre à jour ».
+        if ProcessInfo.processInfo.environment["LUCARNE_MAJ"] != nil { update() }
+    }
+
+    @objc private func update() {
+        showWindow()  // pour voir où elle en est
+        updater.start()
+    }
+
+    func validateMenuItem(_ item: NSMenuItem) -> Bool {
+        item.action == #selector(update) ? !updater.busy : true
     }
 
     // MARK: Fenêtre, Dock et menus
@@ -88,7 +101,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
     }
 
     private func makeWindow() -> NSWindow {
-        let content = NSHostingController(rootView: SettingsView(model: model))
+        let content = NSHostingController(rootView: SettingsView(model: model, updater: updater))
         content.sizingOptions = .preferredContentSize
         let made = NSWindow(contentViewController: content)
         made.title = "Lucarne"
@@ -129,6 +142,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
         }
         add("Lucarne", [
             entry("À propos de Lucarne", #selector(showAbout)),
+            entry("Mettre à jour…", #selector(update)),
             .separator(),
             entry("Réglages…", #selector(showWindow), ","),
             .separator(),
@@ -165,11 +179,20 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
             name, object: nil, userInfo: info, deliverImmediately: true)
     }
 
-    private func checkSize(_ what: String, _ wanted: CGSize) {
-        let got = notch.frame
-        let top = model.geometry.screen.maxY
-        check(what, got.size == wanted && abs(got.maxY - top) < 1,
-              "(\(Int(got.width))×\(Int(got.height)), haut à \(Int(top - got.maxY)) du bord)")
+    /// La fenêtre ne doit pas changer de taille ; seule la zone sensible suit la forme.
+    private func checkShape(_ what: String, _ state: NotchState) {
+        let frame = notch.frame, geometry = model.geometry
+        let hot = notch.hotRect
+        check(what, frame.size == geometry.windowSize && abs(frame.maxY - geometry.screen.maxY) < 1
+              && hot == geometry.hotRect(for: state),
+              "(fenêtre \(Int(frame.width))×\(Int(frame.height)), zone \(Int(hot.width))×\(Int(hot.height)))")
+    }
+
+    /// Pour information : la fenêtre que macOS désigne sous un point (le vrai clic est essayé ailleurs).
+    private func under(_ x: CGFloat, _ y: CGFloat) -> String {
+        let point = CGPoint(x: notch.frame.minX + x, y: notch.frame.minY + y)
+        let number = NSWindow.windowNumber(at: point, belowWindowWithWindowNumber: 0)
+        return number == notch.windowNumber ? "l'encoche" : "autre chose"
     }
 
     /// Un clic dans l'encoche, comme avec la souris (point compté depuis le bas à gauche).
@@ -286,6 +309,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
         let sample = FileManager.default.temporaryDirectory.appendingPathComponent("lucarne-essai.txt")
         switch testStep {
         case 1:
+            model.coverStyle = .turntable; model.spectrumStyle = .bars
             model.showMusic = true; model.musicWings = true; model.showFiles = true
             model.showLevels = true; model.showCover = true; model.followSound = true
             model.quietInFullScreen = true
@@ -312,11 +336,12 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
                 check("le bureau d'essai n'est pas en plein écran", !FullScreenWatcher.isFullScreen(main))
             }
             check("fenêtre posée", notch.isVisible)
-            checkSize("encoche fermée", screen.windowSize(for: .closed))
+            checkShape("encoche fermée", .closed)
+            print("SONDE info sous la marge : \(under(10, 10)) ; sous la forme : \(under(notch.frame.width / 2, notch.frame.height - 6))")
             NotchModel.forgetAccessibility { code in print("SONDE effacement depuis l'app : code \(code)") }
             model.setOpen(true)
         case 2:
-            checkSize("encoche ouverte", model.geometry.windowSize(for: .open))
+            checkShape("encoche ouverte", .open)
             try? "essai".write(to: sample, atomically: true, encoding: .utf8)
             model.add([sample, sample])
             check("fichier posé une seule fois", model.shelf.count == 1
@@ -345,7 +370,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
             model.setOpen(false)
         case 6:
             endSound()
-            checkSize("encoche avec musique", model.geometry.windowSize(for: .activity))
+            checkShape("encoche avec musique", .activity)
             check("musique à côté de l'encoche", model.activity == .music)
             snapshot(notch.content, "2-musique")
             model.fullScreen = true
@@ -369,8 +394,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
                   model.meter.bars.allSatisfy { $0 == 0 } && model.cover == nil)
             _ = applicationShouldHandleReopen(NSApp, hasVisibleWindows: false)  // comme un clic dans le Dock
         case 12:
-            // La fenêtre de l'encoche rétrécit après l'animation : mesurée une étape plus tard.
-            checkSize("encoche refermée", model.geometry.windowSize(for: .closed))
+            checkShape("encoche refermée", .closed)
             let size = window?.frame.size ?? .zero
             check("réglages affichés", window?.isVisible == true, "(\(Int(size.width))×\(Int(size.height)))")
             check("icône dans le Dock", NSApp.activationPolicy() == .regular)
@@ -395,8 +419,49 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
             break  // le temps de constater que la souris est partie
         case 17:
             check("se referme quand la souris s'éloigne", !model.isOpen && model.state == .closed)
-            checkSize("encoche refermée après le survol", model.geometry.windowSize(for: .closed))
+            checkShape("encoche refermée après le survol", .closed)
             notch.followsPointer = false
+        // Les styles de pochette et de spectre, pour les regarder depuis GitHub.
+        case 18:
+            model.add([sample])
+            let cover = ArtworkLoader.Found(testCover())
+            let invented = NowPlaying(title: "Morceau d'essai", artist: "Lucarne", album: "Essais",
+                                      playing: true, source: "Musique")
+            if let cover = cover { model.rememberCover(cover, for: invented) }
+            post(NowPlaying.musicNotice, ["Player State": "Playing", "Name": "Morceau d'essai",
+                                          "Artist": "Lucarne", "Album": "Essais"])
+            model.coverStyle = .turntable
+            model.spectrumStyle = .wave
+            model.setOpen(true)
+        case 19: break
+        case 20:
+            check("le disque tourne pendant la lecture", model.discTurning)
+            snapshot(notch.content, "5-platine-onde")
+            model.coverStyle = .vinyl
+            model.spectrumStyle = .pulse
+        case 21: break
+        case 22:
+            snapshot(notch.content, "6-vinyle-pulsation")
+            model.coverStyle = .square
+            model.spectrumStyle = .dots
+        case 23: break
+        case 24:
+            snapshot(notch.content, "7-pochette-points")
+            model.coverStyle = .turntable
+            model.spectrumStyle = .bars
+            post(NowPlaying.musicNotice, ["Player State": "Paused", "Name": "Morceau d'essai",
+                                          "Artist": "Lucarne", "Album": "Essais"])
+        case 25, 26, 27, 28: break  // le disque s'arrête de lui-même
+        case 29:
+            check("le disque s'arrête en pause", !model.discTurning && !model.platter.spinning)
+            snapshot(notch.content, "8-pause")
+            post(NowPlaying.musicNotice, ["Player State": "Playing", "Name": "Morceau d'essai",
+                                          "Artist": "Lucarne", "Album": "Essais"])
+            model.setOpen(false)
+        case 30: break
+        case 31:
+            snapshot(notch.content, "9-ailes-platine")
+            post(NowPlaying.musicNotice, ["Player State": "Stopped"])
         default:
             model.clearShelf()
             try? FileManager.default.removeItem(at: sample)

@@ -30,8 +30,56 @@ func state() -> String {
     return "avant-plan \(front) ; bureau \(spaces) ; fenêtres \(shown.joined(separator: " | "))"
 }
 
+/// Une vue qui note les clics qu'elle reçoit.
+final class Target: NSView {
+    var record: (String) -> Void = { _ in }
+    override func acceptsFirstMouse(for event: NSEvent?) -> Bool { true }
+    override func mouseDown(with event: NSEvent) {
+        let point = NSEvent.mouseLocation
+        record("clic \(Int(point.x.rounded())) \(Int(((NSScreen.screens.first?.frame.maxY ?? 0) - point.y).rounded()))")
+    }
+}
+
 let arguments = Array(CommandLine.arguments.dropFirst())
 switch arguments.first {
+case "largeur":
+    print(Int(NSScreen.screens.first?.frame.width ?? 0))
+
+case "fond":
+    // fond SECONDES FICHIER : une fenêtre ordinaire sur tout l'écran, qui note les clics reçus.
+    let app = NSApplication.shared
+    app.setActivationPolicy(.regular)
+    let seconds = arguments.count > 1 ? Double(arguments[1]) ?? 20 : 20
+    let file = URL(fileURLWithPath: arguments.count > 2 ? arguments[2] : "/tmp/clics.txt")
+    DispatchQueue.main.async {
+        guard let screen = NSScreen.screens.first else { exit(1) }
+        let window = NSWindow(contentRect: screen.visibleFrame, styleMask: [.borderless],
+                              backing: .buffered, defer: false)
+        window.backgroundColor = .systemTeal
+        let view = Target(frame: CGRect(origin: .zero, size: screen.visibleFrame.size))
+        view.record = { line in
+            let old = (try? String(contentsOf: file, encoding: .utf8)) ?? ""
+            try? (old + line + "\n").write(to: file, atomically: true, encoding: .utf8)
+        }
+        window.contentView = view
+        window.setFrame(screen.visibleFrame, display: true)
+        window.makeKeyAndOrderFront(nil)
+        app.activate(ignoringOtherApps: true)
+        DispatchQueue.main.asyncAfter(deadline: .now() + seconds) { exit(0) }
+    }
+    app.run()
+
+case "clic":
+    // clic X Y : un vrai clic (origine en haut à gauche de l'écran).
+    let point = CGPoint(x: Double(arguments[1]) ?? 0, y: Double(arguments[2]) ?? 0)
+    CGWarpMouseCursorPosition(point)
+    CGAssociateMouseAndMouseCursorPosition(1)
+    for type in [CGEventType.mouseMoved, .leftMouseDown, .leftMouseUp] {
+        CGEvent(mouseEventSource: nil, mouseType: type, mouseCursorPosition: point,
+                mouseButton: .left)?.post(tap: .cghidEventTap)
+        usleep(80_000)
+    }
+
 case "annonce":
     // Une musique « en cours », comme l'app Musique la signale.
     DistributedNotificationCenter.default().postNotificationName(

@@ -13,7 +13,6 @@ struct NotchGeometry: Equatable {
     static let virtualWidth: CGFloat = 190
     static let wing: CGFloat = 46                            // débord d'une activité, de chaque côté
     static let openArea = CGSize(width: 600, height: 176)    // panneau ouvert, sous l'encoche
-    static let slack = CGSize(width: 12, height: 6)          // marge de la fenêtre encoche fermée
     static let shadowRoom = CGSize(width: 48, height: 32)    // marge du panneau ouvert, pour son ombre
     static let peek = CGSize(width: 8, height: 3)            // l'encoche grossit sous la souris
 
@@ -53,12 +52,18 @@ extension NotchGeometry {
         }
     }
 
-    /// La fenêtre : la forme, plus de quoi grossir, rebondir et porter son ombre.
-    /// La marge est transparente : les clics la traversent.
-    func windowSize(for state: NotchState) -> CGSize {
+    /// La fenêtre garde toujours cette taille : la redimensionner pendant une animation la
+    /// faisait sauter. Elle a la place du panneau ouvert, de son élan et de son ombre ;
+    /// sa partie transparente laisse passer les clics.
+    var windowSize: CGSize {
+        CGSize(width: openedSize.width + Self.shadowRoom.width, height: openedSize.height + Self.shadowRoom.height)
+    }
+
+    /// Place de la forme dans la fenêtre (origine en bas à gauche) : la zone qui réagit à la souris.
+    func hotRect(for state: NotchState) -> CGRect {
         let shape = size(for: state)
-        let margin = state == .open ? Self.shadowRoom : Self.slack
-        return CGSize(width: shape.width + margin.width, height: shape.height + margin.height)
+        return CGRect(x: (windowSize.width - shape.width) / 2, y: windowSize.height - shape.height,
+                      width: shape.width, height: shape.height + 2)
     }
 }
 
@@ -193,5 +198,83 @@ enum Shelf {
             result.append(url)
         }
         return Array(result.prefix(limit))
+    }
+}
+
+/// Les façons de montrer la pochette.
+enum CoverStyle: String, CaseIterable, Identifiable {
+    case turntable, vinyl, square
+
+    var id: String { rawValue }
+    var name: String {
+        switch self {
+        case .turntable: return "Tourne-disque"
+        case .vinyl: return "Vinyle"
+        case .square: return "Pochette"
+        }
+    }
+    /// Le style d'après, pour changer d'un clic.
+    var next: CoverStyle { Self.allCases[(Self.allCases.firstIndex(of: self)! + 1) % Self.allCases.count] }
+}
+
+/// Les façons de dessiner le spectre du son.
+enum SpectrumStyle: String, CaseIterable, Identifiable {
+    case bars, pulse, wave, dots
+
+    var id: String { rawValue }
+    var name: String {
+        switch self {
+        case .bars: return "Barres"
+        case .pulse: return "Pulsation"
+        case .wave: return "Onde"
+        case .dots: return "Points"
+        }
+    }
+    var next: SpectrumStyle { Self.allCases[(Self.allCases.firstIndex(of: self)! + 1) % Self.allCases.count] }
+}
+
+/// La rotation du disque : 33 tours, avec l'élan d'une vraie platine au départ et à l'arrêt.
+struct Platter: Equatable {
+    static let speed = 200.0       // degrés par seconde : 33 tours un tiers par minute
+    static let inertia = 0.4       // constante de temps de l'élan, en secondes
+
+    private(set) var spinning = false
+    private var changed = 0.0      // instant du dernier départ ou arrêt
+    private var startAngle = 0.0   // angle à cet instant
+    private var startSpeed = 0.0   // vitesse à cet instant
+
+    private var goal: Double { spinning ? Self.speed : 0 }
+
+    func speed(at time: Double) -> Double {
+        goal + (startSpeed - goal) * exp(-max(0, time - changed) / Self.inertia)
+    }
+
+    func angle(at time: Double) -> Double {
+        let elapsed = max(0, time - changed)
+        return startAngle + goal * elapsed
+            + (startSpeed - goal) * Self.inertia * (1 - exp(-elapsed / Self.inertia))
+    }
+
+    mutating func set(spinning on: Bool, at time: Double) {
+        guard on != spinning else { return }
+        startAngle = angle(at: time).truncatingRemainder(dividingBy: 360)
+        startSpeed = speed(at: time)
+        changed = time
+        spinning = on
+    }
+}
+
+/// Ce que dit le journal du script de mise à jour (`maj.sh`).
+enum UpdateLog {
+    enum Step: Equatable { case working(String), upToDate, failed(String) }
+
+    static func read(_ text: String) -> Step? {
+        var step: Step?
+        for line in text.split(separator: "\n") {
+            if line.hasPrefix("ETAPE ") { step = .working(String(line.dropFirst(6))) }
+            else if line == "AJOUR" { step = .upToDate }
+            else if line.hasPrefix("ECHEC ") { return .failed(String(line.dropFirst(6))) }
+        }
+        return step
     }
 }

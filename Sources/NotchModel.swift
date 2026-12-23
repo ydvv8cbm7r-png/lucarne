@@ -36,6 +36,14 @@ final class NotchModel: ObservableObject {
     }
     /// Barres au rythme du vrai son (sinon simple animation).
     @Published var followSound = true { didSet { defaults.set(!followSound, forKey: "noSound"); update() } }
+    /// La pochette : sur une platine, en vinyle ou carrée.
+    @Published var coverStyle = CoverStyle.turntable {
+        didSet { defaults.set(coverStyle.rawValue, forKey: "coverStyle") }
+    }
+    /// Le dessin du spectre du son.
+    @Published var spectrumStyle = SpectrumStyle.bars {
+        didSet { defaults.set(spectrumStyle.rawValue, forKey: "spectrumStyle") }
+    }
     /// En plein écran (vidéo, jeu), rien ne s'affiche à côté de l'encoche.
     @Published var quietInFullScreen = true {
         didSet { defaults.set(!quietInFullScreen, forKey: "noQuiet"); update(); stateChanged() }
@@ -57,6 +65,12 @@ final class NotchModel: ObservableObject {
         didSet { guard fullScreen != oldValue else { return }; update(); stateChanged() }
     }
     @Published private(set) var activity: Activity? = nil
+    /// La dernière activité montrée : elle reste dessinée pendant qu'elle rentre dans l'encoche.
+    @Published private(set) var lastActivity: Activity? = nil
+    /// Vrai tant que le disque tourne, élan de l'arrêt compris.
+    @Published private(set) var discTurning = false
+    /// L'angle du disque au fil du temps.
+    private(set) var platter = Platter()
     @Published private(set) var track: NowPlaying? = nil
     @Published private(set) var cover: NSImage? = nil
     @Published private(set) var tint = Palette.neutral
@@ -96,6 +110,8 @@ final class NotchModel: ObservableObject {
     private let artwork = ArtworkLoader()
     private var coverKey: String?
     private var coverTask: Task<Void, Never>?
+    private var coastTimer: Task<Void, Never>?
+    private var refreshed = Date.distantPast
 
     init() {
         showMusic = !defaults.bool(forKey: "noMusic")
@@ -111,6 +127,8 @@ final class NotchModel: ObservableObject {
         onlineCover = !defaults.bool(forKey: "noOnlineCover")
         followSound = !defaults.bool(forKey: "noSound")
         quietInFullScreen = !defaults.bool(forKey: "noQuiet")
+        coverStyle = defaults.string(forKey: "coverStyle").flatMap(CoverStyle.init) ?? .turntable
+        spectrumStyle = defaults.string(forKey: "spectrumStyle").flatMap(SpectrumStyle.init) ?? .bars
         shelf = (defaults.stringArray(forKey: "shelf") ?? [])
             .filter { FileManager.default.fileExists(atPath: $0) }
             .map { URL(fileURLWithPath: $0) }
@@ -144,16 +162,22 @@ final class NotchModel: ObservableObject {
 
     /// Relit ce qui a pu changer pendant que l'encoche était fermée.
     func refresh() {
+        refreshed = Date()
         canPressKeys = AXIsProcessTrusted()
         let present = shelf.filter { FileManager.default.fileExists(atPath: $0.path) }
         if present.count != shelf.count { shelf = present }
         refreshAgenda()
     }
 
+    /// À appeler avant d'ouvrir : lire l'agenda pendant l'animation la faisait accrocher.
+    func prepare() {
+        if Date().timeIntervalSince(refreshed) > 2 { refresh() }
+    }
+
     func setOpen(_ open: Bool) {
         guard open != isOpen else { return }
         isOpen = open
-        if open { hovering = false; refresh() } else { mirrorOn = false }
+        if open { hovering = false; prepare() } else { mirrorOn = false }
         update()
     }
 
@@ -170,18 +194,36 @@ final class NotchModel: ObservableObject {
 
     private func update() {
         let playing = showMusic && track?.playing == true
+        spin(playing)
         // Les barres ne tournent que si on peut les voir.
         let heard = playing && ((musicWings && !hushed) || isOpen)
         meter.run(heard ? (track?.source == "Spotify" ? "com.spotify.client" : "com.apple.Music") : nil,
                   listen: followSound)
         let next = NotchRules.activity(level: level, charge: charge, musicPlaying: playing && musicWings,
                                        hushed: hushed)
+        if let next = next, next != lastActivity { lastActivity = next }
         if next != activity { activity = next }
         let wanted = NotchRules.state(open: isOpen, activity: next)
         if wanted != state {
             leaving = state == .open
             state = wanted
             stateChanged()
+        }
+    }
+
+    private func spin(_ on: Bool) {
+        guard on != platter.spinning else { return }
+        platter.set(spinning: on, at: Date().timeIntervalSinceReferenceDate)
+        coastTimer?.cancel()
+        if on {
+            discTurning = true
+            return
+        }
+        // Le temps que le disque s'arrête de lui-même.
+        coastTimer = Task { [weak self] in
+            try? await Task.sleep(nanoseconds: 2_000_000_000)
+            guard !Task.isCancelled else { return }
+            self?.discTurning = false
         }
     }
 

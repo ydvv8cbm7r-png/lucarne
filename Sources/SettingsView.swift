@@ -3,6 +3,7 @@ import SwiftUI
 /// La fenêtre de l'app : ce que montre l'encoche, et comment elle s'ouvre.
 struct SettingsView: View {
     @ObservedObject var model: NotchModel
+    @ObservedObject var updater: Updater
 
     private static let icon: NSImage? = Bundle.main.url(forResource: "AppIcon", withExtension: "icns")
         .flatMap { NSImage(contentsOf: $0) }
@@ -22,11 +23,28 @@ struct SettingsView: View {
                         .font(.system(size: 11)).foregroundStyle(.secondary)
                 }
                 Spacer()
+                Button("Mettre à jour") { updater.start() }
+                    .disabled(updater.busy)
+                    .help("Installe la dernière version publiée sur GitHub")
             }
             .padding(.horizontal, 20)
             .padding(.top, 14)
+            updateStatus
 
             Form {
+                Section("Style") {
+                    Picker("Pochette", selection: $model.coverStyle) {
+                        ForEach(CoverStyle.allCases) { Text($0.name).tag($0) }
+                    }
+                    .pickerStyle(.segmented)
+                    Picker("Spectre du son", selection: $model.spectrumStyle) {
+                        ForEach(SpectrumStyle.allCases) { Text($0.name).tag($0) }
+                    }
+                    .pickerStyle(.segmented)
+                    Text("Dans l'encoche ouverte, un clic sur la pochette ou sur le spectre change aussi de style.")
+                        .font(.system(size: 11)).foregroundStyle(.secondary)
+                }
+                .disabled(!model.showMusic)
                 Section("Musique") {
                     Toggle("Musique", isOn: $model.showMusic)
                     Toggle("Animation autour de l'encoche pendant la musique", isOn: $model.musicWings)
@@ -76,5 +94,32 @@ struct SettingsView: View {
         }
         .frame(width: 440, height: 750)
         .environment(\.locale, Locale(identifier: "fr_FR"))
+    }
+
+    /// Où en est la mise à jour.
+    @ViewBuilder private var updateStatus: some View {
+        Group {
+            switch updater.status {
+            case .idle:
+                EmptyView()
+            case .working(let step):
+                HStack(spacing: 8) {
+                    ProgressView().controlSize(.small)
+                    Text(step)
+                }
+            case .upToDate:
+                Label("Tu as déjà la dernière version.", systemImage: "checkmark.circle.fill")
+            case .installed:
+                Label("Lucarne \(Self.version) vient d'être installée.", systemImage: "checkmark.circle.fill")
+            case .failed(let why):
+                VStack(spacing: 4) {
+                    Text(why).foregroundStyle(.orange).multilineTextAlignment(.center)
+                    Button("Voir le détail") { NSWorkspace.shared.open(updater.log) }
+                }
+            }
+        }
+        .font(.system(size: 12))
+        .padding(.horizontal, 20)
+        .padding(.top, 8)
     }
 }

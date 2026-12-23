@@ -89,7 +89,6 @@ final class NotchController: NSObject {
     private let container = NotchContainer(frame: NSRect(x: 0, y: 0, width: 200, height: 32))
     private var openTask: Task<Void, Never>?
     private var closeTask: Task<Void, Never>?
-    private var shrinkTask: Task<Void, Never>?
     private var watch: Timer?
     private var outside = 0
     private let fullScreen = FullScreenWatcher()
@@ -98,6 +97,7 @@ final class NotchController: NSObject {
 
     var frame: NSRect { panel.frame }
     var isVisible: Bool { panel.isVisible }
+    var hotRect: NSRect { container.hotRect }
     var windowNumber: Int { panel.windowNumber }
     var content: NSView { container }
 
@@ -147,45 +147,30 @@ final class NotchController: NSObject {
             leftArea: screen.auxiliaryTopLeftArea?.width,
             rightArea: screen.auxiliaryTopRightArea?.width,
             menuBar: screen.frame.maxY - screen.visibleFrame.maxY)
-        shrinkTask?.cancel()
-        setFrame(model.geometry.frame(model.geometry.windowSize(for: model.state)))
+        // La fenêtre ne change de taille que si l'écran change : la redimensionner pendant
+        // une animation la faisait sauter.
+        panel.setFrame(model.geometry.frame(model.geometry.windowSize), display: true)
+        container.hotRect = model.geometry.hotRect(for: model.state)
         applyQuiet()
-        panel.orderFrontRegardless()
+        if !hidden { panel.orderFrontRegardless() }
     }
 
     private func stateChanged() {
-        let target = model.geometry.frame(model.geometry.windowSize(for: model.state))
-        let now = panel.frame.size
-        shrinkTask?.cancel()
-        if target.width >= now.width && target.height >= now.height {
-            setFrame(target)
-        } else {
-            // La fenêtre rétrécit après l'animation, pour ne pas la couper.
-            let room = CGSize(width: max(target.width, now.width), height: max(target.height, now.height))
-            setFrame(model.geometry.frame(room))
-            shrinkTask = Task { [weak self] in
-                try? await Task.sleep(nanoseconds: 450_000_000)
-                guard !Task.isCancelled else { return }
-                self?.setFrame(target)
-            }
-        }
+        // Seule la zone qui réagit à la souris suit la forme : la marge reste transparente,
+        // et macOS laisse passer les clics à travers.
+        container.hotRect = model.geometry.hotRect(for: model.state)
         applyQuiet()
         updateWatch()
-    }
-
-    /// Place la fenêtre, et la zone qui réagit à la souris : la forme, pas la marge.
-    private func setFrame(_ frame: NSRect) {
-        panel.setFrame(frame, display: true)
-        let shape = model.geometry.size(for: model.state)
-        container.hotRect = NSRect(x: (frame.width - shape.width) / 2, y: frame.height - shape.height,
-                                   width: shape.width, height: shape.height + 2)
+        if model.state == .open { NotchController.journal("encoche ouverte") }
     }
 
     /// Sans vraie encoche, la forme noire serait posée sur la vidéo : en plein écran, on l'efface.
+    private var hidden: Bool { model.hushed && !model.geometry.real && !model.isOpen }
+
     private func applyQuiet() {
-        let hidden = model.hushed && !model.geometry.real && !model.isOpen
-        panel.alphaValue = hidden ? 0 : 1
-        panel.ignoresMouseEvents = hidden
+        // Ne jamais toucher à `ignoresMouseEvents` : macOS cesserait de laisser passer
+        // les clics à travers les parties transparentes.
+        if hidden { panel.orderOut(nil) } else if !panel.isVisible { panel.orderFrontRegardless() }
     }
 
     /// Suit le plein écran sur l'écran de l'encoche.
@@ -212,6 +197,7 @@ final class NotchController: NSObject {
     private func pointerEntered() {
         closeTask?.cancel()
         guard !model.isOpen else { return }
+        model.prepare()
         model.hovering = true
         updateWatch()
         guard model.openOnHover else { return }

@@ -11,18 +11,16 @@ enum Springs {
     static let frame = Animation.linear(duration: 1.0 / 30)
 }
 
-/// Le contenu naît de l'encoche : il se précise depuis un léger flou, en descendant.
-/// Avec « Réduire les animations », il n'y a plus qu'un fondu.
+/// Ce qui change à côté de l'encoche se précise en descendant, sans flou : le flou
+/// coûte cher à dessiner et faisait accrocher l'ouverture.
 struct Materialize: ViewModifier {
     let hidden: Bool
     let reduced: Bool
 
     func body(content: Content) -> some View {
-        let moving = hidden && !reduced
-        return content
+        content
             .opacity(hidden ? 0 : 1)
-            .blur(radius: moving ? 8 : 0)
-            .scaleEffect(moving ? 0.88 : 1, anchor: .top)
+            .scaleEffect(hidden && !reduced ? 0.88 : 1, anchor: .top)
     }
 
     private static func change(_ reduced: Bool) -> AnyTransition {
@@ -35,11 +33,29 @@ struct Materialize: ViewModifier {
         .asymmetric(insertion: change(reduced).animation(Springs.content.delay(delay)),
                     removal: change(reduced).animation(.easeIn(duration: 0.12)))
     }
+}
 
-    /// Seule la sortie est animée : à l'entrée, chaque carte s'en charge (`Reveal`).
-    static func leave(reduced: Bool) -> AnyTransition {
-        .asymmetric(insertion: .identity,
-                    removal: change(reduced).animation(.easeIn(duration: 0.14)))
+/// Une taille, ancrée en haut : le panneau sort de l'encoche et y rentre.
+struct Shrunk: ViewModifier {
+    let scale: CGFloat
+
+    func body(content: Content) -> some View {
+        content.scaleEffect(scale, anchor: .top)
+    }
+}
+
+extension AnyTransition {
+    /// Le panneau suit la forme : il grandit avec elle à l'ouverture, et à la fermeture il
+    /// rentre avec elle dans l'encoche, au lieu de s'effacer sur place.
+    static func intoNotch(reduced: Bool) -> AnyTransition {
+        if reduced { return AnyTransition.opacity.animation(.easeOut(duration: 0.15)) }
+        func scale(_ value: CGFloat) -> AnyTransition {
+            .modifier(active: Shrunk(scale: value), identity: Shrunk(scale: 1))
+        }
+        return .asymmetric(
+            insertion: scale(0.86).animation(Springs.open),
+            removal: scale(0.36).animation(Springs.close)
+                .combined(with: AnyTransition.opacity.animation(.easeOut(duration: 0.18))))
     }
 }
 
@@ -65,11 +81,9 @@ struct Reveal: ViewModifier {
         let waiting = !shown && !reduceMotion
         return content
             .opacity(shown ? 1 : 0)
-            .blur(radius: waiting ? 6 : 0)
-            .scaleEffect(waiting ? 0.92 : 1, anchor: .top)
-            .offset(y: waiting ? -12 : 0)
+            .offset(y: waiting ? -8 : 0)
             .onAppear {
-                withAnimation(Springs.content.delay(0.05 + 0.05 * Double(order))) { shown = true }
+                withAnimation(Springs.content.delay(0.06 + 0.04 * Double(order))) { shown = true }
             }
     }
 }

@@ -11,7 +11,8 @@ if ! xcode-select -p >/dev/null 2>&1; then
   echo "Puis relance ce script une fois l'installation finie."
   exit 1
 fi
-bash build.sh
+# La mise à jour depuis l'app a déjà compilé.
+if [ "${1:-}" != "--deja-compile" ]; then bash build.sh; fi
 DEST=/Applications
 if [ ! -w "$DEST" ]; then DEST="$HOME/Applications"; mkdir -p "$DEST"; fi
 pkill -x Lucarne 2>/dev/null || true

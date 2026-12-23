@@ -112,7 +112,7 @@ jobs:
   outils-seuls:
     # Comme sur un Mac sans Xcode : seulement les outils Apple (xcode-select --install).
     runs-on: xcode-27
-    timeout-minutes: 10
+    timeout-minutes: 20
     steps:
       - uses: actions/checkout@v4
       - name: Compilation avec les seuls outils Apple
@@ -133,6 +133,73 @@ jobs:
         timeout-minutes: 4
         shell: bash
         run: bash .github/essai/essai-auto.sh
+      - name: Les clics traversent la marge de la fenêtre
+        timeout-minutes: 3
+        shell: bash
+        run: |
+          xcrun swiftc -swift-version 5 .github/essai/outils.swift -o outils
+          mkdir -p Fond.app/Contents/MacOS
+          cp outils Fond.app/Contents/MacOS/Fond
+          cat > Fond.app/Contents/Info.plist <<'PLIST'
+          <?xml version="1.0" encoding="UTF-8"?>
+          <plist version="1.0"><dict>
+          <key>CFBundleExecutable</key><string>Fond</string>
+          <key>CFBundleIdentifier</key><string>local.lucarne.essai.fond</string>
+          <key>CFBundlePackageType</key><string>APPL</string>
+          </dict></plist>
+          PLIST
+          codesign --force --sign - Fond.app
+          journal="$RUNNER_TEMP/journal.txt"
+          clics="$RUNNER_TEMP/clics.txt"; : > "$clics"
+          defaults write local.lucarne.app noSound -bool true
+          LUCARNE_JOURNAL="$journal" build/Lucarne.app/Contents/MacOS/Lucarne > app.log 2>&1 & pid=$!
+          open -n Fond.app --args fond 40 "$clics"
+          sleep 6
+          milieu=$(( $(./outils largeur) / 2 ))
+          ./outils clic 60 500; sleep 1                     # loin de l'encoche : témoin
+          ./outils clic $(( milieu - 250 )) 150; sleep 1    # dans la partie transparente de la fenêtre
+          ./outils clic $milieu 8; sleep 2                  # sur l'encoche : elle doit s'ouvrir
+          echo "Clics reçus derrière :"; cat "$clics"; echo "Journal :"; cat "$journal"
+          kill $pid || true
+          if ! grep -qx "clic 60 500" "$clics"; then
+            echo "::warning::Les clics simulés n'arrivent pas sur cette machine : traversée non essayée."
+          elif ! grep -qx "clic $(( milieu - 250 )) 150" "$clics"; then
+            echo "::error::La partie transparente de la fenêtre bloque les clics."; exit 1
+          else
+            echo "::notice::Les clics traversent la partie transparente de la fenêtre."
+          fi
+          grep -qx "encoche ouverte" "$journal" || { echo "::error::Le clic sur l'encoche ne l'ouvre pas."; exit 1; }
+      - name: Bouton « Mettre à jour », pour de vrai
+        timeout-minutes: 8
+        shell: bash
+        run: |
+          # Comme sur le Mac : la mise à jour ne dispose que des outils Apple.
+          sudo xcode-select --switch /Library/Developer/CommandLineTools
+          # Une app installée « en retard », lancée comme depuis le Finder, à qui l'on demande de se mettre à jour.
+          LUCARNE_COMMIT=ancien bash install.sh
+          pkill -x Lucarne || true; sleep 2
+          open --env LUCARNE_MAJ=1 /Applications/Lucarne.app
+          sleep 2; premier="$(pgrep -x Lucarne || true)"
+          journal="$HOME/Library/Logs/Lucarne-maj.log"
+          nouveau=""
+          for _ in $(seq 1 120); do
+            nouveau="$(pgrep -x Lucarne || true)"
+            if [ -n "$nouveau" ] && [ "$nouveau" != "$premier" ]; then break; fi
+            nouveau=""
+            grep -q "^ECHEC " "$journal" 2>/dev/null && break
+            sleep 3
+          done
+          cat "$journal" || true
+          voulu="$(git ls-remote https://github.com/ydvv8cbm7r-png/lucarne.git HEAD | cut -f1)"
+          installe="$(cat /Applications/Lucarne.app/Contents/Resources/commit.txt)"
+          if [ -z "$premier" ] || [ -z "$nouveau" ] || [ "$installe" != "$voulu" ]; then
+            echo "::error::Mise à jour non faite (processus $premier puis $nouveau, installé $installe, attendu $voulu)."
+            exit 1
+          fi
+          echo "::notice::Mise à jour faite par l'app elle-même : relancée avec la dernière version."
+          screencapture -x "$RUNNER_TEMP/apercus/10-mise-a-jour.png"
+          sips -Z 960 "$RUNNER_TEMP/apercus/10-mise-a-jour.png" > /dev/null
+          pkill -x Lucarne || true
       - name: Aperçus
         if: always()
         shell: bash

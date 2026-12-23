@@ -31,10 +31,6 @@ struct NotchShape: Shape {
 
 private let secondary = Color.white.opacity(0.6)
 
-private extension Color {
-    init(_ color: RGB) { self.init(.sRGB, red: color.r, green: color.g, blue: color.b) }
-}
-
 struct NotchView: View {
     @ObservedObject var model: NotchModel
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
@@ -58,9 +54,10 @@ struct NotchView: View {
             shape.fill(Color.black)
                 .shadow(color: Color.black.opacity(expanded ? 0.45 : 0), radius: 14, y: 8)
             // Un liseré à peine visible sous le panneau, pour le détacher d'un fond sombre.
-            shape.stroke(LinearGradient(colors: [Color.clear, Color.white.opacity(expanded ? 0.13 : 0)],
+            shape.stroke(LinearGradient(colors: [Color.clear, Color.white.opacity(0.13)],
                                         startPoint: .top, endPoint: .bottom), lineWidth: 1)
-            content
+                .opacity(expanded ? 1 : 0)
+            content(size)
                 .frame(width: size.width, height: size.height, alignment: .top)
                 .clipShape(shape)
         }
@@ -76,19 +73,24 @@ struct NotchView: View {
         .environment(\.locale, Locale(identifier: "fr_FR"))
     }
 
-    @ViewBuilder private var content: some View {
+    private func content(_ size: CGSize) -> some View {
         let geometry = model.geometry
-        switch model.state {
-        case .closed:
-            EmptyView()
-        case .activity:
+        let wings = model.state == .activity
+        // Les ailes suivent la forme : elles sortent de l'encoche et y rentrent.
+        let width = model.state == .open ? geometry.activitySize.width
+            : model.state == .closed ? geometry.notch.width : size.width
+        let fade: Animation? = reduceMotion ? nil
+            : wings ? .easeOut(duration: 0.22).delay(0.07) : .easeIn(duration: 0.16)
+        return ZStack(alignment: .top) {
+            // Toujours là, même encoche fermée : sinon elles s'effaçaient sur place.
             ActivityStrip(model: model)
-                .frame(width: geometry.activitySize.width, height: geometry.activitySize.height)
-                .transition(Materialize.appear(delay: 0.07, reduced: reduceMotion))
-        case .open:
-            OpenPanel(model: model)
-                .frame(width: geometry.openedSize.width, height: geometry.openedSize.height, alignment: .top)
-                .transition(Materialize.leave(reduced: reduceMotion))
+                .animation(fade) { $0.opacity(wings ? 1 : 0) }
+                .frame(width: width, height: geometry.notch.height)
+            if expanded {
+                OpenPanel(model: model)
+                    .frame(width: geometry.openedSize.width, height: geometry.openedSize.height, alignment: .top)
+                    .transition(.intoNotch(reduced: reduceMotion))
+            }
         }
     }
 }
@@ -99,9 +101,12 @@ struct ActivityStrip: View {
     @ObservedObject var model: NotchModel
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
+    /// L'activité en cours, ou celle qui est en train de rentrer dans l'encoche.
+    private var shown: Activity? { model.activity ?? model.lastActivity }
+
     /// Change quand ce qui s'affiche change de nature.
     private var kind: String {
-        switch model.activity {
+        switch shown {
         case .level(let notice)?: return notice.kind.rawValue
         case .charge?: return "charge"
         case .music?: return "music"
@@ -115,7 +120,7 @@ struct ActivityStrip: View {
             ZStack { leading.id(kind).transition(swap) }
                 .frame(width: NotchGeometry.wing - 8, alignment: .center)
                 .padding(.leading, 8)
-            Spacer(minLength: model.geometry.notch.width)
+            Spacer(minLength: 0)
             ZStack { trailing.id(kind).transition(swap) }
                 .frame(width: NotchGeometry.wing - 8, alignment: .center)
                 .padding(.trailing, 8)
@@ -125,7 +130,7 @@ struct ActivityStrip: View {
     }
 
     @ViewBuilder private var leading: some View {
-        switch model.activity {
+        switch shown {
         case .level(let notice)?:
             Image(systemName: notice.symbol).font(.system(size: 13, weight: .semibold))
                 .contentTransition(.symbolEffect(.replace))
@@ -135,14 +140,14 @@ struct ActivityStrip: View {
                 .font(.system(size: 13, weight: .semibold))
                 .foregroundStyle(battery.plugged ? Color.green : Color.white)
         case .music?:
-            Cover(image: model.cover, tint: model.tint, size: 22)
+            CoverArt(model: model, size: 22, visible: model.state == .activity)
         case .none:
             EmptyView()
         }
     }
 
     @ViewBuilder private var trailing: some View {
-        switch model.activity {
+        switch shown {
         case .level(let notice)?:
             Capsule().fill(Color.white.opacity(0.22))
                 .frame(width: 32, height: 5)
@@ -156,60 +161,11 @@ struct ActivityStrip: View {
                 .contentTransition(.numericText())
                 .fixedSize()
         case .music?:
-            SoundBars(meter: model.meter, tint: model.tint)
+            Equalizer(meter: model.meter, style: model.spectrumStyle, tint: model.tint,
+                      moving: model.state == .activity && model.track?.playing == true)
         case .none:
             EmptyView()
         }
-    }
-}
-
-/// La pochette, ou une note de musique sur la couleur du moment.
-struct Cover: View {
-    let image: NSImage?
-    let tint: RGB
-    let size: CGFloat
-
-    var body: some View {
-        ZStack {
-            if let image = image {
-                Image(nsImage: image)
-                    .resizable()
-                    .interpolation(.high)
-                    .scaledToFill()
-                    .frame(width: size, height: size)
-                    .id(ObjectIdentifier(image))
-                    .transition(.opacity.combined(with: .scale(scale: 1.15)))
-            } else {
-                LinearGradient(colors: [Color(tint.lighter(0.25)), Color(tint)],
-                               startPoint: .topLeading, endPoint: .bottomTrailing)
-                Image(systemName: "music.note").font(.system(size: size * 0.45, weight: .bold))
-            }
-        }
-        .frame(width: size, height: size)
-        .clipShape(RoundedRectangle(cornerRadius: size * 0.22, style: .continuous))
-        .animation(.easeInOut(duration: 0.4), value: image.map { ObjectIdentifier($0) })
-    }
-}
-
-/// Les barres qui suivent la musique, aux couleurs de la pochette.
-struct SoundBars: View {
-    @ObservedObject var meter: LevelMeter
-    let tint: RGB
-    var height: CGFloat = 16
-    var width: CGFloat = 2.5
-    var spacing: CGFloat = 2
-
-    var body: some View {
-        HStack(alignment: .center, spacing: spacing) {
-            ForEach(meter.bars.indices, id: \.self) { bar in
-                Capsule()
-                    .fill(LinearGradient(colors: [Color(tint.lighter(0.4)), Color(tint)],
-                                         startPoint: .top, endPoint: .bottom))
-                    .frame(width: width, height: max(width, height * CGFloat(meter.bars[bar])))
-                    .animation(Springs.frame, value: meter.bars[bar])
-            }
-        }
-        .frame(height: height)
     }
 }
 
@@ -373,7 +329,11 @@ struct MusicCard: View {
                         .contentTransition(.opacity)
                     Spacer(minLength: 2)
                     if model.track != nil {
-                        SoundBars(meter: model.meter, tint: model.tint, height: 20, width: 5, spacing: 3)
+                        Equalizer(meter: model.meter, style: model.spectrumStyle, tint: model.tint,
+                                  moving: model.track?.playing == true, height: 20, large: true)
+                            .contentShape(Rectangle())
+                            .onTapGesture { model.spectrumStyle = model.spectrumStyle.next }
+                            .help("\(model.spectrumStyle.name) : clique pour changer de style")
                     }
                 }
                 .frame(height: 68, alignment: .top)
@@ -404,8 +364,8 @@ struct MusicCard: View {
     }
 }
 
-/// La grande pochette : elle respire avec les graves et éclaire la carte de ses couleurs ;
-/// en pause, elle recule et s'éteint, comme dans Musique.
+/// La grande pochette : elle respire avec les graves et éclaire la carte de ses couleurs.
+/// Carrée, elle recule en pause comme dans Musique ; en disque, c'est le bras qui se relève.
 private struct BigCover: View {
     @ObservedObject var model: NotchModel
     @ObservedObject var meter: LevelMeter
@@ -415,8 +375,10 @@ private struct BigCover: View {
         let known = model.track != nil
         let playing = model.track?.playing == true
         let light: Double = !known ? 0 : playing ? 0.35 + 0.45 * Double(bass) : 0.18
-        return Cover(image: model.cover, tint: model.tint, size: 68)
-            .scaleEffect(!known || playing ? 1 + 0.045 * bass : 0.86)
+        let scale: CGFloat = model.coverStyle != .square ? 1 + 0.012 * bass
+            : !known || playing ? 1 + 0.045 * bass : 0.86
+        return CoverArt(model: model, size: 68)
+            .scaleEffect(scale)
             .background(
                 glow
                     .scaleEffect(1 + 0.14 * bass)
@@ -424,6 +386,9 @@ private struct BigCover: View {
             )
             .animation(Springs.frame, value: bass)
             .animation(.spring(response: 0.45, dampingFraction: 0.68), value: playing)
+            .contentShape(Rectangle())
+            .onTapGesture { model.coverStyle = model.coverStyle.next }
+            .help("\(model.coverStyle.name) : clique pour changer de style")
     }
 
     /// La pochette elle-même, très floutée, un peu plus bas : une lumière, pas un halo.
@@ -461,14 +426,10 @@ struct FilesCard: View {
                 .foregroundStyle(secondary)
                 .frame(maxWidth: .infinity, maxHeight: .infinity)
             } else {
-                ScrollView(.horizontal, showsIndicators: false) {
-                    HStack(spacing: 8) {
-                        ForEach(model.shelf, id: \.self) { file in
-                            tile(file).transition(.scale(scale: 0.6).combined(with: .opacity))
-                        }
-                    }
-                    .padding(.top, 2)
-                    .animation(Springs.content, value: model.shelf)
+                // Une zone de défilement suit mal les animations : seulement quand ça déborde.
+                ViewThatFits(in: .horizontal) {
+                    tiles.frame(maxWidth: .infinity, alignment: .leading)
+                    ScrollView(.horizontal, showsIndicators: false) { tiles }
                 }
                 .frame(maxHeight: .infinity)
                 HStack {
@@ -486,6 +447,16 @@ struct FilesCard: View {
         )
         .scaleEffect(model.dropping ? 1.025 : 1)
         .animation(Springs.peek, value: model.dropping)
+    }
+
+    private var tiles: some View {
+        HStack(spacing: 8) {
+            ForEach(model.shelf, id: \.self) { file in
+                tile(file).transition(.scale(scale: 0.6).combined(with: .opacity))
+            }
+        }
+        .padding(.top, 2)
+        .animation(Springs.content, value: model.shelf)
     }
 
     private func tile(_ file: URL) -> some View {
