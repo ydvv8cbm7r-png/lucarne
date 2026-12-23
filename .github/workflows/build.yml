@@ -1,60 +1,42 @@
-name: Compilation
-on: [push, workflow_dispatch]
+name: Sonde
+on:
+  push:
+    branches: [sonde]
 permissions:
   contents: read
 jobs:
-  build:
-    # Un seul Mac : sur un dépôt privé, les minutes macOS sont comptées.
-    # Intel : la file d'attente des Mac Apple Silicon fait souvent annuler l'essai.
+  sonde:
     runs-on: macos-26-intel
-    timeout-minutes: 15
+    timeout-minutes: 8
     steps:
       - uses: actions/checkout@v4
-      - name: Compilation
-        shell: bash
-        run: bash build.sh
-      - name: Icônes lisibles par macOS
-        run: |
-          for icon in Resources/*.icns; do
-            iconutil --convert iconset "$icon" --output "$RUNNER_TEMP/$(basename "$icon" .icns).iconset"
-          done
-          test -f build/Lucarne.app/Contents/Resources/AppIcon.icns
-      - name: Tests de la logique
-        timeout-minutes: 4
-        run: bash test.sh
-      - name: Essai automatique
+      - name: Sonde du plein écran
         shell: bash
         run: |
-          mkdir -p "$RUNNER_TEMP/apercus"
-          LUCARNE_SELFTEST=1 LUCARNE_APERCUS="$RUNNER_TEMP/apercus" \
-            build/Lucarne.app/Contents/MacOS/Lucarne > essai.log 2>&1 & pid=$!
-          for _ in $(seq 1 120); do kill -0 $pid 2>/dev/null || break; sleep 0.5; done
-          if kill -0 $pid 2>/dev/null; then
-            # Où l'application est-elle coincée ? La pile du fil principal le dit.
-            sample $pid 2 -file pile.txt >/dev/null 2>&1 || true
-            kill $pid
-            cat essai.log
-            sed -n '/^Call graph:/,/^Total number in stack/p' pile.txt | head -120
-            exit 1
-          fi
-          code=0; wait $pid || code=$?
-          cat essai.log
-          exit $code
-      - name: Installation
-        timeout-minutes: 5
-        shell: bash
-        run: |
-          bash install.sh
-          sleep 2; pgrep -x Lucarne && echo "Lucarne tourne après l'installation."
-          pkill -x Lucarne; sleep 1
-          LUCARNE_SELFTEST=1 /Applications/Lucarne.app/Contents/MacOS/Lucarne
-      - name: Aperçus
-        if: always()
-        shell: bash
-        run: |
-          for image in "$RUNNER_TEMP"/apercus/*.png; do
-            [ -f "$image" ] || continue
-            echo "IMAGE $(basename "$image" .png)"
-            base64 -i "$image" | fold -w 200
-            echo "FIN"
-          done
+          cd sonde
+          xcrun swiftc -swift-version 5 aide.swift -o aide
+          xcrun swiftc -swift-version 5 sonde.swift -o sonde
+          mkdir -p Aide.app/Contents/MacOS
+          cp aide Aide.app/Contents/MacOS/Aide
+          cat > Aide.app/Contents/Info.plist <<'PLIST'
+          <?xml version="1.0" encoding="UTF-8"?>
+          <plist version="1.0"><dict>
+          <key>CFBundleExecutable</key><string>Aide</string>
+          <key>CFBundleIdentifier</key><string>local.lucarne.aide</string>
+          <key>CFBundlePackageType</key><string>APPL</string>
+          </dict></plist>
+          PLIST
+          codesign --force --sign - Aide.app
+          essai() {
+            open -n Aide.app --args "$1"; sleep 7
+            echo "=== $2"; ./sonde
+            screencapture -x "$2.png"; sips -Z 480 "$2.png" >/dev/null
+            echo "IMAGE $2"; base64 -i "$2.png" | fold -w 200; echo FIN
+            pkill -x Aide; sleep 4
+          }
+          essai bureau bureau
+          essai agrandie agrandie
+          essai sansbord sansbord
+          essai plein plein
+          defaults write com.apple.dock autohide -bool true; killall Dock; sleep 3
+          essai agrandie agrandie-dock-masque
