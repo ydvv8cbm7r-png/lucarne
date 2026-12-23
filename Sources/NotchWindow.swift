@@ -39,6 +39,10 @@ final class NotchContainer: NSView {
     var dragBegan: () -> Bool = { false }
     var dragLeft: () -> Void = {}
     var dropped: ([URL]) -> Bool = { _ in false }
+    /// La forme visible, dans la fenêtre : seule elle réagit à la souris.
+    var hotRect = NSRect.zero {
+        didSet { if hotRect != oldValue { updateTrackingAreas() } }
+    }
 
     override init(frame frameRect: NSRect) {
         super.init(frame: frameRect)
@@ -51,7 +55,7 @@ final class NotchContainer: NSView {
         super.updateTrackingAreas()
         trackingAreas.forEach { removeTrackingArea($0) }
         addTrackingArea(NSTrackingArea(
-            rect: .zero, options: [.mouseEnteredAndExited, .activeAlways, .inVisibleRect],
+            rect: hotRect, options: [.mouseEnteredAndExited, .activeAlways],
             owner: self, userInfo: nil))
     }
 
@@ -88,6 +92,7 @@ final class NotchController: NSObject {
     private var shrinkTask: Task<Void, Never>?
     private var watch: Timer?
     private var outside = 0
+    private let fullScreen = FullScreenWatcher()
     /// Faux pendant l'essai automatique, où la souris n'est pas là.
     var followsPointer = true
 
@@ -122,6 +127,14 @@ final class NotchController: NSObject {
             self, selector: #selector(place), name: NSWorkspace.didWakeNotification, object: nil)
     }
 
+    /// Pour les essais : suit le plein écran dans un fichier, quand on le demande.
+    private static func journal(_ line: String) {
+        guard let path = ProcessInfo.processInfo.environment["LUCARNE_JOURNAL"] else { return }
+        let url = URL(fileURLWithPath: path)
+        let old = (try? String(contentsOf: url, encoding: .utf8)) ?? ""
+        try? (old + line + "\n").write(to: url, atomically: true, encoding: .utf8)
+    }
+
     /// L'écran à encoche s'il y en a un, sinon l'écran principal.
     private static func screen() -> NSScreen? {
         NSScreen.screens.first { $0.safeAreaInsets.top > 0 } ?? NSScreen.screens.first
@@ -135,27 +148,55 @@ final class NotchController: NSObject {
             rightArea: screen.auxiliaryTopRightArea?.width,
             menuBar: screen.frame.maxY - screen.visibleFrame.maxY)
         shrinkTask?.cancel()
-        panel.setFrame(model.geometry.frame(model.geometry.size(for: model.state)), display: true)
+        setFrame(model.geometry.frame(model.geometry.windowSize(for: model.state)))
+        applyQuiet()
         panel.orderFrontRegardless()
     }
 
     private func stateChanged() {
-        let target = model.geometry.frame(model.geometry.size(for: model.state))
+        let target = model.geometry.frame(model.geometry.windowSize(for: model.state))
         let now = panel.frame.size
         shrinkTask?.cancel()
         if target.width >= now.width && target.height >= now.height {
-            panel.setFrame(target, display: true)
+            setFrame(target)
         } else {
             // La fenêtre rétrécit après l'animation, pour ne pas la couper.
             let room = CGSize(width: max(target.width, now.width), height: max(target.height, now.height))
-            panel.setFrame(model.geometry.frame(room), display: true)
+            setFrame(model.geometry.frame(room))
             shrinkTask = Task { [weak self] in
                 try? await Task.sleep(nanoseconds: 450_000_000)
                 guard !Task.isCancelled else { return }
-                self?.panel.setFrame(target, display: true)
+                self?.setFrame(target)
             }
         }
+        applyQuiet()
         updateWatch()
+    }
+
+    /// Place la fenêtre, et la zone qui réagit à la souris : la forme, pas la marge.
+    private func setFrame(_ frame: NSRect) {
+        panel.setFrame(frame, display: true)
+        let shape = model.geometry.size(for: model.state)
+        container.hotRect = NSRect(x: (frame.width - shape.width) / 2, y: frame.height - shape.height,
+                                   width: shape.width, height: shape.height + 2)
+    }
+
+    /// Sans vraie encoche, la forme noire serait posée sur la vidéo : en plein écran, on l'efface.
+    private func applyQuiet() {
+        let hidden = model.hushed && !model.geometry.real && !model.isOpen
+        panel.alphaValue = hidden ? 0 : 1
+        panel.ignoresMouseEvents = hidden
+    }
+
+    /// Suit le plein écran sur l'écran de l'encoche.
+    func watchFullScreen() {
+        fullScreen.screen = { NotchController.screen() }
+        fullScreen.changed = { [weak self] on in
+            NotchController.journal("plein écran : \(on ? "oui" : "non")")
+            self?.model.fullScreen = on
+        }
+        model.lookForFullScreen = { [weak self] in self?.fullScreen.check() }
+        fullScreen.start()
     }
 
     // MARK: Ouverture
@@ -164,23 +205,31 @@ final class NotchController: NSObject {
     func hover() { pointerEntered() }
 
     private var pointerInside: Bool {
-        panel.frame.insetBy(dx: -4, dy: -4).contains(NSEvent.mouseLocation)
+        model.geometry.frame(model.shapeSize).insetBy(dx: -4, dy: -4).contains(NSEvent.mouseLocation)
     }
 
     private func pointerEntered() {
         closeTask?.cancel()
-        guard model.openOnHover, !model.isOpen else { return }
+        guard !model.isOpen else { return }
+        model.hovering = true
+        updateWatch()
+        guard model.openOnHover else { return }
         openTask?.cancel()
+        // En plein écran, on attend davantage : la souris monte souvent chercher la barre des menus.
+        let delay: UInt64 = model.hushed ? 500_000_000 : 130_000_000
         openTask = Task { [weak self] in
             // Un court délai : on ne s'ouvre pas pour une souris qui ne fait que passer.
-            try? await Task.sleep(nanoseconds: 120_000_000)
+            try? await Task.sleep(nanoseconds: delay)
             guard !Task.isCancelled, let self = self, self.pointerInside else { return }
+            // Un petit déclic sous le doigt au moment où ça s'ouvre.
+            NSHapticFeedbackManager.defaultPerformer.perform(.alignment, performanceTime: .now)
             self.model.setOpen(true)
         }
     }
 
     private func pointerExited() {
         openTask?.cancel()
+        model.hovering = false
         guard model.isOpen else { return }
         closeTask?.cancel()
         closeTask = Task { [weak self] in
@@ -191,10 +240,10 @@ final class NotchController: NSObject {
         }
     }
 
-    /// Filet de sécurité tant que l'encoche est ouverte : macOS n'annonce pas
+    /// Filet de sécurité tant que l'encoche est ouverte (ou grossie) : macOS n'annonce pas
     /// toujours la sortie de la souris (après un glisser-déposer, par exemple).
     private func updateWatch() {
-        if model.isOpen && followsPointer {
+        if (model.isOpen || model.hovering) && followsPointer {
             guard watch == nil else { return }
             outside = 0
             let timer = Timer(timeInterval: 0.3, target: self, selector: #selector(checkPointer),
@@ -214,7 +263,12 @@ final class NotchController: NSObject {
             return
         }
         outside += 1
-        if outside >= 2 { model.setOpen(false) }
+        if outside >= 2 {
+            openTask?.cancel()
+            model.hovering = false
+            model.setOpen(false)
+            updateWatch()
+        }
     }
 
     // MARK: Fichiers glissés

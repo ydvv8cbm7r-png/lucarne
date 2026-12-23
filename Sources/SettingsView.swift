@@ -55,6 +55,7 @@ struct SettingsView: View {
                 }
                 Section("Fonctionnement") {
                     Toggle("S'ouvrir au survol (sinon au clic)", isOn: $model.openOnHover)
+                    Toggle("Rien à côté de l'encoche en plein écran", isOn: $model.quietInFullScreen)
                     Toggle("Icône dans le Dock", isOn: $model.showDock)
                     Toggle("Ouvrir au démarrage du Mac", isOn: Binding(
                         get: { model.openAtLogin }, set: { model.setOpenAtLogin($0) }))
@@ -73,7 +74,7 @@ struct SettingsView: View {
             .padding(.horizontal, 20)
             .padding(.bottom, 14)
         }
-        .frame(width: 440, height: 720)
+        .frame(width: 440, height: 750)
         .environment(\.locale, Locale(identifier: "fr_FR"))
     }
 }

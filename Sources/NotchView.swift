@@ -37,35 +37,59 @@ private extension Color {
 
 struct NotchView: View {
     @ObservedObject var model: NotchModel
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+
+    private var expanded: Bool { model.state == .open }
 
     private var shape: NotchShape {
-        model.state == .open ? NotchShape(top: 10, bottom: 24) : NotchShape(top: 6, bottom: 10)
+        expanded ? NotchShape(top: 10, bottom: 24) : NotchShape(top: 6, bottom: 10)
+    }
+
+    /// Ouvrir, fermer et déployer les ailes n'ont pas le même caractère.
+    private var morph: Animation {
+        if reduceMotion { return .easeInOut(duration: 0.2) }
+        if expanded { return Springs.open }
+        return model.leaving || model.state == .closed ? Springs.close : Springs.wings
     }
 
     var body: some View {
-        let size = model.geometry.size(for: model.state)
+        let size = model.shapeSize
         ZStack(alignment: .top) {
             shape.fill(Color.black)
-            Group {
-                switch model.state {
-                case .closed: EmptyView()
-                case .activity: ActivityStrip(model: model)
-                case .open: OpenPanel(model: model)
-                }
-            }
-            .frame(width: size.width, height: size.height, alignment: .top)
-            .clipShape(shape)
-            .transition(.opacity)
+                .shadow(color: Color.black.opacity(expanded ? 0.45 : 0), radius: 14, y: 8)
+            // Un liseré à peine visible sous le panneau, pour le détacher d'un fond sombre.
+            shape.stroke(LinearGradient(colors: [Color.clear, Color.white.opacity(expanded ? 0.13 : 0)],
+                                        startPoint: .top, endPoint: .bottom), lineWidth: 1)
+            content
+                .frame(width: size.width, height: size.height, alignment: .top)
+                .clipShape(shape)
         }
         .frame(width: size.width, height: size.height)
         .contentShape(Rectangle())
-        .onTapGesture { if model.state != .open { model.setOpen(true) } }
+        .onTapGesture { if !expanded { model.setOpen(true) } }
+        .animation(morph, value: model.state)
+        .animation(reduceMotion ? nil : Springs.peek, value: model.hovering)
         .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .top)
         .ignoresSafeArea()
         .foregroundStyle(Color.white)
         // L'app est en français : les dates aussi.
         .environment(\.locale, Locale(identifier: "fr_FR"))
-        .animation(.spring(response: 0.36, dampingFraction: 0.86), value: model.state)
+    }
+
+    @ViewBuilder private var content: some View {
+        let geometry = model.geometry
+        switch model.state {
+        case .closed:
+            EmptyView()
+        case .activity:
+            ActivityStrip(model: model)
+                .frame(width: geometry.activitySize.width, height: geometry.activitySize.height)
+                .transition(Materialize.appear(delay: 0.07, reduced: reduceMotion))
+        case .open:
+            OpenPanel(model: model)
+                .frame(width: geometry.openedSize.width, height: geometry.openedSize.height, alignment: .top)
+                .transition(Materialize.leave(reduced: reduceMotion))
+        }
     }
 }
 
@@ -73,24 +97,39 @@ struct NotchView: View {
 
 struct ActivityStrip: View {
     @ObservedObject var model: NotchModel
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+
+    /// Change quand ce qui s'affiche change de nature.
+    private var kind: String {
+        switch model.activity {
+        case .level(let notice)?: return notice.kind.rawValue
+        case .charge?: return "charge"
+        case .music?: return "music"
+        case .none: return ""
+        }
+    }
 
     var body: some View {
+        let swap = Materialize.appear(delay: 0.05, reduced: reduceMotion)
         HStack(spacing: 0) {
-            leading
+            ZStack { leading.id(kind).transition(swap) }
                 .frame(width: NotchGeometry.wing - 8, alignment: .center)
                 .padding(.leading, 8)
             Spacer(minLength: model.geometry.notch.width)
-            trailing
+            ZStack { trailing.id(kind).transition(swap) }
                 .frame(width: NotchGeometry.wing - 8, alignment: .center)
                 .padding(.trailing, 8)
         }
         .frame(height: model.geometry.notch.height)
+        .animation(Springs.content, value: kind)
     }
 
     @ViewBuilder private var leading: some View {
         switch model.activity {
         case .level(let notice)?:
             Image(systemName: notice.symbol).font(.system(size: 13, weight: .semibold))
+                .contentTransition(.symbolEffect(.replace))
+                .animation(.snappy(duration: 0.25), value: notice.symbol)
         case .charge(let battery)?:
             Image(systemName: battery.plugged ? "bolt.fill" : "battery.50")
                 .font(.system(size: 13, weight: .semibold))
@@ -105,14 +144,16 @@ struct ActivityStrip: View {
     @ViewBuilder private var trailing: some View {
         switch model.activity {
         case .level(let notice)?:
-            Capsule().fill(Color.white.opacity(0.25))
+            Capsule().fill(Color.white.opacity(0.22))
                 .frame(width: 32, height: 5)
                 .overlay(alignment: .leading) {
                     Capsule().fill(Color.white).frame(width: max(5, 32 * CGFloat(notice.value)))
                 }
+                .animation(.spring(response: 0.22, dampingFraction: 0.9), value: notice.value)
         case .charge(let battery)?:
             Text(verbatim: "\(battery.percent) %")
                 .font(.system(size: 11, weight: .semibold)).monospacedDigit()
+                .contentTransition(.numericText())
                 .fixedSize()
         case .music?:
             SoundBars(meter: model.meter, tint: model.tint)
@@ -165,6 +206,7 @@ struct SoundBars: View {
                     .fill(LinearGradient(colors: [Color(tint.lighter(0.4)), Color(tint)],
                                          startPoint: .top, endPoint: .bottom))
                     .frame(width: width, height: max(width, height * CGFloat(meter.bars[bar])))
+                    .animation(Springs.frame, value: meter.bars[bar])
             }
         }
         .frame(height: height)
@@ -178,21 +220,26 @@ struct OpenPanel: View {
 
     var body: some View {
         VStack(spacing: 8) {
-            header
+            header.modifier(Reveal(order: 0))
             HStack(spacing: 10) {
                 if model.showMusic {
-                    MusicCard(model: model).frame(width: 216)
+                    MusicCard(model: model).frame(width: 216).modifier(Reveal(order: 1))
                 }
                 if model.mirrorOn {
                     MirrorCard(camera: model.camera, model: model)
+                        .modifier(Reveal(order: 2))
+                        .transition(.opacity.combined(with: .scale(scale: 0.94)))
                 } else if model.showFiles {
                     FilesCard(model: model, thumbnails: model.thumbnails)
+                        .modifier(Reveal(order: 2))
+                        .transition(.opacity.combined(with: .scale(scale: 0.94)))
                 }
                 if model.showAgenda || model.showMirror {
-                    SideColumn(model: model).frame(width: 132)
+                    SideColumn(model: model).frame(width: 132).modifier(Reveal(order: 3))
                 }
             }
             .frame(height: NotchGeometry.openArea.height - 22)
+            .animation(Springs.content, value: model.mirrorOn)
         }
         .padding(.horizontal, 22)
         .padding(.bottom, 14)
@@ -211,13 +258,14 @@ struct OpenPanel: View {
                     HStack(spacing: 4) {
                         Image(systemName: batterySymbol(battery))
                         Text(verbatim: "\(battery.percent) %").monospacedDigit()
+                            .contentTransition(.numericText())
                     }
                     .font(.system(size: 12, weight: .medium))
                 }
                 Button { model.openSettings() } label: {
                     Image(systemName: "gearshape.fill").font(.system(size: 13))
                 }
-                .buttonStyle(.plain)
+                .buttonStyle(LivelyButtonStyle(grow: 1.2))
                 .help("Réglages de Lucarne")
             }
             .frame(width: side, alignment: .trailing)
@@ -236,15 +284,32 @@ struct OpenPanel: View {
 
 private extension View {
     /// Une carte du panneau ; avec une couleur, elle s'en teinte depuis le coin.
-    func card(tint: RGB? = nil) -> some View {
+    func card(tint: RGB? = nil, edge: Bool = true) -> some View {
+        padding(10)
+            .frame(maxWidth: .infinity, maxHeight: .infinity)
+            .background(CardBackground(tint: tint, edge: edge))
+    }
+}
+
+private struct CardBackground: View {
+    let tint: RGB?
+    let edge: Bool
+
+    var body: some View {
+        let shape = RoundedRectangle(cornerRadius: 14, style: .continuous)
         let plain = Color.white.opacity(0.09)
         let top: Color = tint.map { Color($0).opacity(0.34) } ?? plain
         let bottom: Color = tint.map { Color($0).opacity(0.08) } ?? plain
-        let fill = LinearGradient(colors: [top, bottom], startPoint: .topLeading, endPoint: .bottomTrailing)
-        return padding(10)
-            .frame(maxWidth: .infinity, maxHeight: .infinity)
-            .background(RoundedRectangle(cornerRadius: 14, style: .continuous).fill(fill))
-            .animation(.easeInOut(duration: 0.5), value: tint)
+        ZStack {
+            // L'identité suit la couleur : l'ancienne teinte fond dans la nouvelle.
+            shape.fill(LinearGradient(colors: [top, bottom], startPoint: .topLeading, endPoint: .bottomTrailing))
+                .id(tint)
+                .transition(.opacity)
+        }
+        .animation(.easeInOut(duration: 0.6), value: tint)
+        .overlay(shape.strokeBorder(
+            LinearGradient(colors: [Color.white.opacity(edge ? 0.12 : 0), Color.clear],
+                           startPoint: .top, endPoint: .center), lineWidth: 0.75))
     }
 }
 
@@ -260,13 +325,15 @@ private struct RoundButton: View {
         let fill: Color = tint.map { Color($0) } ?? Color.white.opacity(0.13)
         return Button(action: action) {
             Image(systemName: symbol)
+                .contentTransition(.symbolEffect(.replace))
                 .font(.system(size: size * 0.42, weight: .semibold))
                 .frame(width: size, height: size)
                 .foregroundStyle(tint == nil ? Color.white : Color.black)
                 .background(Circle().fill(fill))
                 .contentShape(Circle())
+                .animation(.snappy(duration: 0.25), value: symbol)
         }
-        .buttonStyle(.plain)
+        .buttonStyle(LivelyButtonStyle())
         .help(help)
     }
 }
@@ -286,7 +353,7 @@ private struct PillButton: View {
                 .background(Capsule().fill(Color.white.opacity(0.13)))
                 .contentShape(Capsule())
         }
-        .buttonStyle(.plain)
+        .buttonStyle(LivelyButtonStyle(grow: 1.05))
     }
 }
 
@@ -300,14 +367,17 @@ struct MusicCard: View {
                 VStack(alignment: .leading, spacing: 2) {
                     Text(model.track?.title ?? "Aucun morceau")
                         .font(.system(size: 12, weight: .semibold)).lineLimit(2)
+                        .contentTransition(.opacity)
                     Text(subtitle)
                         .font(.system(size: 10)).foregroundStyle(secondary).lineLimit(1)
+                        .contentTransition(.opacity)
                     Spacer(minLength: 2)
                     if model.track != nil {
                         SoundBars(meter: model.meter, tint: model.tint, height: 20, width: 5, spacing: 3)
                     }
                 }
                 .frame(height: 68, alignment: .top)
+                .animation(.easeInOut(duration: 0.3), value: model.track?.title)
                 Spacer(minLength: 0)
             }
             Spacer(minLength: 0)
@@ -334,18 +404,46 @@ struct MusicCard: View {
     }
 }
 
-/// La grande pochette : elle respire avec les graves, entourée d'une lueur de sa couleur.
+/// La grande pochette : elle respire avec les graves et éclaire la carte de ses couleurs ;
+/// en pause, elle recule et s'éteint, comme dans Musique.
 private struct BigCover: View {
     @ObservedObject var model: NotchModel
     @ObservedObject var meter: LevelMeter
 
     var body: some View {
         let bass = CGFloat(meter.bars.first ?? 0)
-        let glow: Double = model.track == nil ? 0 : 0.3 + 0.5 * Double(bass)
-        let halo: CGFloat = 5 + 7 * bass
+        let known = model.track != nil
+        let playing = model.track?.playing == true
+        let light: Double = !known ? 0 : playing ? 0.35 + 0.45 * Double(bass) : 0.18
         return Cover(image: model.cover, tint: model.tint, size: 68)
-            .scaleEffect(1 + 0.05 * bass)
-            .shadow(color: Color(model.tint).opacity(glow), radius: halo)
+            .scaleEffect(!known || playing ? 1 + 0.045 * bass : 0.86)
+            .background(
+                glow
+                    .scaleEffect(1 + 0.14 * bass)
+                    .opacity(light)
+            )
+            .animation(Springs.frame, value: bass)
+            .animation(.spring(response: 0.45, dampingFraction: 0.68), value: playing)
+    }
+
+    /// La pochette elle-même, très floutée, un peu plus bas : une lumière, pas un halo.
+    private var glow: some View {
+        ZStack {
+            if let image = model.cover {
+                Image(nsImage: image).resizable().scaledToFill()
+                    .frame(width: 62, height: 62)
+                    .clipped()
+                    .id(ObjectIdentifier(image))
+                    .transition(.opacity)
+            } else {
+                Color(model.tint).frame(width: 56, height: 56)
+                    .transition(.opacity)
+            }
+        }
+        .blur(radius: 15)
+        .saturation(1.4)
+        .offset(y: 7)
+        .animation(.easeInOut(duration: 0.6), value: model.cover.map { ObjectIdentifier($0) })
     }
 }
 
@@ -365,9 +463,12 @@ struct FilesCard: View {
             } else {
                 ScrollView(.horizontal, showsIndicators: false) {
                     HStack(spacing: 8) {
-                        ForEach(model.shelf, id: \.self) { file in tile(file) }
+                        ForEach(model.shelf, id: \.self) { file in
+                            tile(file).transition(.scale(scale: 0.6).combined(with: .opacity))
+                        }
                     }
                     .padding(.top, 2)
+                    .animation(Springs.content, value: model.shelf)
                 }
                 .frame(maxHeight: .infinity)
                 HStack {
@@ -377,12 +478,14 @@ struct FilesCard: View {
                 }
             }
         }
-        .card()
+        .card(edge: false)
         .overlay(
             RoundedRectangle(cornerRadius: 14, style: .continuous)
                 .strokeBorder(Color.white.opacity(model.dropping ? 0.9 : 0.22),
                               style: StrokeStyle(lineWidth: model.dropping ? 2 : 1, dash: [5, 4]))
         )
+        .scaleEffect(model.dropping ? 1.025 : 1)
+        .animation(Springs.peek, value: model.dropping)
     }
 
     private func tile(_ file: URL) -> some View {
@@ -405,7 +508,7 @@ struct FilesCard: View {
                     .symbolRenderingMode(.palette)
                     .foregroundStyle(Color.white, Color(white: 0.25))
             }
-            .buttonStyle(.plain)
+            .buttonStyle(LivelyButtonStyle(grow: 1.25))
             .help("Retirer de l'encoche (le fichier n'est pas supprimé)")
         }
         .contentShape(Rectangle())
@@ -432,7 +535,7 @@ struct SideColumn: View {
                             .fill(Color.white.opacity(model.mirrorOn ? 0.22 : 0.09)))
                         .contentShape(Rectangle())
                 }
-                .buttonStyle(.plain)
+                .buttonStyle(LivelyButtonStyle(grow: 1.03))
                 .frame(height: model.showAgenda ? 46 : nil)
             }
         }

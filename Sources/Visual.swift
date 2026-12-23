@@ -2,7 +2,7 @@ import CoreGraphics
 import Foundation
 
 /// Une couleur, composantes de 0 à 1.
-struct RGB: Equatable {
+struct RGB: Equatable, Hashable {
     var r: Double
     var g: Double
     var b: Double

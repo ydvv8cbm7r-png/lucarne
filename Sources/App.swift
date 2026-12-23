@@ -54,7 +54,10 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
         if testing {
             notch.followsPointer = false
             perform(#selector(selfTest), with: nil, afterDelay: 0.7)
-        } else if model.showDock && !launchedAtLogin {
+            return
+        }
+        notch.watchFullScreen()
+        if model.showDock && !launchedAtLogin {
             showWindow()  // ouverte à la main ; au démarrage du Mac, elle reste discrète
         }
     }
@@ -285,6 +288,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
         case 1:
             model.showMusic = true; model.musicWings = true; model.showFiles = true
             model.showLevels = true; model.showCover = true; model.followSound = true
+            model.quietInFullScreen = true
             model.onlineCover = false          // pas de réseau pour le faux morceau
             model.meter.volume = { 0.8 }       // quel que soit le volume du Mac d'essai
             trySound()
@@ -303,12 +307,16 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
                            "speaker.wave.3.fill", "sun.max.fill", "keyboard"]
             let missing = symbols.filter { NSImage(systemSymbolName: $0, accessibilityDescription: nil) == nil }
             check("symboles", missing.isEmpty, missing.joined(separator: ", "))
+            if let main = NSScreen.screens.first, let id = FullScreenWatcher.displayID(main) {
+                check("bureaux lus par macOS", FullScreenWatcher.currentSpaceIsFullScreen(id) != nil)
+                check("le bureau d'essai n'est pas en plein écran", !FullScreenWatcher.isFullScreen(main))
+            }
             check("fenêtre posée", notch.isVisible)
-            checkSize("encoche fermée", screen.closedSize)
+            checkSize("encoche fermée", screen.windowSize(for: .closed))
             NotchModel.forgetAccessibility { code in print("SONDE effacement depuis l'app : code \(code)") }
             model.setOpen(true)
         case 2:
-            checkSize("encoche ouverte", model.geometry.openedSize)
+            checkSize("encoche ouverte", model.geometry.windowSize(for: .open))
             try? "essai".write(to: sample, atomically: true, encoding: .utf8)
             model.add([sample, sample])
             check("fichier posé une seule fois", model.shelf.count == 1
@@ -328,15 +336,24 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
             check("couleur tirée de la pochette", model.tint.r > model.tint.b, "\(model.tint)")
             check("barres en mouvement", (model.meter.bars.max() ?? 0) > 0.05, "\(model.meter.bars)")
             snapshot(notch.content, "1-ouverte")
-            click(CGPoint(x: 395, y: 36))  // le bouton « Vider »
+            // Le bouton « Vider », repéré dans la forme ouverte (la fenêtre a une marge autour).
+            let shape = model.geometry.openedSize
+            click(CGPoint(x: (notch.frame.width - shape.width) / 2 + 395,
+                          y: notch.frame.height - shape.height + 36))
         case 5:
             check("le bouton « Vider » répond au clic", model.shelf.isEmpty, "(\(model.shelf.count) fichier)")
             model.setOpen(false)
         case 6:
             endSound()
-            checkSize("encoche avec musique", model.geometry.activitySize)
+            checkSize("encoche avec musique", model.geometry.windowSize(for: .activity))
             check("musique à côté de l'encoche", model.activity == .music)
             snapshot(notch.content, "2-musique")
+            model.fullScreen = true
+            check("en plein écran, plus de musique à côté de l'encoche",
+                  model.activity == nil && model.state == .closed)
+            model.showLevel(LevelNotice(kind: .volume, value: 0.7))
+            check("en plein écran, pas d'affichage du volume", model.activity == nil)
+            model.fullScreen = false
             post(LevelNotice.name, ["kind": "keyboard", "value": 0.4])
         case 7:
             check("liaison Rebord", model.activity == .level(LevelNotice(kind: .keyboard, value: 0.4)))
@@ -350,7 +367,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
             check("lecture arrêtée", model.activity == nil && model.track == nil)
             check("barres à plat et pochette retirée",
                   model.meter.bars.allSatisfy { $0 == 0 } && model.cover == nil)
-            checkSize("encoche refermée", model.geometry.closedSize)
+            checkSize("encoche refermée", model.geometry.windowSize(for: .closed))
             _ = applicationShouldHandleReopen(NSApp, hasVisibleWindows: false)  // comme un clic dans le Dock
         case 12:
             let size = window?.frame.size ?? .zero
@@ -377,7 +394,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
             break  // le temps de constater que la souris est partie
         case 17:
             check("se referme quand la souris s'éloigne", !model.isOpen && model.state == .closed)
-            checkSize("encoche refermée après le survol", model.geometry.closedSize)
+            checkSize("encoche refermée après le survol", model.geometry.windowSize(for: .closed))
             notch.followsPointer = false
         default:
             model.clearShelf()

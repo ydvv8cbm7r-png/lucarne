@@ -78,6 +78,29 @@ check("fermée ou avec activité",
       && NotchRules.state(open: false, activity: .music) == .activity)
 let unplugged = BatteryState(percent: 80, charging: false, plugged: false)
 check("branchement signalé", NotchRules.plugChanged(from: unplugged, to: battery))
+check("en plein écran, rien ne s'affiche",
+      NotchRules.activity(level: level, charge: battery, musicPlaying: true, hushed: true) == nil)
+
+// Plein écran.
+let desk: [String: Any] = ["Display Identifier": "AAA", "Current Space": ["type": 0]]
+let movie: [String: Any] = ["Display Identifier": "BBB", "Current Space": ["type": 4]]
+check("bureau ordinaire", FullScreenRule.spaceIsFullScreen([desk, movie], display: "AAA") == false)
+check("bureau en plein écran", FullScreenRule.spaceIsFullScreen([desk, movie], display: "BBB") == true)
+check("écrans à bureau commun", FullScreenRule.spaceIsFullScreen(
+    [["Display Identifier": "Main", "Current Space": ["type": 4]]], display: "AAA") == true)
+check("écran inconnu : on ne sait pas",
+      FullScreenRule.spaceIsFullScreen([desk, movie], display: "CCC") == nil)
+let laptop = CGRect(x: 0, y: 0, width: 1470, height: 956)
+check("lecteur qui couvre tout : plein écran", FullScreenRule.covers(laptop, screen: laptop))
+check("fenêtre agrandie : pas un plein écran",
+      !FullScreenRule.covers(CGRect(x: 0, y: 32, width: 1470, height: 924), screen: laptop))
+check("fenêtre ordinaire : pas un plein écran",
+      !FullScreenRule.covers(CGRect(x: 100, y: 100, width: 800, height: 600), screen: laptop))
+check("fenêtre ouverte : marge pour l'ombre",
+      real.windowSize(for: .open).width > real.openedSize.width
+      && real.windowSize(for: .open).height > real.openedSize.height)
+check("fenêtre fermée : marge pour grossir sous la souris",
+      real.windowSize(for: .closed).width >= real.closedSize.width + NotchGeometry.peek.width)
 check("pas à la première lecture", !NotchRules.plugChanged(from: nil, to: battery))
 check("pas pour un simple pourcentage",
       !NotchRules.plugChanged(from: unplugged, to: BatteryState(percent: 79, charging: false, plugged: false)))

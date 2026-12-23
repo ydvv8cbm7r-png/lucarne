@@ -13,6 +13,9 @@ struct NotchGeometry: Equatable {
     static let virtualWidth: CGFloat = 190
     static let wing: CGFloat = 46                            // débord d'une activité, de chaque côté
     static let openArea = CGSize(width: 600, height: 176)    // panneau ouvert, sous l'encoche
+    static let slack = CGSize(width: 12, height: 6)          // marge de la fenêtre encoche fermée
+    static let shadowRoom = CGSize(width: 48, height: 32)    // marge du panneau ouvert, pour son ombre
+    static let peek = CGSize(width: 8, height: 3)            // l'encoche grossit sous la souris
 
     static func make(screen: CGRect, safeTop: CGFloat, leftArea: CGFloat?, rightArea: CGFloat?,
                      menuBar: CGFloat) -> NotchGeometry {
@@ -49,6 +52,14 @@ extension NotchGeometry {
         case .open: return openedSize
         }
     }
+
+    /// La fenêtre : la forme, plus de quoi grossir, rebondir et porter son ombre.
+    /// La marge est transparente : les clics la traversent.
+    func windowSize(for state: NotchState) -> CGSize {
+        let shape = size(for: state)
+        let margin = state == .open ? Self.shadowRoom : Self.slack
+        return CGSize(width: shape.width + margin.width, height: shape.height + margin.height)
+    }
 }
 
 struct BatteryState: Equatable {
@@ -66,7 +77,10 @@ enum Activity: Equatable {
 
 enum NotchRules {
     /// Du plus urgent au moins urgent : un réglage, le chargeur, la musique.
-    static func activity(level: LevelNotice?, charge: BatteryState?, musicPlaying: Bool) -> Activity? {
+    static func activity(level: LevelNotice?, charge: BatteryState?, musicPlaying: Bool,
+                         hushed: Bool = false) -> Activity? {
+        // En plein écran, rien ne dépasse de l'encoche.
+        if hushed { return nil }
         if let level = level { return .level(level) }
         if let charge = charge { return .charge(charge) }
         return musicPlaying ? .music : nil
@@ -81,6 +95,31 @@ enum NotchRules {
     static func plugChanged(from old: BatteryState?, to new: BatteryState) -> Bool {
         guard let old = old else { return false }
         return old.plugged != new.plugged
+    }
+}
+
+/// Plein écran : ce que macOS dit des bureaux, et des fenêtres qui couvrent tout.
+enum FullScreenRule {
+    /// Type d'un bureau réservé à une app en plein écran (ou à deux, côte à côte).
+    static let fullScreenSpace = 4
+
+    /// nil quand la liste ne permet pas de savoir.
+    static func spaceIsFullScreen(_ displays: [[String: Any]], display: String?) -> Bool? {
+        let named = { (name: String?) in
+            displays.first { ($0["Display Identifier"] as? String) == name && name != nil }
+        }
+        // « Main » : réglage « les écrans ont des bureaux distincts » désactivé.
+        let mine = named(display) ?? named("Main") ?? (displays.count == 1 ? displays.first : nil)
+        guard let current = mine?["Current Space"] as? [String: Any],
+              let type = current["type"] as? Int else { return nil }
+        return type == fullScreenSpace
+    }
+
+    /// La fenêtre couvre tout l'écran, bande de l'encoche comprise : un plein écran
+    /// « maison » (certains lecteurs, jeux). Une fenêtre agrandie reste sous la barre des menus.
+    static func covers(_ window: CGRect, screen: CGRect) -> Bool {
+        window.minX <= screen.minX + 1 && window.minY <= screen.minY + 1
+            && window.maxX >= screen.maxX - 1 && window.maxY >= screen.maxY - 1
     }
 }
 

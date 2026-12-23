@@ -48,6 +48,34 @@ jobs:
           sleep 2; pgrep -x Lucarne && echo "Lucarne tourne après l'installation."
           pkill -x Lucarne; sleep 1
           LUCARNE_SELFTEST=1 /Applications/Lucarne.app/Contents/MacOS/Lucarne
+      - name: Plein écran, pour de vrai
+        timeout-minutes: 4
+        shell: bash
+        run: |
+          defaults write local.lucarne.app noSound -bool true   # pas de demande d'autorisation à l'écran
+          LUCARNE_JOURNAL="$RUNNER_TEMP/journal.txt" /Applications/Lucarne.app/Contents/MacOS/Lucarne > app.log 2>&1 & pid=$!
+          sleep 3
+          # Une musique « en cours », pour que les ailes soient visibles avant le plein écran.
+          cat > annonce.swift <<'SWIFT'
+          import Foundation
+          DistributedNotificationCenter.default().postNotificationName(
+              Notification.Name("com.apple.Music.playerInfo"), object: nil,
+              userInfo: ["Player State": "Playing", "Name": "Essai", "Artist": "Lucarne"],
+              deliverImmediately: true)
+          SWIFT
+          xcrun swift annonce.swift
+          echo "essai" > essai.txt; open -a TextEdit essai.txt; sleep 4
+          screencapture -x "$RUNNER_TEMP/apercus/5-avant-plein-ecran.png"
+          osascript -e 'tell application "System Events" to keystroke "f" using {command down, control down}'
+          sleep 6
+          screencapture -x "$RUNNER_TEMP/apercus/6-plein-ecran.png"
+          osascript -e 'tell application "System Events" to keystroke "f" using {command down, control down}'
+          sleep 6
+          kill $pid || true; pkill -x TextEdit || true
+          sips -Z 960 "$RUNNER_TEMP"/apercus/[56]-*.png > /dev/null
+          cat "$RUNNER_TEMP/journal.txt"
+          grep -q "plein écran : oui" "$RUNNER_TEMP/journal.txt"
+          test "$(tail -1 "$RUNNER_TEMP/journal.txt")" = "plein écran : non"
       - name: Aperçus
         if: always()
         shell: bash

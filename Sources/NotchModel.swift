@@ -36,6 +36,10 @@ final class NotchModel: ObservableObject {
     }
     /// Barres au rythme du vrai son (sinon simple animation).
     @Published var followSound = true { didSet { defaults.set(!followSound, forKey: "noSound"); update() } }
+    /// En plein écran (vidéo, jeu), rien ne s'affiche à côté de l'encoche.
+    @Published var quietInFullScreen = true {
+        didSet { defaults.set(!quietInFullScreen, forKey: "noQuiet"); update(); stateChanged() }
+    }
     @Published private(set) var openAtLogin = false
 
     // MARK: État affiché
@@ -44,6 +48,14 @@ final class NotchModel: ObservableObject {
         screen: CGRect(x: 0, y: 0, width: 1440, height: 900), safeTop: 0,
         leftArea: nil, rightArea: nil, menuBar: 24)
     @Published private(set) var state = NotchState.closed
+    /// Vrai pendant qu'on quitte le panneau ouvert : la fermeture est plus nette.
+    @Published private(set) var leaving = false
+    /// La souris est sur l'encoche fermée, qui grossit un peu avant de s'ouvrir.
+    @Published var hovering = false
+    /// Une app occupe tout l'écran de l'encoche.
+    @Published var fullScreen = false {
+        didSet { guard fullScreen != oldValue else { return }; update(); stateChanged() }
+    }
     @Published private(set) var activity: Activity? = nil
     @Published private(set) var track: NowPlaying? = nil
     @Published private(set) var cover: NSImage? = nil
@@ -67,6 +79,7 @@ final class NotchModel: ObservableObject {
     let thumbnails = Thumbnails()
 
     /// Fournis par l'application.
+    var lookForFullScreen: () -> Void = {}
     var stateChanged: () -> Void = {}
     var dockChanged: () -> Void = {}
     var openSettings: () -> Void = {}
@@ -97,6 +110,7 @@ final class NotchModel: ObservableObject {
         showCover = !defaults.bool(forKey: "noCover")
         onlineCover = !defaults.bool(forKey: "noOnlineCover")
         followSound = !defaults.bool(forKey: "noSound")
+        quietInFullScreen = !defaults.bool(forKey: "noQuiet")
         shelf = (defaults.stringArray(forKey: "shelf") ?? [])
             .filter { FileManager.default.fileExists(atPath: $0) }
             .map { URL(fileURLWithPath: $0) }
@@ -139,20 +153,33 @@ final class NotchModel: ObservableObject {
     func setOpen(_ open: Bool) {
         guard open != isOpen else { return }
         isOpen = open
-        if open { refresh() } else { mirrorOn = false }
+        if open { hovering = false; refresh() } else { mirrorOn = false }
         update()
+    }
+
+    /// Vrai quand il faut se faire oublier : plein écran, et réglage activé.
+    var hushed: Bool { fullScreen && quietInFullScreen }
+
+    /// La forme dessinée, un peu plus grande sous la souris.
+    var shapeSize: CGSize {
+        let base = geometry.size(for: state)
+        guard hovering, state != .open else { return base }
+        return CGSize(width: base.width + NotchGeometry.peek.width,
+                      height: base.height + NotchGeometry.peek.height)
     }
 
     private func update() {
         let playing = showMusic && track?.playing == true
         // Les barres ne tournent que si on peut les voir.
-        let heard = playing && (musicWings || isOpen)
+        let heard = playing && ((musicWings && !hushed) || isOpen)
         meter.run(heard ? (track?.source == "Spotify" ? "com.spotify.client" : "com.apple.Music") : nil,
                   listen: followSound)
-        let next = NotchRules.activity(level: level, charge: charge, musicPlaying: playing && musicWings)
+        let next = NotchRules.activity(level: level, charge: charge, musicPlaying: playing && musicWings,
+                                       hushed: hushed)
         if next != activity { activity = next }
         let wanted = NotchRules.state(open: isOpen, activity: next)
         if wanted != state {
+            leaving = state == .open
             state = wanted
             stateChanged()
         }
@@ -162,6 +189,7 @@ final class NotchModel: ObservableObject {
 
     func showLevel(_ found: LevelNotice) {
         guard showLevels else { return }
+        lookForFullScreen()
         level = found
         levelTimer?.cancel()
         levelTimer = Task { [weak self] in

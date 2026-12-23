@@ -12,6 +12,8 @@ Une petite app pour exploiter l'encoche du MacBook. Elle a sa place dans le Dock
 
 **Fermée**, elle affiche de chaque côté, selon le moment : le **volume** quand tu le changes, le **chargeur** quand tu le branches ou le débranches, la **pochette** à gauche et les **barres** à droite quand la musique joue.
 
+En **plein écran** (vidéo, jeu, présentation), rien ne s'affiche autour de l'encoche : ni volume, ni pochette, ni barres. Passer la souris dessus l'ouvre toujours, après une petite attente.
+
 Chaque élément se coupe dans les réglages.
 
 ## Installer
@@ -20,9 +22,9 @@ Il faut macOS 14 ou plus récent et les outils Apple (`xcode-select --install`).
 
 Sur la page GitHub du projet : **Code** > **Download ZIP**, puis dans le Terminal :
 
-    bash ~/Downloads/lucarne-main/install.sh
+    bash "$(ls -td ~/Downloads/lucarne-main*/ | head -1)install.sh"
 
-Pour mettre à jour, retélécharge le ZIP (supprime d'abord l'ancien dossier `lucarne-main`) et relance la même commande.
+Pour mettre à jour, retélécharge le ZIP et relance la même commande : elle prend le dossier `lucarne-main` le plus récent.
 
 ## Autorisations
 
@@ -50,6 +52,7 @@ Aucune mesure d'audience. Un seul appel réseau : quand Musique ne donne pas la 
 - macOS peut signaler par un point violet que Lucarne écoute le son pendant la musique.
 - L'animation autour de l'encoche recouvre un peu la barre des menus pendant la musique ; elle se coupe dans les réglages.
 - Sur un écran sans encoche, Lucarne en dessine une au centre de la barre des menus.
+- Le plein écran est repéré grâce à une fonction interne de macOS ; une future version de macOS pourrait la changer.
 
 ## Liaison avec Rebord
 
