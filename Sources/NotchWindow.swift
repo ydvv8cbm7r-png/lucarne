@@ -196,6 +196,7 @@ final class NotchController: NSObject {
             self?.model.fullScreen = on
         }
         model.lookForFullScreen = { [weak self] in self?.fullScreen.check() }
+        NotchController.journal("suivi du plein écran démarré")
         fullScreen.start()
     }
 

@@ -49,33 +49,70 @@ jobs:
           pkill -x Lucarne; sleep 1
           LUCARNE_SELFTEST=1 /Applications/Lucarne.app/Contents/MacOS/Lucarne
       - name: Plein écran, pour de vrai
-        timeout-minutes: 4
+        timeout-minutes: 7
         shell: bash
         run: |
+          xcrun swiftc -swift-version 5 .github/essai/outils.swift -o outils
+          mkdir -p Couvrir.app/Contents/MacOS
+          cp outils Couvrir.app/Contents/MacOS/Couvrir
+          cat > Couvrir.app/Contents/Info.plist <<'PLIST'
+          <?xml version="1.0" encoding="UTF-8"?>
+          <plist version="1.0"><dict>
+          <key>CFBundleExecutable</key><string>Couvrir</string>
+          <key>CFBundleIdentifier</key><string>local.lucarne.essai.couvrir</string>
+          <key>CFBundlePackageType</key><string>APPL</string>
+          </dict></plist>
+          PLIST
+          codesign --force --sign - Couvrir.app
+          journal="$RUNNER_TEMP/journal.txt"
+          attendre_journal() {  # $1 : dernière ligne attendue, 30 secondes au plus
+            for _ in $(seq 1 60); do
+              [ "$(tail -n 1 "$journal" 2>/dev/null)" = "$1" ] && return 0
+              sleep 0.5
+            done
+            echo "::error::Attendu « $1 ». Journal : $(tr '\n' ' ' < "$journal") ; $(./outils etat)"
+            return 1
+          }
+          raccourci_plein_ecran() {
+            osascript -e 'tell application "System Events" to keystroke "f" using {command down, control down}'
+          }
+
           defaults write local.lucarne.app noSound -bool true   # pas de demande d'autorisation à l'écran
-          LUCARNE_JOURNAL="$RUNNER_TEMP/journal.txt" /Applications/Lucarne.app/Contents/MacOS/Lucarne > app.log 2>&1 & pid=$!
+          pkill -x Lucarne || true
+          LUCARNE_JOURNAL="$journal" /Applications/Lucarne.app/Contents/MacOS/Lucarne > app.log 2>&1 & pid=$!
+          attendre_journal "suivi du plein écran démarré"
+          ./outils annonce   # les ailes de la musique sont visibles avant le plein écran
+
+          # 1. Le plein écran de macOS (vidéo dans un navigateur, lecteur d'Apple).
+          echo "essai" > "$RUNNER_TEMP/essai.txt"; open -a TextEdit "$RUNNER_TEMP/essai.txt"
+          if ./outils attendre TextEdit 150; then
+            osascript -e 'tell application "System Events" to set frontmost of process "TextEdit" to true'
+            sleep 2
+            screencapture -x "$RUNNER_TEMP/apercus/5-avant-plein-ecran.png"
+            raccourci_plein_ecran
+            attendre_journal "plein écran : oui"
+            sleep 2
+            screencapture -x "$RUNNER_TEMP/apercus/6-plein-ecran.png"
+            raccourci_plein_ecran
+            attendre_journal "plein écran : non"
+            echo "::notice::Plein écran de macOS essayé avec TextEdit : repéré, puis quitté."
+          else
+            echo "::warning::TextEdit n'a pas ouvert de fenêtre : plein écran de macOS non essayé."
+          fi
+          pkill -x TextEdit || true
           sleep 3
-          # Une musique « en cours », pour que les ailes soient visibles avant le plein écran.
-          cat > annonce.swift <<'SWIFT'
-          import Foundation
-          DistributedNotificationCenter.default().postNotificationName(
-              Notification.Name("com.apple.Music.playerInfo"), object: nil,
-              userInfo: ["Player State": "Playing", "Name": "Essai", "Artist": "Lucarne"],
-              deliverImmediately: true)
-          SWIFT
-          xcrun swift annonce.swift
-          echo "essai" > essai.txt; open -a TextEdit essai.txt; sleep 4
-          screencapture -x "$RUNNER_TEMP/apercus/5-avant-plein-ecran.png"
-          osascript -e 'tell application "System Events" to keystroke "f" using {command down, control down}'
-          sleep 6
-          screencapture -x "$RUNNER_TEMP/apercus/6-plein-ecran.png"
-          osascript -e 'tell application "System Events" to keystroke "f" using {command down, control down}'
-          sleep 6
-          kill $pid || true; pkill -x TextEdit || true
-          sips -Z 960 "$RUNNER_TEMP"/apercus/[56]-*.png > /dev/null
-          cat "$RUNNER_TEMP/journal.txt"
-          grep -q "plein écran : oui" "$RUNNER_TEMP/journal.txt"
-          test "$(tail -1 "$RUNNER_TEMP/journal.txt")" = "plein écran : non"
+
+          # 2. Le plein écran « maison » : une fenêtre qui couvre tout, comme certains lecteurs.
+          open -n Couvrir.app --args couvrir 12
+          attendre_journal "plein écran : oui"
+          sleep 2
+          screencapture -x "$RUNNER_TEMP/apercus/7-lecteur.png"
+          attendre_journal "plein écran : non"
+          echo "::notice::Lecteur couvrant tout l'écran : repéré, puis quitté."
+
+          kill $pid || true
+          sips -Z 960 "$RUNNER_TEMP"/apercus/[567]-*.png > /dev/null
+          cat "$journal"
       - name: Aperçus
         if: always()
         shell: bash
