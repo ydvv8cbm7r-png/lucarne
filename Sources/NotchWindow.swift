@@ -101,6 +101,8 @@ final class NotchController: NSObject {
         super.init()
         let hosting = NotchHostingView(rootView: NotchView(model: model))
         hosting.sizingOptions = []
+        // Le contenu occupe toute la fenêtre, encoche comprise.
+        hosting.safeAreaRegions = []
         hosting.frame = container.bounds
         hosting.autoresizingMask = [.width, .height]
         container.addSubview(hosting)
