@@ -93,6 +93,7 @@ final class NotchController: NSObject {
 
     var frame: NSRect { panel.frame }
     var isVisible: Bool { panel.isVisible }
+    var windowNumber: Int { panel.windowNumber }
     var content: NSView { container }
 
     init(model: NotchModel) {

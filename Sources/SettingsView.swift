@@ -14,6 +14,7 @@ struct SettingsView: View {
             HStack(spacing: 12) {
                 if let icon = Self.icon {
                     Image(nsImage: icon).resizable().frame(width: 44, height: 44)
+                        .clipShape(RoundedRectangle(cornerRadius: 10, style: .continuous))
                 }
                 VStack(alignment: .leading, spacing: 2) {
                     Text("Lucarne").font(.system(size: 20, weight: .bold))
@@ -42,23 +43,21 @@ struct SettingsView: View {
                     Toggle("Ouvrir au démarrage du Mac", isOn: Binding(
                         get: { model.openAtLogin }, set: { model.setOpenAtLogin($0) }))
                 }
-                Section("Rebord") {
-                    Text("Lucarne sait déjà recevoir les réglages de Rebord. La liaison reste à activer du côté de Rebord.")
-                        .font(.system(size: 11)).foregroundStyle(.secondary)
-                    Button("Essayer l'affichage dans l'encoche") {
-                        model.showLevel(LevelNotice(kind: .brightness, value: 0.65))
-                    }
-                }
             }
             .formStyle(.grouped)
 
             HStack {
+                Button("Essayer l'affichage") {
+                    model.showLevel(LevelNotice(kind: .brightness, value: 0.65))
+                }
+                .disabled(!model.showLevels)
                 Spacer()
                 Button("Quitter Lucarne") { NSApp.terminate(nil) }
             }
             .padding(.horizontal, 20)
             .padding(.bottom, 14)
         }
-        .frame(width: 440, height: 640)
+        .frame(width: 440, height: 620)
+        .environment(\.locale, Locale(identifier: "fr_FR"))
     }
 }

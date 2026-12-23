@@ -75,7 +75,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
         let shown = window ?? makeWindow()
         window = shown
         if shown.isMiniaturized { shown.deminiaturize(nil) }
-        model.refresh()
+        model.refreshSettings()
         NSApp.activate(ignoringOtherApps: true)
         shown.makeKeyAndOrderFront(nil)
     }
@@ -95,7 +95,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
         return made
     }
 
-    func windowDidBecomeKey(_ notification: Notification) { model.refresh() }
+    func windowDidBecomeKey(_ notification: Notification) { model.refreshSettings() }
 
     @objc private func applyDockPolicy() {
         NSApp.setActivationPolicy(model.showDock ? .regular : .accessory)
@@ -165,6 +165,18 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
               "(\(Int(got.width))×\(Int(got.height)), haut à \(Int(top - got.maxY)) du bord)")
     }
 
+    /// Un clic dans l'encoche, comme avec la souris (point compté depuis le bas à gauche).
+    private func click(_ point: CGPoint) {
+        for type in [NSEvent.EventType.leftMouseDown, .leftMouseUp] {
+            guard let event = NSEvent.mouseEvent(
+                with: type, location: point, modifierFlags: [],
+                timestamp: ProcessInfo.processInfo.systemUptime,
+                windowNumber: notch.windowNumber, context: nil,
+                eventNumber: 0, clickCount: 1, pressure: type == .leftMouseDown ? 1 : 0) else { continue }
+            NSApp.postEvent(event, atStart: false)
+        }
+    }
+
     /// Image de l'encoche ou de la fenêtre, pour la regarder depuis GitHub.
     private func snapshot(_ view: NSView?, _ name: String) {
         guard let folder = ProcessInfo.processInfo.environment["LUCARNE_APERCUS"], let view = view,
@@ -212,32 +224,35 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
         case 3:
             check("titre reçu", model.track?.title == "Morceau d'essai", model.track?.title ?? "rien")
             snapshot(notch.content, "1-ouverte")
-            model.setOpen(false)
+            click(CGPoint(x: 370, y: 36))  // le bouton « Vider »
         case 4:
+            check("le bouton « Vider » répond au clic", model.shelf.isEmpty, "(\(model.shelf.count) fichier)")
+            model.setOpen(false)
+        case 5:
             checkSize("encoche avec musique", model.geometry.activitySize)
             check("musique à côté de l'encoche", model.activity == .music)
             snapshot(notch.content, "2-musique")
             post(LevelNotice.name, ["kind": "keyboard", "value": 0.4])
-        case 5:
+        case 6:
             check("liaison Rebord", model.activity == .level(LevelNotice(kind: .keyboard, value: 0.4)))
             snapshot(notch.content, "3-reglage")
-        case 6, 7:
+        case 7, 8:
             break  // le réglage s'efface au bout de 1,6 s
-        case 8:
+        case 9:
             check("retour à la musique", model.activity == .music)
             post(NowPlaying.musicNotice, ["Player State": "Stopped"])
-        case 9:
+        case 10:
             check("lecture arrêtée", model.activity == nil && model.track == nil)
             checkSize("encoche refermée", model.geometry.closedSize)
             _ = applicationShouldHandleReopen(NSApp, hasVisibleWindows: false)  // comme un clic dans le Dock
-        case 10:
+        case 11:
             let size = window?.frame.size ?? .zero
             check("réglages affichés", window?.isVisible == true, "(\(Int(size.width))×\(Int(size.height)))")
             check("icône dans le Dock", NSApp.activationPolicy() == .regular)
             snapshot(window?.contentView, "4-reglages")
             window?.performClose(nil)
             model.showDock = false
-        case 11:
+        case 12:
             check("sans icône dans le Dock", NSApp.activationPolicy() == .accessory)
             check("réglages fermés", window?.isVisible == false)
             model.showDock = true

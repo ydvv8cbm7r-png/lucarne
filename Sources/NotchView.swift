@@ -61,6 +61,8 @@ struct NotchView: View {
         .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .top)
         .ignoresSafeArea()
         .foregroundStyle(Color.white)
+        // L'app est en français : les dates aussi.
+        .environment(\.locale, Locale(identifier: "fr_FR"))
         .animation(.spring(response: 0.36, dampingFraction: 0.86), value: model.state)
     }
 }
@@ -166,7 +168,7 @@ struct OpenPanel: View {
     private var header: some View {
         let side = max(0, (model.geometry.openedSize.width - model.geometry.notch.width) / 2 - 30)
         return HStack(spacing: 0) {
-            Text(Date(), format: .dateTime.weekday(.wide).day().month(.wide).locale(Locale(identifier: "fr_FR")))
+            Text(Date(), format: .dateTime.weekday(.wide).day().month(.wide))
                 .font(.system(size: 12, weight: .semibold))
                 .lineLimit(1)
                 .frame(width: side, alignment: .leading)
@@ -339,10 +341,11 @@ struct FilesCard: View {
         }
         .overlay(alignment: .topTrailing) {
             Button { model.remove(file) } label: {
-                Image(systemName: "xmark.circle.fill").font(.system(size: 11))
+                Image(systemName: "xmark.circle.fill").font(.system(size: 13))
+                    .symbolRenderingMode(.palette)
+                    .foregroundStyle(Color.white, Color(white: 0.25))
             }
             .buttonStyle(.plain)
-            .foregroundStyle(secondary)
             .help("Retirer de l'encoche (le fichier n'est pas supprimé)")
         }
         .contentShape(Rectangle())
@@ -387,7 +390,7 @@ struct SideColumn: View {
         case .granted:
             VStack(alignment: .leading, spacing: 3) {
                 if let event = model.event {
-                    Text(event.start, format: .dateTime.weekday(.abbreviated).hour().minute().locale(Locale(identifier: "fr_FR")))
+                    Text(event.start, format: .dateTime.weekday(.abbreviated).hour().minute())
                         .font(.system(size: 11, weight: .bold)).foregroundStyle(Color(red: 1, green: 0.45, blue: 0.4))
                     Text(event.title).font(.system(size: 11, weight: .medium)).lineLimit(3)
                 } else {

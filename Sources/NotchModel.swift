@@ -95,10 +95,15 @@ final class NotchModel: ObservableObject {
         refresh()
     }
 
+    /// Relit ce qui a pu changer, pour la fenêtre des réglages.
+    func refreshSettings() {
+        openAtLogin = SMAppService.mainApp.status == .enabled
+        refresh()
+    }
+
     /// Relit ce qui a pu changer pendant que l'encoche était fermée.
     func refresh() {
         canPressKeys = AXIsProcessTrusted()
-        openAtLogin = SMAppService.mainApp.status == .enabled
         let present = shelf.filter { FileManager.default.fileExists(atPath: $0.path) }
         if present.count != shelf.count { shelf = present }
         refreshAgenda()
