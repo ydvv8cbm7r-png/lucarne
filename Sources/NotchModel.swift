@@ -184,7 +184,7 @@ final class NotchModel: ObservableObject {
             // La caméra s'arrête une fois le panneau rentré : l'éteindre tout de suite
             // changeait la carte en pleine fermeture.
             Task { [weak self] in
-                try? await Task.sleep(nanoseconds: UInt64(Springs.tuck * 1_000_000_000))
+                try? await Task.sleep(nanoseconds: Springs.tuck)
                 if let self, !self.isOpen { self.mirrorOn = false }
             }
         }

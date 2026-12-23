@@ -43,6 +43,12 @@ struct NotchView: View {
         expanded ? NotchShape(top: 10, bottom: 24) : NotchShape(top: 6, bottom: 10)
     }
 
+    /// Le panneau reste le temps de rentrer dans l'encoche, puis quitte la hiérarchie.
+    @MainActor private func linger() async {
+        if !expanded { try? await Task.sleep(nanoseconds: Springs.tuck) }
+        if !Task.isCancelled { lingering = expanded }
+    }
+
     /// Ouvrir, fermer et déployer les ailes n'ont pas le même caractère.
     private var morph: Animation {
         if reduceMotion { return .easeInOut(duration: 0.2) }
@@ -67,11 +73,7 @@ struct NotchView: View {
         .contentShape(Rectangle())
         .onTapGesture { if !expanded { model.setOpen(true) } }
         .animation(morph, value: model.state)
-        .task(id: expanded) { @MainActor in
-            // Le panneau reste le temps de rentrer dans l'encoche, puis quitte la hiérarchie.
-            if !expanded { try? await Task.sleep(nanoseconds: UInt64(Springs.tuck * 1_000_000_000)) }
-            if !Task.isCancelled { lingering = expanded }
-        }
+        .task(id: expanded) { await linger() }
         .animation(reduceMotion ? nil : Springs.peek, value: model.hovering)
         .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .top)
         .ignoresSafeArea()
@@ -80,15 +82,21 @@ struct NotchView: View {
         .environment(\.locale, Locale(identifier: "fr_FR"))
     }
 
+    /// À la fermeture du panneau, les ailes attendent qu'il soit presque rentré.
+    private func wingsFade(_ wings: Bool) -> Animation? {
+        if reduceMotion { return nil }
+        if !wings { return Animation.easeIn(duration: 0.16) }
+        let delay: Double = model.leaving ? 0.14 : 0.07
+        return Animation.easeOut(duration: 0.2).delay(delay)
+    }
+
     private func content(_ size: CGSize) -> some View {
         let geometry = model.geometry
         let wings = model.state == .activity
         // Les ailes suivent la forme : elles sortent de l'encoche et y rentrent.
         let width = model.state == .open ? geometry.activitySize.width
             : model.state == .closed ? geometry.notch.width : size.width
-        // À la fermeture du panneau, les ailes attendent qu'il soit presque rentré.
-        let fade: Animation? = reduceMotion ? nil
-            : wings ? .easeOut(duration: 0.2).delay(model.leaving ? 0.14 : 0.07) : .easeIn(duration: 0.16)
+        let fade = wingsFade(wings)
         return ZStack(alignment: .top) {
             // Toujours là, même encoche fermée : sinon elles s'effaçaient sur place.
             ActivityStrip(model: model)
