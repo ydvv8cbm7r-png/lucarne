@@ -6,12 +6,13 @@ permissions:
   contents: read
 jobs:
   film:
-    runs-on: xcode-27
-    timeout-minutes: 12
+    # Un Mac Intel : les Mac arm64 de GitHub ne sont pas toujours disponibles.
+    runs-on: macos-26-intel
+    timeout-minutes: 15
     steps:
       - uses: actions/checkout@v4
-      - name: Compilation comme sur le Mac
-        run: DEVELOPER_DIR=/Library/Developer/CommandLineTools bash build.sh
+      - name: Compilation
+        run: bash build.sh
       - name: Tournage
         shell: bash
         run: |
