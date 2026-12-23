@@ -221,7 +221,8 @@ enum StoreSearch {
             URLQueryItem(name: "country", value: country),
         ]
         // Un « + » serait lu comme une espace.
-        parts?.percentEncodedQuery = parts?.percentEncodedQuery?.replacingOccurrences(of: "+", with: "%2B")
+        let query = parts?.percentEncodedQuery?.replacingOccurrences(of: "+", with: "%2B")
+        parts?.percentEncodedQuery = query
         return parts?.url
     }
 
