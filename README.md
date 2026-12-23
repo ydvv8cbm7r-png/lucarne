@@ -22,9 +22,9 @@ Il faut macOS 14 ou plus récent et les outils Apple (`xcode-select --install`).
 
 Sur la page GitHub du projet : **Code** > **Download ZIP**, puis dans le Terminal :
 
-    bash "$(ls -td ~/Downloads/lucarne-main*/ | head -1)install.sh"
+    bash ~/Downloads/lucarne-main/install.sh
 
-Pour mettre à jour, retélécharge le ZIP et relance la même commande : elle prend le dossier `lucarne-main` le plus récent.
+Pour mettre à jour, mets d'abord à la corbeille les anciens dossiers et ZIP `lucarne-main…` des Téléchargements, retélécharge le ZIP, puis relance la même commande.
 
 ## Autorisations
 
