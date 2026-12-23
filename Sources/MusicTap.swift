@@ -18,6 +18,7 @@ final class MusicTap: @unchecked Sendable {
     private var latest = [Float](repeating: 0, count: Spectrum.count)
     private var heard: TimeInterval = 0
     private var received = 0
+    private var stage = "rien"
 
     // Sur la file `audio` seulement.
     private var samples: [Float] = []
@@ -49,6 +50,19 @@ final class MusicTap: @unchecked Sendable {
         return (latest, heard == 0 ? .infinity : ProcessInfo.processInfo.systemUptime - heard)
     }
 
+    /// Jusqu'où le branchement est allé, pour l'essai automatique.
+    var progress: String {
+        lock.lock()
+        defer { lock.unlock() }
+        return stage
+    }
+
+    private func reached(_ step: String) {
+        lock.lock()
+        stage = step
+        lock.unlock()
+    }
+
     /// Nombre de paquets de son reçus, pour l'essai automatique.
     var blocks: Int {
         lock.lock()
@@ -63,8 +77,10 @@ final class MusicTap: @unchecked Sendable {
         description.muteBehavior = .unmuted   // le son continue de sortir normalement
         description.isPrivate = true
         var newTap = Self.none
+        reached("création de l'écoute")
         guard AudioHardwareCreateProcessTap(description, &newTap) == noErr else { return false }
         tap = newTap
+        reached("recherche de la sortie audio")
         guard let output = Self.outputUID() else { close(); return false }
         let aggregate: [String: Any] = [
             kAudioAggregateDeviceNameKey: "Lucarne",
@@ -80,6 +96,7 @@ final class MusicTap: @unchecked Sendable {
             ]],
         ]
         var newDevice = Self.none
+        reached("création de l'appareil d'écoute")
         guard AudioHardwareCreateAggregateDevice(aggregate as CFDictionary, &newDevice) == noErr else {
             close()
             return false
@@ -91,13 +108,16 @@ final class MusicTap: @unchecked Sendable {
             sampleRate = rate
             scale = BarScale()
         }
+        reached("préparation de la lecture")
         let created = AudioDeviceCreateIOProcIDWithBlock(&proc, device, audio) { [weak self] _, input, _, _, _ in
             self?.hear(input)
         }
+        reached("démarrage")   // c'est ici que macOS peut demander l'autorisation
         guard created == noErr, proc != nil, AudioDeviceStart(device, proc) == noErr else {
             close()
             return false
         }
+        reached("branché")
         return true
     }
 

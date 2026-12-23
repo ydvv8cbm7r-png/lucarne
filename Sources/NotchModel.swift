@@ -219,9 +219,14 @@ final class NotchModel: ObservableObject {
         }
     }
 
-    func setCover(_ found: ArtworkLoader.Found?) {
+    private func setCover(_ found: ArtworkLoader.Found?) {
         cover = found?.image
         tint = found?.tint ?? Palette.neutral
+    }
+
+    /// Pour l'essai automatique : donne d'avance la pochette d'un morceau inventé.
+    func rememberCover(_ found: ArtworkLoader.Found, for track: NowPlaying) {
+        artwork.remember(found, for: track)
     }
 
     func press(_ key: MediaKey) {

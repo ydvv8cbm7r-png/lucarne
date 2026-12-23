@@ -202,13 +202,27 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
 
     /// La recherche chez Apple, avec un morceau connu. Pour information : elle dépend du réseau.
     private func tryStore() {
-        Task {
-            let known = NowPlaying(title: "Get Lucky", artist: "Daft Punk", album: "Random Access Memories",
-                                   playing: true, source: "Musique")
-            if let image = await ArtworkLoader.fromStore(known), let found = ArtworkLoader.Found(image) {
-                print("SONDE info pochette en ligne : \(Int(found.image.size.width))×\(Int(found.image.size.height)), \(found.tint)")
-            } else {
-                print("SONDE info pochette en ligne : introuvable")
+        let known = [("Get Lucky", "Daft Punk", "Random Access Memories"),
+                     ("Blinding Lights", "The Weeknd", "After Hours"),
+                     ("Yellow", "Coldplay", "Parachutes")]
+        for (title, artist, album) in known {
+            Task {
+                let track = NowPlaying(title: title, artist: artist, album: album, playing: true, source: "Musique")
+                guard let image = await ArtworkLoader.fromStore(track),
+                      let found = ArtworkLoader.Found(image),
+                      let picture = image.cgImage(forProposedRect: nil, context: nil, hints: nil) else {
+                    print("SONDE info pochette en ligne, \(title) : introuvable")
+                    return
+                }
+                let pixels = Palette.pixels(of: picture)
+                var vivid = 0
+                for start in stride(from: 0, to: pixels.count, by: 4) {
+                    let color = pixels[start..<start + 3].map { Double($0) / 255 }
+                    let high = color.max() ?? 0, low = color.min() ?? 0
+                    if high > 0.2 && (high - low) / high > 0.25 { vivid += 1 }
+                }
+                let tint = String(format: "%.2f %.2f %.2f", found.tint.r, found.tint.g, found.tint.b)
+                print("SONDE info pochette en ligne, \(title) : \(Int(found.image.size.width)) px, couleur \(tint), \(vivid * 400 / pixels.count) % de points colorés")
             }
         }
     }
@@ -250,6 +264,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
     private func endSound() {
         if #available(macOS 14.2, *), let tap = listener as? MusicTap {
             let reading = tap.read()
+            print("SONDE info écoute : étape atteinte « \(tap.progress) »")
             print("SONDE info écoute : \(tap.blocks) paquets, son entendu : \(reading.quiet.isFinite), barres \(reading.bars)")
             tap.stop()
         }
@@ -293,15 +308,19 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
             model.add([sample, sample])
             check("fichier posé une seule fois", model.shelf.count == 1
                   && model.shelf.first?.lastPathComponent == "lucarne-essai.txt")
+            let invented = NowPlaying(title: "Morceau d'essai", artist: "Lucarne", album: "Essais",
+                                      playing: true, source: "Musique")
+            let cover = ArtworkLoader.Found(testCover())
+            check("pochette d'essai lisible", cover != nil)
+            if let cover = cover { model.rememberCover(cover, for: invented) }
             post(NowPlaying.musicNotice, ["Player State": "Playing", "Name": "Morceau d'essai",
                                           "Artist": "Lucarne", "Album": "Essais"])
         case 3:
             check("titre reçu", model.track?.title == "Morceau d'essai", model.track?.title ?? "rien")
-            if let found = ArtworkLoader.Found(testCover()) { model.setCover(found) }
             tapSound()
         case 4:
-            check("couleur tirée de la pochette", model.cover != nil && model.tint.r > model.tint.b,
-                  "\(model.tint)")
+            check("pochette affichée avec le morceau", model.cover != nil)
+            check("couleur tirée de la pochette", model.tint.r > model.tint.b, "\(model.tint)")
             check("barres en mouvement", (model.meter.bars.max() ?? 0) > 0.05, "\(model.meter.bars)")
             snapshot(notch.content, "1-ouverte")
             click(CGPoint(x: 395, y: 36))  // le bouton « Vider »

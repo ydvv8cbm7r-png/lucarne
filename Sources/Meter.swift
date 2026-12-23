@@ -18,6 +18,13 @@ final class LevelMeter: ObservableObject {
     private var tap: AnyObject?
     private var connected = false
     private var ticks = 0
+    /// Branchement en cours : macOS peut être en train de demander l'autorisation.
+    private var pending = false
+    /// Numéro du branchement, pour ignorer la réponse d'un branchement abandonné.
+    private var attempt = 0
+    /// Images passées depuis le branchement sans rien entendre.
+    private var deaf = 0
+    private var retries = 0
 
     init() {
         var address = AudioObjectPropertyAddress(
@@ -36,6 +43,7 @@ final class LevelMeter: ObservableObject {
         self.listen = listen
         disconnect()
         ticks = 0
+        retries = 0
         guard player != nil else {
             timer?.invalidate()
             timer = nil
@@ -57,15 +65,24 @@ final class LevelMeter: ObservableObject {
         let made = (tap as? MusicTap) ?? MusicTap()
         tap = made
         connected = true
+        pending = true
+        deaf = 0
+        attempt += 1
+        let mine = attempt
         made.start(found) { [weak self] ok in
-            guard !ok else { return }
-            Task { @MainActor [weak self] in self?.connected = false }
+            Task { @MainActor [weak self] in
+                guard let self = self, self.attempt == mine else { return }
+                self.pending = false
+                if !ok { self.connected = false }
+            }
         }
     }
 
     private func disconnect() {
         if #available(macOS 14.2, *) { (tap as? MusicTap)?.stop() }
+        attempt += 1
         connected = false
+        pending = false
     }
 
     private func sound() -> (bars: [Float], quiet: TimeInterval)? {
@@ -84,6 +101,15 @@ final class LevelMeter: ObservableObject {
             if reading.quiet > 12 { disconnect() }
         } else {
             target = Spectrum.imitation(at: ProcessInfo.processInfo.systemUptime)
+            // L'autorisation donnée après le branchement n'est pas toujours prise en
+            // compte : au bout de 10 s sans rien, on rebranche, trois fois au plus.
+            if connected && !pending {
+                deaf += 1
+                if deaf > 300 && retries < 3 {
+                    retries += 1
+                    disconnect()
+                }
+            }
         }
         let gain = Spectrum.gain(volume: volume())
         target = target.map { $0 * gain }

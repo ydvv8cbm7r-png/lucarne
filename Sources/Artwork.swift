@@ -54,10 +54,16 @@ final class ArtworkLoader {
             image = await Self.fromStore(track)
         }
         guard let image = image, let found = Found(image) else { return nil }
-        memory[key] = found
-        order.append(key)
-        if order.count > 20 { memory[order.removeFirst()] = nil }
+        remember(found, for: track)
         return found
+    }
+
+    /// Garde les vingt dernières pochettes, pour ne pas les redemander.
+    func remember(_ found: Found, for track: NowPlaying) {
+        let key = Self.key(track)
+        if memory[key] == nil { order.append(key) }
+        memory[key] = found
+        if order.count > 20 { memory[order.removeFirst()] = nil }
     }
 
     /// Le morceau en cours, si Musique joue déjà et que Lucarne a déjà le droit de demander.
