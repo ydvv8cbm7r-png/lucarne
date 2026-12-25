@@ -185,6 +185,8 @@ func filmWindow<Content: View>(_ content: Content, size: CGSize) -> (NSWindow, N
 @MainActor
 enum Director {
     static func run(model: NotchModel, output: String) async {
+        setvbuf(stdout, nil, _IONBF, 0)
+        print("FILM départ")
         do { try await film(model: model, output: output) }
         catch { print("FILM erreur : \(error)"); exit(1) }
         print("FILM terminé")
@@ -196,6 +198,7 @@ enum Director {
         let assets = URL(fileURLWithPath: env["FILM_ASSETS"]!)
         let script = try JSONDecoder().decode(FilmScript.self,
                                               from: Data(contentsOf: URL(fileURLWithPath: env["FILM_SCRIPT"]!)))
+        print("FILM scénario : \(script.frames.count) images")
         let film = Film.shared
         film.on = true
 
@@ -232,7 +235,9 @@ enum Director {
 
         let size = model.geometry.windowSize
         print("FILM fenêtre \(Int(size.width))×\(Int(size.height))")
+        print("FILM création de la fenêtre")
         let (window, host) = filmWindow(NotchView(model: model), size: size)
+        print("FILM fenêtre créée")
         let chosen: [Int] = env["FILM_FRAMES"] == "essai" ? script.essai : Array(0..<script.frames.count)
         let scale: CGFloat = 4
         let sink = try VideoSink(ffmpeg: env["FILM_FFMPEG"]!, to: output + "/lucarne.mp4",
@@ -248,7 +253,9 @@ enum Director {
             host.needsDisplay = true
             CATransaction.flush()
             try await Task.sleep(nanoseconds: first ? 300_000_000 : 8_000_000)
+            if env["FILM_FRAMES"] == "essai" { print("FILM capture \(index)") }
             try sink.add(filmCapture(host, scale: scale))
+            if env["FILM_FRAMES"] == "essai" { print("FILM écrit \(index)") }
             first = false
             if count % 100 == 0 { print("FILM image \(count)/\(chosen.count)") }
         }

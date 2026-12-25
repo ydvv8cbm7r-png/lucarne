@@ -41,6 +41,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSPopoverDelegate, NSW
 
     func applicationDidFinishLaunching(_ notification: Notification) {
         if let output = ProcessInfo.processInfo.environment["FILM_OUT"] {
+            setvbuf(stdout, nil, _IONBF, 0); print("FILM lancement")
             Task { @MainActor in await RebordDirector.run(model: model, live: live, updater: updater, output: output) }
             return
         }

@@ -29,8 +29,21 @@ jobs:
           export FILM_FRAMES=$(cat film/choix.txt)
           mkdir -p sortie
           echo "Choix : $FILM_FRAMES"
-          time FILM_SCRIPT=$PWD/film/lucarne.json ./lucarne-film/build/Lucarne.app/Contents/MacOS/Lucarne
-          time FILM_SCRIPT=$PWD/film/rebord.json ./rebord-film/build/Rebord.app/Contents/MacOS/Rebord
+          limite=$([ "$FILM_FRAMES" = essai ] && echo 240 || echo 1200)
+          tourner() {
+            "$@" & pid=$!
+            for i in $(seq 1 $limite); do kill -0 $pid 2>/dev/null || break; sleep 1; done
+            if kill -0 $pid 2>/dev/null; then
+              echo "BLOQUÉ au bout de $limite s"
+              sample $pid 3 -file /tmp/pile.txt >/dev/null 2>&1 || true
+              head -150 /tmp/pile.txt
+              kill -9 $pid
+              return 1
+            fi
+            wait $pid
+          }
+          time tourner env FILM_SCRIPT=$PWD/film/lucarne.json ./lucarne-film/build/Lucarne.app/Contents/MacOS/Lucarne
+          time tourner env FILM_SCRIPT=$PWD/film/rebord.json ./rebord-film/build/Rebord.app/Contents/MacOS/Rebord
       - name: Envoyer dans le journal
         if: always()
         run: |

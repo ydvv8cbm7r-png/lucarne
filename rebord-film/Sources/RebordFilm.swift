@@ -108,6 +108,8 @@ func rebordWindow<Content: View>(_ content: Content, size: CGSize) -> (NSWindow,
 @MainActor
 enum RebordDirector {
     static func run(model: AppModel, live: LiveTouch, updater: Updater, output: String) async {
+        setvbuf(stdout, nil, _IONBF, 0)
+        print("FILM départ")
         do { try await film(model: model, live: live, updater: updater, output: output) }
         catch { print("FILM erreur : \(error)"); exit(1) }
         print("FILM Rebord terminé")
@@ -159,7 +161,9 @@ enum RebordDirector {
             host.needsDisplay = true
             CATransaction.flush()
             try await Task.sleep(nanoseconds: first ? 300_000_000 : 8_000_000)
+            if env["FILM_FRAMES"] == "essai" { print("FILM capture \(index)") }
             try sink.add(rebordCapture(host, scale: scale))
+            if env["FILM_FRAMES"] == "essai" { print("FILM écrit \(index)") }
             first = false
         }
         try sink.close()

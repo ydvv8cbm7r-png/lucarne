@@ -35,6 +35,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMe
 
     func applicationDidFinishLaunching(_ notification: Notification) {
         if let output = ProcessInfo.processInfo.environment["FILM_OUT"] {
+            setvbuf(stdout, nil, _IONBF, 0); print("FILM lancement")
             Task { @MainActor in await Director.run(model: model, output: output) }
             return
         }
