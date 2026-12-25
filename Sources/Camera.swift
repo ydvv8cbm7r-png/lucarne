@@ -15,6 +15,8 @@ final class CameraMirror: ObservableObject {
     /// Numéro de l'ouverture, pour ignorer la réponse d'une ouverture déjà refermée.
     private var attempt = 0
     private var watcher: NSObjectProtocol? = nil
+    /// Images dont la caméra n'a pas fini de s'arrêter.
+    private var retiring: [AVCaptureVideoPreviewLayer] = []
 
     func start() {
         wanted = true
@@ -93,14 +95,14 @@ final class CameraMirror: ObservableObject {
         state = .off
         if let watcher = watcher { NotificationCenter.default.removeObserver(watcher) }
         watcher = nil
-        let layer = picture
+        guard let layer = picture, let session = layer.session else { picture = nil; return }
         picture = nil
-        guard let session = layer?.session else { return }
-        queue.async {
+        // L'image n'est lâchée qu'une fois la caméra arrêtée.
+        retiring.append(layer)
+        queue.async { [weak self] in
             session.stopRunning()
             MirrorLog.note("arrêtée")
-            // L'image n'est lâchée qu'une fois la caméra arrêtée.
-            DispatchQueue.main.async { _ = layer }
+            Task { @MainActor in self?.retiring.removeFirst() }
         }
     }
 }
