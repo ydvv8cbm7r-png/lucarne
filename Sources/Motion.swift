@@ -38,9 +38,8 @@ struct Materialize: ViewModifier {
 }
 
 /// Le panneau fait corps avec la forme : il grandit avec elle à l'ouverture, et à la
-/// fermeture il rentre avec elle dans l'encoche. Il reste en place le temps de s'y ranger :
-/// l'effet de retrait essayé d'abord n'était pas appliqué, et la forme se contentait de
-/// découper le contenu resté à sa taille.
+/// fermeture il rentre avec elle dans l'encoche. Il reste en place le temps de s'y ranger,
+/// sinon la forme se contente de découper un contenu resté à sa taille.
 struct FollowsNotch: ViewModifier {
     let open: Bool
     let reduced: Bool

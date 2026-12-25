@@ -161,7 +161,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMe
         NSApp.activate(ignoringOtherApps: true)
         NSApp.orderFrontStandardAboutPanel(options: [
             .credits: NSAttributedString(
-                string: "Musique, fichiers, agenda et miroir dans l'encoche.",
+                string: "Musique, fichiers, agenda et miroir dans l'encoche. Avec Rebord : lumière et vidéo.",
                 attributes: [.font: NSFont.systemFont(ofSize: 11),
                              .foregroundColor: NSColor.secondaryLabelColor])
         ])
@@ -184,7 +184,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMe
         let frame = notch.frame, geometry = model.geometry
         let hot = notch.hotRect
         check(what, frame.size == geometry.windowSize && abs(frame.maxY - geometry.screen.maxY) < 1
-              && hot == geometry.hotRect(for: state),
+              && hot == geometry.hotRect(for: state, banner: model.banner != nil),
               "(fenêtre \(Int(frame.width))×\(Int(frame.height)), zone \(Int(hot.width))×\(Int(hot.height)))")
     }
 
@@ -313,6 +313,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMe
             model.showMusic = true; model.musicWings = true; model.showFiles = true
             model.showLevels = true; model.showCover = true; model.followSound = true
             model.quietInFullScreen = true
+            model.announceTracks = false       // essayée à part, plus loin
             model.onlineCover = false          // pas de réseau pour le faux morceau
             model.meter.volume = { 0.8 }       // quel que soit le volume du Mac d'essai
             trySound()
@@ -328,7 +329,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMe
                            "battery.100", "battery.75", "battery.50", "battery.25", "tray.and.arrow.down",
                            "square.and.arrow.up", "trash", "doc.fill", "xmark.circle.fill", "camera.fill",
                            "calendar", "speaker.slash.fill", "speaker.wave.1.fill", "speaker.wave.2.fill",
-                           "speaker.wave.3.fill", "sun.max.fill", "keyboard"]
+                           "speaker.wave.3.fill", "sun.max.fill", "keyboard", "goforward", "gobackward"]
             let missing = symbols.filter { NSImage(systemSymbolName: $0, accessibilityDescription: nil) == nil }
             check("symboles", missing.isEmpty, missing.joined(separator: ", "))
             if let main = NSScreen.screens.first, let id = FullScreenWatcher.displayID(main) {
@@ -338,7 +339,14 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMe
             check("fenêtre posée", notch.isVisible)
             checkShape("encoche fermée", .closed)
             print("SONDE info sous la marge : \(under(10, 10)) ; sous la forme : \(under(notch.frame.width / 2, notch.frame.height - 6))")
-            NotchModel.forgetAccessibility { code in print("SONDE effacement depuis l'app : code \(code)") }
+            // Une faute dans un ordre à Musique ne se verrait qu'au clic : on les compile tous.
+            var orders = [Player.music.positionScript, Player.music.script(Player.music.seekOrder(42.4))]
+            for key in [MediaKey.playPause, .next, .previous] {
+                orders.append(Player.music.script(Player.music.order(key)))
+            }
+            var problem: NSDictionary?
+            let readable = orders.allSatisfy { NSAppleScript(source: $0)?.compileAndReturnError(&problem) == true }
+            check("ordres à Musique compilables", readable, "\(problem?[NSAppleScript.errorMessage] ?? "")")
             model.setOpen(true)
         case 2:
             checkShape("encoche ouverte", .open)
@@ -461,6 +469,48 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMe
         case 30: break
         case 31:
             snapshot(notch.content, "9-ailes-platine")
+            post(NowPlaying.musicNotice, ["Player State": "Stopped"])
+        // La vidéo annoncée par Rebord, le titre qui descend et la barre d'avancement.
+        case 32:
+            post(VideoNotice.name, ["jumps": 3, "current": 65.0, "duration": 600.0])
+        case 33:
+            check("vidéo de Rebord dans l'encoche",
+                  model.activity == .video(VideoNotice(jumps: 3, current: 65, duration: 600)),
+                  "\(String(describing: model.activity))")
+            check("position dans la bande", model.banner == .video(current: 65, duration: 600))
+            checkShape("encoche avec la bande", .activity)
+            snapshot(notch.content, "10-video")
+        case 34, 35: break  // la vidéo s'efface au bout de 1,6 s
+        case 36:
+            check("la vidéo s'efface", model.activity == nil && model.banner == nil)
+            checkShape("bande repliée", .closed)
+            model.announceTracks = true
+            let fresh = NowPlaying(title: "Un nouveau morceau", artist: "Lucarne", album: "Essais",
+                                   playing: true, source: "Musique")
+            if let cover = ArtworkLoader.Found(testCover()) { model.rememberCover(cover, for: fresh) }
+            post(NowPlaying.musicNotice, ["Player State": "Playing", "Name": "Un nouveau morceau",
+                                          "Artist": "Lucarne", "Album": "Essais"])
+        case 37:
+            check("titre annoncé sous l'encoche",
+                  model.banner == .song(title: "Un nouveau morceau", artist: "Lucarne"),
+                  "\(String(describing: model.banner))")
+            snapshot(notch.content, "11-titre")
+        case 38, 39, 40, 41: break  // l'annonce dure 2,8 s
+        case 42:
+            check("le titre se replie", model.banner == nil && model.activity == .music)
+            model.setOpen(true)
+            model.showPlayback(Playback(position: 42, duration: 215,
+                                        read: Date().timeIntervalSinceReferenceDate, playing: true))
+        case 43: break
+        case 44:
+            snapshot(notch.content, "12-avancement")
+            check("encoche ouverte : Rebord garde sa bulle", !UserDefaults.standard.bool(forKey: "showsRebord"))
+            model.setOpen(false)
+        case 45:
+            check("encoche fermée : Rebord peut s'y afficher", UserDefaults.standard.bool(forKey: "showsRebord"))
+            model.fullScreen = true
+            check("en plein écran : Rebord garde sa bulle", !UserDefaults.standard.bool(forKey: "showsRebord"))
+            model.fullScreen = false
             post(NowPlaying.musicNotice, ["Player State": "Stopped"])
         default:
             model.clearShelf()

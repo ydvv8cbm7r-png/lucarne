@@ -55,6 +55,8 @@ struct SettingsView: View {
                         .disabled(!model.showMusic || !model.showCover)
                     Toggle("Barres au rythme du son", isOn: $model.followSound)
                         .disabled(!model.showMusic)
+                    Toggle("Titre sous l'encoche quand le morceau change", isOn: $model.announceTracks)
+                        .disabled(!model.showMusic || !model.musicWings)
                     LabeledContent("Pochette ou rythme absents ?") {
                         Button("Automatisation") { model.openPrivacySettings("Automation") }
                         Button("Son du système") { model.openPrivacySettings("ScreenCapture") }
@@ -69,7 +71,8 @@ struct SettingsView: View {
                     Toggle("Prochain rendez-vous", isOn: $model.showAgenda)
                     Toggle("Miroir (caméra)", isOn: $model.showMirror)
                     Toggle("Batterie et chargeur", isOn: $model.showBattery)
-                    Toggle("Volume et réglages", isOn: $model.showLevels)
+                    Toggle("Volume, lumière et vidéo", isOn: $model.showLevels)
+                    Text(rebordNote).font(.system(size: 11)).foregroundStyle(.secondary)
                 }
                 Section("Fonctionnement") {
                     Toggle("S'ouvrir au survol (sinon au clic)", isOn: $model.openOnHover)
@@ -92,9 +95,18 @@ struct SettingsView: View {
             .padding(.horizontal, 20)
             .padding(.bottom, 14)
         }
-        .frame(width: 440, height: 750)
+        .frame(width: 440, height: height)
         .environment(\.locale, Locale(identifier: "fr_FR"))
     }
+
+    private var rebordNote: String {
+        model.rebordRunning
+            ? "Rebord est ouvert : sa luminosité, son clavier et la vidéo s'affichent ici, sans sa bulle."
+            : "Avec Rebord ouvert, sa luminosité, son clavier et la vidéo s'affichent aussi dans l'encoche."
+    }
+
+    /// Sur un écran réglé en grand, la fenêtre reste entière et la liste défile.
+    private var height: CGFloat { min(750, (NSScreen.main?.visibleFrame.height ?? 800) - 40) }
 
     /// Où en est la mise à jour.
     @ViewBuilder private var updateStatus: some View {

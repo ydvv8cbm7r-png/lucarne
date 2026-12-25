@@ -12,6 +12,7 @@ struct NotchGeometry: Equatable {
 
     static let virtualWidth: CGFloat = 190
     static let wing: CGFloat = 46                            // débord d'une activité, de chaque côté
+    static let bannerHeight: CGFloat = 26                    // la bande qui descend sous l'encoche
     static let openArea = CGSize(width: 600, height: 176)    // panneau ouvert, sous l'encoche
     static let shadowRoom = CGSize(width: 48, height: 32)    // marge du panneau ouvert, pour son ombre
     static let peek = CGSize(width: 8, height: 3)            // l'encoche grossit sous la souris
@@ -44,10 +45,13 @@ struct NotchGeometry: Equatable {
 enum NotchState: Equatable { case closed, activity, open }
 
 extension NotchGeometry {
-    func size(for state: NotchState) -> CGSize {
+    /// `banner` : la bande est descendue sous l'encoche fermée.
+    func size(for state: NotchState, banner: Bool = false) -> CGSize {
         switch state {
         case .closed: return closedSize
-        case .activity: return activitySize
+        case .activity:
+            guard banner else { return activitySize }
+            return CGSize(width: activitySize.width, height: activitySize.height + Self.bannerHeight)
         case .open: return openedSize
         }
     }
@@ -60,8 +64,8 @@ extension NotchGeometry {
     }
 
     /// Place de la forme dans la fenêtre (origine en bas à gauche) : la zone qui réagit à la souris.
-    func hotRect(for state: NotchState) -> CGRect {
-        let shape = size(for: state)
+    func hotRect(for state: NotchState, banner: Bool = false) -> CGRect {
+        let shape = size(for: state, banner: banner)
         return CGRect(x: (windowSize.width - shape.width) / 2, y: windowSize.height - shape.height,
                       width: shape.width, height: shape.height + 2)
     }
@@ -76,19 +80,47 @@ struct BatteryState: Equatable {
 /// Ce qui s'affiche de chaque côté de l'encoche fermée.
 enum Activity: Equatable {
     case level(LevelNotice)
+    case video(VideoNotice)
     case charge(BatteryState)
     case music
 }
 
+/// La bande qui descend sous l'encoche fermée, le temps de dire quelque chose.
+enum Banner: Equatable {
+    case song(title: String, artist: String)
+    case video(current: Double, duration: Double)
+}
+
 enum NotchRules {
-    /// Du plus urgent au moins urgent : un réglage, le chargeur, la musique.
-    static func activity(level: LevelNotice?, charge: BatteryState?, musicPlaying: Bool,
-                         hushed: Bool = false) -> Activity? {
+    /// Du plus urgent au moins urgent : un réglage ou la vidéo, le chargeur, la musique.
+    static func activity(level: LevelNotice?, video: VideoNotice? = nil, charge: BatteryState?,
+                         musicPlaying: Bool, hushed: Bool = false) -> Activity? {
         // En plein écran, rien ne dépasse de l'encoche.
         if hushed { return nil }
         if let level = level { return .level(level) }
+        if let video = video { return .video(video) }
         if let charge = charge { return .charge(charge) }
         return musicPlaying ? .music : nil
+    }
+
+    /// La bande accompagne ce qui est à côté de l'encoche : la position dans la vidéo,
+    /// ou le titre qui vient de changer.
+    static func banner(for activity: Activity?, song: NowPlaying?) -> Banner? {
+        switch activity {
+        case .video(let video)?:
+            guard let current = video.current, let duration = video.duration, duration > 1 else { return nil }
+            return .video(current: current, duration: duration)
+        case .music?:
+            return song.map { .song(title: $0.title, artist: $0.artist) }
+        default:
+            return nil
+        }
+    }
+
+    /// La batterie vient de passer sous un seuil d'alerte (chargeur débranché).
+    static func lowCrossed(from old: BatteryState?, to new: BatteryState) -> Bool {
+        guard let old = old, !new.plugged else { return false }
+        return [20, 10].contains { old.percent > $0 && new.percent <= $0 }
     }
 
     static func state(open: Bool, activity: Activity?) -> NotchState {
@@ -184,6 +216,69 @@ struct LevelNotice: Equatable {
         case .keyboard: return "keyboard"
         }
     }
+}
+
+/// Avance ou recul dans une vidéo, annoncé par Rebord.
+struct VideoNotice: Equatable {
+    let jumps: Int          // négatif : recul
+    let current: Double?    // en secondes, quand Rebord a pu lire la barre de lecture
+    let duration: Double?
+
+    static let name = Notification.Name("local.rebord.video")
+
+    static func parse(_ info: [AnyHashable: Any]?) -> VideoNotice? {
+        guard let info = info, let jumps = number(info["jumps"]), abs(jumps) >= 1, abs(jumps) < 10_000
+        else { return nil }
+        let current = number(info["current"]), duration = number(info["duration"])
+        let known = current != nil && (duration ?? 0) > 1
+        return VideoNotice(jumps: Int(jumps), current: known ? min(duration!, max(0, current!)) : nil,
+                           duration: known ? duration : nil)
+    }
+
+    private static func number(_ value: Any?) -> Double? {
+        let found: Double?
+        switch value {
+        case let exact as Double: found = exact
+        case let whole as Int: found = Double(whole)
+        case let text as String: found = Double(text)
+        default: found = nil
+        }
+        guard let number = found, number.isFinite else { return nil }
+        return number
+    }
+
+    var forward: Bool { jumps > 0 }
+    var symbol: String { forward ? "goforward" : "gobackward" }
+    /// « +15 s » quand la position est connue (YouTube : 5 s par saut), sinon le nombre de sauts.
+    var amount: String {
+        let sign = forward ? "+" : "−"
+        return current == nil ? "\(sign)\(abs(jumps))" : "\(sign)\(abs(jumps) * 5) s"
+    }
+}
+
+/// Où en est le morceau : la position lue une fois, puis avancée avec le temps.
+struct Playback: Equatable {
+    var position: Double
+    var duration: Double
+    var read: Double        // instant de la lecture de la position
+    var playing: Bool
+
+    func position(at time: Double) -> Double {
+        min(duration, max(0, position + (playing ? max(0, time - read) : 0)))
+    }
+
+    /// Même position, à un autre instant : pour geler à la pause ou repartir.
+    func moved(to time: Double, playing now: Bool) -> Playback {
+        Playback(position: position(at: time), duration: duration, read: time, playing: now)
+    }
+}
+
+/// « 1:05 » ou « 1:02:03 ».
+func playClock(_ seconds: Double) -> String {
+    let total = Int(max(0, seconds.isFinite ? seconds : 0))
+    let hours = total / 3600, minutes = total / 60 % 60, rest = total % 60
+    let tail = String(format: "%02d", rest)
+    return hours > 0 ? "\(hours):\(String(format: "%02d", minutes)):\(tail)" : "\(minutes):\(tail)"
 }
 
 /// Les fichiers posés dans l'encoche (leurs emplacements, pas des copies).

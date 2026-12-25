@@ -40,8 +40,12 @@ struct NotchView: View {
     private var expanded: Bool { model.state == .open }
 
     private var shape: NotchShape {
-        expanded ? NotchShape(top: 10, bottom: 24) : NotchShape(top: 6, bottom: 10)
+        if expanded { return NotchShape(top: 10, bottom: 24) }
+        return NotchShape(top: 6, bottom: model.banner == nil ? 10 : 16)
     }
+
+    /// La bande descend et remonte avec le même élan que les ailes.
+    private var drop: Animation { reduceMotion ? .easeInOut(duration: 0.2) : Springs.wings }
 
     /// Le panneau reste le temps de rentrer dans l'encoche, puis quitte la hiérarchie.
     @MainActor private func linger() async {
@@ -73,6 +77,7 @@ struct NotchView: View {
         .contentShape(Rectangle())
         .onTapGesture { if !expanded { model.setOpen(true) } }
         .animation(morph, value: model.state)
+        .animation(drop, value: model.banner != nil)
         .task(id: expanded) { await linger() }
         .animation(reduceMotion ? nil : Springs.peek, value: model.hovering)
         .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .top)
@@ -102,6 +107,12 @@ struct NotchView: View {
             ActivityStrip(model: model)
                 .animation(fade) { $0.opacity(wings ? 1 : 0) }
                 .frame(width: width, height: geometry.notch.height)
+            if let banner = model.banner {
+                BannerStrip(banner: banner)
+                    .frame(width: size.width, height: NotchGeometry.bannerHeight)
+                    .padding(.top, geometry.notch.height)
+                    .transition(Materialize.appear(delay: 0.06, reduced: reduceMotion))
+            }
             if expanded || lingering {
                 OpenPanel(model: model)
                     .frame(width: geometry.openedSize.width, height: geometry.openedSize.height, alignment: .top)
@@ -125,6 +136,7 @@ struct ActivityStrip: View {
     private var kind: String {
         switch shown {
         case .level(let notice)?: return notice.kind.rawValue
+        case .video?: return "video"
         case .charge?: return "charge"
         case .music?: return "music"
         case .none: return ""
@@ -152,10 +164,12 @@ struct ActivityStrip: View {
             Image(systemName: notice.symbol).font(.system(size: 13, weight: .semibold))
                 .contentTransition(.symbolEffect(.replace))
                 .animation(.snappy(duration: 0.25), value: notice.symbol)
+        case .video(let video)?:
+            Image(systemName: video.symbol).font(.system(size: 13, weight: .semibold))
         case .charge(let battery)?:
-            Image(systemName: battery.plugged ? "bolt.fill" : "battery.50")
+            Image(systemName: chargeSymbol(battery))
                 .font(.system(size: 13, weight: .semibold))
-                .foregroundStyle(battery.plugged ? Color.green : Color.white)
+                .foregroundStyle(chargeColor(battery))
         case .music?:
             CoverArt(model: model, size: 22, visible: model.state == .activity)
         case .none:
@@ -172,9 +186,16 @@ struct ActivityStrip: View {
                     Capsule().fill(Color.white).frame(width: max(5, 32 * CGFloat(notice.value)))
                 }
                 .animation(.spring(response: 0.22, dampingFraction: 0.9), value: notice.value)
+        case .video(let video)?:
+            Text(verbatim: video.amount)
+                .font(.system(size: 11, weight: .semibold)).monospacedDigit()
+                .contentTransition(.numericText())
+                .animation(.snappy(duration: 0.2), value: video.amount)
+                .lineLimit(1).minimumScaleFactor(0.8)
         case .charge(let battery)?:
             Text(verbatim: "\(battery.percent) %")
                 .font(.system(size: 11, weight: .semibold)).monospacedDigit()
+                .foregroundStyle(battery.plugged ? Color.white : chargeColor(battery))
                 .contentTransition(.numericText())
                 .fixedSize()
         case .music?:
@@ -182,6 +203,73 @@ struct ActivityStrip: View {
                       moving: model.state == .activity && model.track?.playing == true)
         case .none:
             EmptyView()
+        }
+    }
+
+    private func chargeSymbol(_ battery: BatteryState) -> String {
+        if battery.plugged { return "bolt.fill" }
+        return battery.percent <= 20 ? "battery.25" : "battery.50"
+    }
+
+    /// Vert au chargeur ; orange puis rouge quand il faut le brancher.
+    private func chargeColor(_ battery: BatteryState) -> Color {
+        if battery.plugged { return Color.green }
+        if battery.percent <= 10 { return Color.red }
+        return battery.percent <= 20 ? Color.orange : Color.white
+    }
+}
+
+// MARK: Sous l'encoche
+
+/// La bande : le titre qui vient de changer, ou la position dans la vidéo.
+struct BannerStrip: View {
+    let banner: Banner
+
+    var body: some View {
+        ZStack {
+            switch banner {
+            case .song(let title, let artist):
+                song(title, artist).id(title + artist).transition(.opacity)
+            case .video(let current, let duration):
+                video(current, duration).transition(.opacity)
+            }
+        }
+        .padding(.horizontal, 20)
+        .padding(.bottom, 4)
+        .animation(.easeInOut(duration: 0.25), value: banner)
+    }
+
+    private func song(_ title: String, _ artist: String) -> some View {
+        HStack(spacing: 7) {
+            Text(title).fontWeight(.semibold).layoutPriority(1)
+            if !artist.isEmpty { Text(artist).foregroundStyle(secondary) }
+        }
+        .lineLimit(1)
+        .font(.system(size: 11.5))
+    }
+
+    private func video(_ current: Double, _ duration: Double) -> some View {
+        HStack(spacing: 8) {
+            Text(playClock(current))
+            ProgressLine(fraction: current / duration, color: Color.white).frame(height: 4)
+            Text(playClock(duration)).foregroundStyle(secondary)
+        }
+        .font(.system(size: 10, weight: .semibold).monospacedDigit())
+    }
+}
+
+/// Une ligne d'avancement, remplie jusqu'à `fraction`.
+struct ProgressLine: View {
+    let fraction: Double
+    let color: Color
+
+    var body: some View {
+        GeometryReader { space in
+            let width = space.size.width * CGFloat(min(1, max(0, fraction)))
+            ZStack(alignment: .leading) {
+                Capsule().fill(Color.white.opacity(0.18))
+                Capsule().fill(color).frame(width: max(space.size.height, width))
+            }
         }
     }
 }
@@ -334,7 +422,7 @@ struct MusicCard: View {
     @ObservedObject var model: NotchModel
 
     var body: some View {
-        VStack(spacing: 8) {
+        VStack(spacing: 0) {
             HStack(alignment: .top, spacing: 10) {
                 BigCover(model: model, meter: model.meter)
                 VStack(alignment: .leading, spacing: 2) {
@@ -357,27 +445,94 @@ struct MusicCard: View {
                 .animation(.easeInOut(duration: 0.3), value: model.track?.title)
                 Spacer(minLength: 0)
             }
-            Spacer(minLength: 0)
-            if model.canPressKeys {
-                HStack(spacing: 14) {
-                    RoundButton(symbol: "backward.fill", help: "Précédent") { model.press(.previous) }
-                    RoundButton(symbol: model.track?.playing == true ? "pause.fill" : "play.fill",
-                                help: "Lecture ou pause", size: 36,
-                                tint: model.track == nil ? nil : model.tint) { model.press(.playPause) }
-                    RoundButton(symbol: "forward.fill", help: "Suivant") { model.press(.next) }
-                }
-            } else {
-                PillButton(title: "Autoriser les boutons", symbol: "lock.shield") { model.askForKeys() }
-                Text("Une fois, dans Accessibilité.")
-                    .font(.system(size: 9)).foregroundStyle(secondary)
+            Spacer(minLength: 4)
+            if let playback = model.playback, model.track != nil {
+                SeekBar(model: model, playback: playback).transition(.opacity)
+                Spacer(minLength: 4)
             }
+            controls
         }
+        .animation(.easeOut(duration: 0.25), value: model.playback == nil)
         .card(tint: model.track == nil ? nil : model.tint)
+    }
+
+    @ViewBuilder private var controls: some View {
+        if model.track == nil && !model.canPressKeys {
+            // Sans morceau, deux boutons sur trois ne feraient rien.
+            PillButton(title: "Ouvrir Musique", symbol: "music.note") { model.openMusic() }
+        } else if model.controlsAllowed {
+            HStack(spacing: 14) {
+                RoundButton(symbol: "backward.fill", help: "Précédent") { model.press(.previous) }
+                RoundButton(symbol: model.track?.playing == true ? "pause.fill" : "play.fill",
+                            help: "Lecture ou pause", size: 36,
+                            tint: model.track == nil ? nil : model.tint) { model.press(.playPause) }
+                RoundButton(symbol: "forward.fill", help: "Suivant") { model.press(.next) }
+            }
+        } else {
+            PillButton(title: "Autoriser les boutons", symbol: "lock.shield") {
+                model.openPrivacySettings("Automation")
+            }
+            Text("Dans Automatisation, sous Lucarne.")
+                .font(.system(size: 9)).foregroundStyle(secondary)
+        }
     }
 
     private var subtitle: String {
         guard let track = model.track else { return "Musique ou Spotify" }
         return track.artist.isEmpty ? track.source : track.artist
+    }
+}
+
+/// Où en est le morceau : on clique ou on glisse sur la ligne pour sauter.
+private struct SeekBar: View {
+    @ObservedObject var model: NotchModel
+    let playback: Playback
+    @LocalState private var held: Double? = nil     // la part tenue sous la souris
+    @LocalState private var hovering = false
+
+    var body: some View {
+        TimelineView(.periodic(from: Date(), by: 0.5)) { timeline in
+            row(at: timeline.date.timeIntervalSinceReferenceDate)
+        }
+        .frame(height: 12)
+        .onHover { hovering = $0 }
+    }
+
+    private func row(at time: Double) -> some View {
+        let shown = held.map { $0 * playback.duration } ?? playback.position(at: time)
+        return HStack(spacing: 6) {
+            Text(playClock(shown)).frame(width: 30, alignment: .leading)
+            line(shown / playback.duration)
+            Text(playClock(playback.duration)).frame(width: 30, alignment: .trailing)
+        }
+        .font(.system(size: 9, weight: .medium).monospacedDigit())
+        .lineLimit(1).minimumScaleFactor(0.7)
+        .foregroundStyle(secondary)
+    }
+
+    private func line(_ fraction: Double) -> some View {
+        let thick: CGFloat = hovering || held != nil ? 6 : 4
+        return GeometryReader { space in
+            ProgressLine(fraction: fraction, color: Color(model.tint.lighter(0.35)))
+                .frame(height: thick)
+                .frame(maxHeight: .infinity)
+                .contentShape(Rectangle())
+                .gesture(drag(width: space.size.width))
+        }
+        .animation(.easeOut(duration: 0.15), value: thick)
+    }
+
+    private func drag(width: CGFloat) -> some Gesture {
+        DragGesture(minimumDistance: 0)
+            .onChanged { value in
+                model.seeking = true
+                held = min(1, max(0, Double(value.location.x / max(1, width))))
+            }
+            .onEnded { _ in
+                if let held = held { model.seek(to: held * playback.duration) }
+                held = nil
+                model.seeking = false
+            }
     }
 }
 

@@ -1,19 +1,4 @@
 import AppKit
-import CoreServices
-
-/// Le droit de Lucarne à interroger Musique.
-enum MusicPermission {
-    static let refused: OSStatus = -1743
-
-    /// Avec `ask`, macOS affiche sa fenêtre la première fois et cet appel attend
-    /// la réponse : ne jamais le faire sur le fil principal.
-    static func status(ask: Bool) -> OSStatus {
-        let target = NSAppleEventDescriptor(bundleIdentifier: "com.apple.Music")
-        guard let address = target.aeDesc else { return -600 }
-        return AEDeterminePermissionToAutomateTarget(
-            address, AEEventClass(typeWildCard), AEEventID(typeWildCard), ask)
-    }
-}
 
 /// Va chercher la pochette du morceau : d'abord dans Musique, sinon chez Apple.
 @MainActor
@@ -69,8 +54,8 @@ final class ArtworkLoader {
     /// Le morceau en cours, si Musique joue déjà et que Lucarne a déjà le droit de demander.
     func currentTrack() async -> NowPlaying? {
         guard Self.musicIsRunning,
-              await Task.detached(operation: { MusicPermission.status(ask: false) }).value == noErr,
-              let answer = Self.run("""
+              await Task.detached(operation: { Player.music.permission(ask: false) }).value == noErr,
+              let answer = Player.run("""
                   if application "Music" is not running then return {}
                   with timeout of 3 seconds
                       tell application "Music"
@@ -91,23 +76,14 @@ final class ArtworkLoader {
     }
 
     /// Ne jamais envoyer d'ordre à une app fermée : macOS l'ouvrirait.
-    private static var musicIsRunning: Bool {
-        !NSRunningApplication.runningApplications(withBundleIdentifier: "com.apple.Music").isEmpty
-    }
-
-    private static func run(_ source: String) -> NSAppleEventDescriptor? {
-        guard let script = NSAppleScript(source: source) else { return nil }
-        var error: NSDictionary?
-        let answer: NSAppleEventDescriptor? = script.executeAndReturnError(&error)
-        return error == nil ? answer : nil
-    }
+    private static var musicIsRunning: Bool { Player.music.running }
 
     private func fromMusic(title: String) async -> NSImage? {
         // La fenêtre d'autorisation attend la réponse : on patiente hors du fil principal.
-        let status = await Task.detached(operation: { MusicPermission.status(ask: true) }).value
-        refused = status == MusicPermission.refused
+        let status = await Task.detached(operation: { Player.music.permission(ask: true) }).value
+        refused = status == Player.refused
         guard status == noErr, !Task.isCancelled,
-              let answer = Self.run("""
+              let answer = Player.run("""
                   if application "Music" is not running then return {}
                   with timeout of 3 seconds
                       tell application "Music"

@@ -193,4 +193,49 @@ let search = StoreSearch.url(title: "Été 90 (Remix)", artist: "A+B", country: 
 check("adresse de recherche", search.hasPrefix("https://itunes.apple.com/search?term=a%2Bb%20ete%2090&")
       && search.contains("country=fr"))
 
+// Vidéo annoncée par Rebord.
+let scrub = VideoNotice.parse(["jumps": 3, "current": 65.0, "duration": 600])
+check("vidéo lue", scrub == VideoNotice(jumps: 3, current: 65, duration: 600))
+check("montant avec position", scrub?.amount == "+15 s" && scrub?.symbol == "goforward")
+let back = VideoNotice.parse(["jumps": -2])
+check("recul sans position", back?.amount == "−2" && back?.symbol == "gobackward" && back?.current == nil)
+check("position bornée", VideoNotice.parse(["jumps": 1, "current": 900, "duration": 600])?.current == 600)
+check("aucun saut refusé", VideoNotice.parse(["jumps": 0]) == nil && VideoNotice.parse(nil) == nil)
+check("sauts illisibles refusés", VideoNotice.parse(["jumps": Double.nan]) == nil)
+
+// La bande sous l'encoche.
+let song = NowPlaying(title: "Titre", artist: "Artiste", playing: true, source: "Musique")
+check("la vidéo passe après un réglage",
+      NotchRules.activity(level: level, video: scrub, charge: nil, musicPlaying: true) == .level(level))
+check("la vidéo avant la musique",
+      NotchRules.activity(level: nil, video: scrub, charge: battery, musicPlaying: true) == .video(scrub!))
+check("bande : position dans la vidéo",
+      NotchRules.banner(for: .video(scrub!), song: nil) == .video(current: 65, duration: 600))
+check("bande : rien sans position", NotchRules.banner(for: .video(back!), song: song) == nil)
+check("bande : le titre avec la musique",
+      NotchRules.banner(for: .music, song: song) == .song(title: "Titre", artist: "Artiste"))
+check("bande : pas par-dessus un réglage", NotchRules.banner(for: .level(level), song: song) == nil)
+check("la bande allonge la forme",
+      real.size(for: .activity, banner: true).height == real.activitySize.height + NotchGeometry.bannerHeight
+      && real.size(for: .closed, banner: true) == real.closedSize)
+check("la zone sensible la suit", real.hotRect(for: .activity, banner: true).height
+      == real.hotRect(for: .activity).height + NotchGeometry.bannerHeight)
+
+// Batterie faible.
+func charge(_ percent: Int, plugged: Bool = false) -> BatteryState {
+    BatteryState(percent: percent, charging: plugged, plugged: plugged)
+}
+check("alerte à 20 %", NotchRules.lowCrossed(from: charge(21), to: charge(20)))
+check("alerte à 10 %", NotchRules.lowCrossed(from: charge(11), to: charge(9)))
+check("une seule fois par seuil", !NotchRules.lowCrossed(from: charge(20), to: charge(19)))
+check("pas en charge", !NotchRules.lowCrossed(from: charge(21, plugged: true), to: charge(20, plugged: true)))
+check("pas à la première lecture, batterie", !NotchRules.lowCrossed(from: nil, to: charge(5)))
+
+// Avancement du morceau.
+let playback = Playback(position: 10, duration: 100, read: 50, playing: true)
+check("la position avance avec le temps", playback.position(at: 55) == 15)
+check("elle s'arrête à la fin", playback.position(at: 500) == 100)
+check("en pause, elle ne bouge pas", playback.moved(to: 60, playing: false).position(at: 90) == 20)
+check("horloge", playClock(65) == "1:05" && playClock(3723) == "1:02:03" && playClock(-2) == "0:00")
+
 if failures > 0 { fatalError("\(failures) test(s) en échec") }

@@ -119,6 +119,7 @@ final class NotchController: NSObject {
         container.dragLeft = { [weak self] in self?.dragLeft() }
         container.dropped = { [weak self] files in self?.dropped(files) ?? false }
         model.stateChanged = { [weak self] in self?.stateChanged() }
+        model.journal = { NotchController.journal($0) }
 
         NotificationCenter.default.addObserver(
             self, selector: #selector(place),
@@ -127,7 +128,7 @@ final class NotchController: NSObject {
             self, selector: #selector(place), name: NSWorkspace.didWakeNotification, object: nil)
     }
 
-    /// Pour les essais : suit le plein écran dans un fichier, quand on le demande.
+    /// Pour les essais : suit le plein écran et les annonces dans un fichier, quand on le demande.
     private static func journal(_ line: String) {
         guard let path = ProcessInfo.processInfo.environment["LUCARNE_JOURNAL"] else { return }
         let url = URL(fileURLWithPath: path)
@@ -150,7 +151,7 @@ final class NotchController: NSObject {
         // La fenêtre ne change de taille que si l'écran change : la redimensionner pendant
         // une animation la faisait sauter.
         panel.setFrame(model.geometry.frame(model.geometry.windowSize), display: true)
-        container.hotRect = model.geometry.hotRect(for: model.state)
+        container.hotRect = model.geometry.hotRect(for: model.state, banner: model.banner != nil)
         applyQuiet()
         if !hidden { panel.orderFrontRegardless() }
     }
@@ -158,7 +159,7 @@ final class NotchController: NSObject {
     private func stateChanged() {
         // Seule la zone qui réagit à la souris suit la forme : la marge reste transparente,
         // et macOS laisse passer les clics à travers.
-        container.hotRect = model.geometry.hotRect(for: model.state)
+        container.hotRect = model.geometry.hotRect(for: model.state, banner: model.banner != nil)
         applyQuiet()
         updateWatch()
         if model.state == .open { NotchController.journal("encoche ouverte") }
@@ -222,7 +223,7 @@ final class NotchController: NSObject {
         closeTask = Task { [weak self] in
             try? await Task.sleep(nanoseconds: 280_000_000)
             guard !Task.isCancelled, let self = self,
-                  !self.pointerInside, !self.model.dropping else { return }
+                  !self.pointerInside, !self.model.dropping, !self.model.seeking else { return }
             self.model.setOpen(false)
         }
     }
@@ -244,8 +245,11 @@ final class NotchController: NSObject {
     }
 
     @objc private func checkPointer() {
-        if model.dropping && NSEvent.pressedMouseButtons == 0 { model.dropping = false }
-        if pointerInside || model.dropping {
+        if NSEvent.pressedMouseButtons == 0 {
+            if model.dropping { model.dropping = false }
+            model.seeking = false
+        }
+        if pointerInside || model.dropping || model.seeking {
             outside = 0
             return
         }

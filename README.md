@@ -4,13 +4,15 @@ Une petite app pour exploiter l'encoche du MacBook. Elle a sa place dans le Dock
 
 **Passe la souris sur l'encoche**, elle s'ouvre :
 
-- **Musique** : la pochette de l'album **sur une platine** (le disque tourne, le bras se pose et se relève), en **vinyle** ou carrée ; des couleurs qui s'accordent avec elle ; le spectre du son en **barres, pulsation, onde ou points** ; et précédent, lecture ou pause, suivant (Musique ou Spotify). Un clic sur la pochette ou sur le spectre change de style, ou passe par les réglages ;
+- **Musique** : la pochette de l'album **sur une platine** (le disque tourne, le bras se pose et se relève), en **vinyle** ou carrée ; des couleurs qui s'accordent avec elle ; le spectre du son en **barres, pulsation, onde ou points** ; l'**avancement** du morceau, où cliquer (ou glisser) pour sauter ; et précédent, lecture ou pause, suivant (Musique ou Spotify). Un clic sur la pochette ou sur le spectre change de style, ou passe par les réglages ;
 - **Fichiers** : glisse-les sur l'encoche pour les garder sous la main, ressors-les d'un glissement, ou envoie-les par **AirDrop** ;
 - **Agenda** : ton prochain rendez-vous dans les 48 heures ;
 - **Miroir** : la caméra, pour te voir avant une visio ;
 - la date et la **batterie**, et la roue dentée pour les réglages.
 
-**Fermée**, elle affiche de chaque côté, selon le moment : le **volume** quand tu le changes, le **chargeur** quand tu le branches ou le débranches, la **pochette** (ou son disque qui tourne) à gauche et le **spectre** à droite quand la musique joue.
+**Fermée**, elle affiche de chaque côté, selon le moment : le **volume** quand tu le changes, le **chargeur** quand tu le branches ou le débranches (et une alerte à 20 % puis 10 % de batterie), la **pochette** (ou son disque qui tourne) à gauche et le **spectre** à droite quand la musique joue. Quand le morceau change, son **titre** descend un instant sous l'encoche.
+
+Avec **Rebord** ouvert, la **luminosité**, le **clavier** et la **vidéo** (avec la position et la durée) s'y affichent aussi, à la place de sa bulle.
 
 En **plein écran** (vidéo, jeu, présentation), rien ne s'affiche autour de l'encoche : ni volume, ni pochette, ni barres. Passer la souris dessus l'ouvre toujours, après une petite attente.
 
@@ -34,9 +36,8 @@ Lucarne ne demande rien au démarrage.
 
 | Quand | Autorisation | Pour quoi |
 |---|---|---|
-| Au premier morceau | Automatisation (Musique) | lire la pochette |
+| Au premier morceau | Automatisation (Musique ou Spotify) | pochette, avancement, et les boutons quand tu cliques |
 | Au premier morceau | Enregistrement du son système | faire bouger les barres au rythme (le son n'est pas enregistré) |
-| Autoriser les boutons | Accessibilité | appuyer sur les touches lecture et piste |
 | Mon agenda | Calendriers | lire le prochain rendez-vous |
 | Miroir | Caméra | afficher l'image, seulement tant que l'encoche est ouverte |
 
@@ -49,6 +50,7 @@ Aucune mesure d'audience. Deux appels réseau seulement : quand Musique ne donne
 ## Limites de cette première version
 
 - Le titre s'affiche pour Musique et Spotify, à partir du premier changement (lecture, pause, piste suivante). Il ne s'affiche pas pour une vidéo dans le navigateur.
+- L'avancement n'apparaît pas pour un morceau dont le lecteur ne donne pas la durée (certaines radios).
 - macOS continue d'afficher son propre indicateur de volume, en plus de celui de l'encoche.
 - Si le son n'est pas accessible (autorisation refusée, macOS avant 14.2), les barres font une simple animation qui ne suit pas la musique.
 - macOS peut signaler par un point violet que Lucarne écoute le son pendant la musique.
@@ -58,13 +60,16 @@ Aucune mesure d'audience. Deux appels réseau seulement : quand Musique ne donne
 
 ## Liaison avec Rebord
 
-Lucarne écoute déjà les réglages envoyés par une autre app. Il suffira que Rebord publie cette annonce (et cache sa propre bulle) :
+Depuis Rebord 0.9, les deux apps se parlent : Rebord annonce ses réglages, Lucarne les montre dans l'encoche, et Rebord garde sa bulle quand Lucarne ne peut pas (fermée, ouverte, ou en plein écran). Ça se coupe dans Rebord.
+
+D'autres apps peuvent envoyer les mêmes annonces :
 
 ```swift
 DistributedNotificationCenter.default().postNotificationName(
     Notification.Name("local.rebord.level"), object: nil,
     userInfo: ["kind": "brightness", "value": 0.6],   // volume, brightness ou keyboard ; de 0 à 1
     deliverImmediately: true)
+// "local.rebord.video" : ["jumps": 3, "current": 65.0, "duration": 600.0]
 ```
 
 ## Désinstaller
