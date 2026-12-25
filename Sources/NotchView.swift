@@ -233,7 +233,6 @@ struct ActivityStrip: View {
         if battery.plugged { return "bolt.fill" }
         return battery.percent <= 20 ? "battery.25" : "battery.50"
     }
-
 }
 
 // MARK: Autour de l'encoche
