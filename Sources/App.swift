@@ -227,6 +227,16 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMe
         try? data.write(to: URL(fileURLWithPath: folder).appendingPathComponent(name + ".png"))
     }
 
+    /// Une vraie photo du haut de l'écran : le dessin hors écran ne rend pas toutes les couleurs.
+    private func photograph(_ name: String) {
+        guard let folder = ProcessInfo.processInfo.environment["LUCARNE_APERCUS"] else { return }
+        let camera = Process()
+        camera.executableURL = URL(fileURLWithPath: "/usr/sbin/screencapture")
+        camera.arguments = ["-x", "-R", "\(Int(model.geometry.screen.midX) - 160),0,320,48",
+                            folder + "/" + name + ".png"]
+        if (try? camera.run()) != nil { camera.waitUntilExit() }
+    }
+
     /// Une pochette inventée pour l'essai : orange, un disque jaune.
     private func testCover() -> NSImage {
         NSImage(size: NSSize(width: 200, height: 200), flipped: false) { rect in
@@ -538,6 +548,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMe
                   model.activity == .charge(BatteryState(percent: 20, charging: false, plugged: false)),
                   "\(String(describing: model.activity))")
             snapshot(notch.content, "13-batterie-20")
+            photograph("17-ecran-20")
             model.rehearseBattery(from: 11, to: 10)
         case 50: break
         case 51:
@@ -545,6 +556,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMe
                   model.activity == .charge(BatteryState(percent: 10, charging: false, plugged: false)),
                   "\(String(describing: model.activity))")
             snapshot(notch.content, "14-batterie-10")
+            photograph("18-ecran-10")
             model.rehearseBattery(from: 10, to: 10, plugged: true)
         case 52: break
         case 53:
@@ -552,6 +564,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMe
                   model.activity == .charge(BatteryState(percent: 10, charging: true, plugged: true)),
                   "\(String(describing: model.activity))")
             snapshot(notch.content, "15-chargeur")
+            photograph("19-ecran-chargeur")
             model.setOpen(true)
         case 54: break
         case 55:

@@ -171,7 +171,6 @@ struct ActivityStrip: View {
             Image(systemName: video.symbol).font(.system(size: 13, weight: .semibold))
         case .charge(let battery)?:
             Image(systemName: chargeSymbol(battery))
-                .symbolRenderingMode(.monochrome)   // sinon la pile reste blanche
                 .font(.system(size: 13, weight: .semibold))
                 .foregroundStyle(chargeColor(battery))
         case .music?:
