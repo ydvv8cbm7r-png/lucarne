@@ -341,6 +341,12 @@ final class NotchModel: ObservableObject {
         lookForFullScreen()
     }
 
+    /// Essai seulement : les Mac d'essai n'ont pas de batterie, on fait semblant qu'elle change.
+    func rehearseBattery(from old: Int, to new: Int, plugged: Bool = false) {
+        battery = BatteryState(percent: old, charging: false, plugged: false)
+        batteryChanged(BatteryState(percent: new, charging: plugged, plugged: plugged))
+    }
+
     private func batteryChanged(_ found: BatteryState) {
         let plugged = NotchRules.plugChanged(from: battery, to: found)
         let low = NotchRules.lowCrossed(from: battery, to: found)

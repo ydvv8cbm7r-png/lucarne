@@ -527,6 +527,36 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMe
             check("en plein écran : Rebord garde sa bulle", !UserDefaults.standard.bool(forKey: "showsRebord"))
             model.fullScreen = false
             post(NowPlaying.musicNotice, ["Player State": "Stopped"])
+        // La batterie : les Mac d'essai n'en ont pas, on fait semblant qu'elle change.
+        case 46: break  // le temps que la musique se replie
+        case 47:
+            model.showBattery = true
+            model.rehearseBattery(from: 21, to: 20)
+        case 48: break
+        case 49:
+            check("alerte à 20 %",
+                  model.activity == .charge(BatteryState(percent: 20, charging: false, plugged: false)),
+                  "\(String(describing: model.activity))")
+            snapshot(notch.content, "13-batterie-20")
+            model.rehearseBattery(from: 11, to: 10)
+        case 50: break
+        case 51:
+            check("alerte à 10 %",
+                  model.activity == .charge(BatteryState(percent: 10, charging: false, plugged: false)),
+                  "\(String(describing: model.activity))")
+            snapshot(notch.content, "14-batterie-10")
+            model.rehearseBattery(from: 10, to: 10, plugged: true)
+        case 52: break
+        case 53:
+            check("chargeur branché",
+                  model.activity == .charge(BatteryState(percent: 10, charging: true, plugged: true)),
+                  "\(String(describing: model.activity))")
+            snapshot(notch.content, "15-chargeur")
+            model.setOpen(true)
+        case 54: break
+        case 55:
+            snapshot(notch.content, "16-panneau-batterie")
+            model.setOpen(false)
         default:
             model.clearShelf()
             try? FileManager.default.removeItem(at: sample)
