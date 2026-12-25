@@ -82,24 +82,44 @@ enum Activity: Equatable {
     case level(LevelNotice)
     case video(VideoNotice)
     case charge(BatteryState)
+    /// Le minuteur vient de sonner ; sa durée, en secondes.
+    case rung(Double)
+    /// Un rendez-vous commence bientôt.
+    case event(NextEvent)
+    /// Le minuteur tourne (la pochette reste à gauche si la musique joue).
+    case timer
     case music
+
+    /// Ce qui mérite le contour lumineux autour de l'encoche.
+    var isAlert: Bool {
+        switch self {
+        case .charge, .rung, .event: return true
+        default: return false
+        }
+    }
 }
 
 /// La bande qui descend sous l'encoche fermée, le temps de dire quelque chose.
 enum Banner: Equatable {
     case song(title: String, artist: String)
+    case note(title: String, detail: String)
     case video(current: Double, duration: Double)
 }
 
 enum NotchRules {
-    /// Du plus urgent au moins urgent : un réglage ou la vidéo, le chargeur, la musique.
+    /// Du plus urgent au moins urgent : un réglage ou la vidéo, le chargeur, le minuteur qui
+    /// sonne, le rendez-vous qui approche, le minuteur qui tourne, la musique.
     static func activity(level: LevelNotice?, video: VideoNotice? = nil, charge: BatteryState?,
-                         musicPlaying: Bool, hushed: Bool = false) -> Activity? {
+                         musicPlaying: Bool, rung: Double? = nil, event: NextEvent? = nil,
+                         timing: Bool = false, hushed: Bool = false) -> Activity? {
         // En plein écran, rien ne dépasse de l'encoche.
         if hushed { return nil }
         if let level = level { return .level(level) }
         if let video = video { return .video(video) }
         if let charge = charge { return .charge(charge) }
+        if let rung = rung { return .rung(rung) }
+        if let event = event { return .event(event) }
+        if timing { return .timer }
         return musicPlaying ? .music : nil
     }
 
@@ -107,10 +127,14 @@ enum NotchRules {
     /// ou le titre qui vient de changer.
     static func banner(for activity: Activity?, song: NowPlaying?) -> Banner? {
         switch activity {
+        case .rung(let seconds)?:
+            return .note(title: "C'est l'heure !", detail: Countdown.name(seconds))
+        case .event(let event)?:
+            return .note(title: event.title, detail: "")
         case .video(let video)?:
             guard let current = video.current, let duration = video.duration, duration > 1 else { return nil }
             return .video(current: current, duration: duration)
-        case .music?:
+        case .music?, .timer?:
             return song.map { .song(title: $0.title, artist: $0.artist) }
         default:
             return nil
@@ -425,5 +449,143 @@ enum AgendaText {
         if let tomorrow = calendar.date(byAdding: .day, value: 1, to: now),
            calendar.isDate(start, inSameDayAs: tomorrow) { return "Demain" }
         return "Après-demain"
+    }
+}
+
+/// Un rendez-vous de l'agenda.
+struct NextEvent: Equatable {
+    let title: String
+    let start: Date
+    let end: Date
+    /// La réunion en ligne, quand le rendez-vous en contient l'adresse.
+    var link: URL? = nil
+
+    var key: String { "\(title)|\(start.timeIntervalSinceReferenceDate)" }
+
+    /// « Rejoindre » apparaît un quart d'heure avant, et reste pendant la réunion.
+    func joinable(at now: Date) -> Bool {
+        link != nil && start.timeIntervalSince(now) <= 15 * 60 && now < end
+    }
+}
+
+enum Reminder {
+    static let ahead = 5.0 * 60
+
+    /// Le premier rendez-vous qui commence dans les cinq minutes et n'a pas encore été annoncé.
+    static func due(_ events: [NextEvent], now: Date, told: Set<String>) -> NextEvent? {
+        events.first {
+            let wait = $0.start.timeIntervalSince(now)
+            return wait > 0 && wait <= ahead && !told.contains($0.key)
+        }
+    }
+
+    static func minutes(to event: NextEvent, now: Date) -> Int {
+        max(1, Int((event.start.timeIntervalSince(now) / 60).rounded(.up)))
+    }
+}
+
+/// L'adresse d'une réunion en ligne, cherchée dans le lien, le lieu et les notes du rendez-vous.
+enum MeetingLink {
+    private static let hosts = ["zoom.us", "meet.google.com", "teams.microsoft.com", "teams.live.com",
+                                "webex.com", "whereby.com", "facetime.apple.com", "meet.jit.si"]
+
+    static func find(_ texts: [String?]) -> URL? {
+        for case let text? in texts {
+            var rest = text[...]
+            while let start = rest.range(of: "https://", options: .caseInsensitive) {
+                let tail = rest[start.lowerBound...]
+                let end = tail.firstIndex { $0.isWhitespace || "<>\"'()[]{}".contains($0) } ?? tail.endIndex
+                let found = String(tail[..<end]).trimmingCharacters(in: CharacterSet(charactersIn: ".,;:!"))
+                // L'adresse doit appartenir au service, pas seulement contenir son nom.
+                if let url = URL(string: found), let host = url.host?.lowercased(),
+                   hosts.contains(where: { host == $0 || host.hasSuffix("." + $0) }),
+                   url.user == nil, url.path.count > 1 { return url }
+                rest = rest[end...]
+            }
+        }
+        return nil
+    }
+}
+
+/// Le minuteur : l'instant de la fin quand il tourne, le temps restant quand il est en pause.
+struct Countdown: Equatable {
+    private(set) var total: Double
+    private(set) var end: Double?
+    private(set) var rest: Double
+
+    init(seconds: Double, at time: Double) {
+        total = seconds
+        rest = seconds
+        end = time + seconds
+    }
+
+    /// Repris là où il en était, après un redémarrage de l'app.
+    init?(total: Double, end: Double?, rest: Double, at time: Double) {
+        guard total > 0, total.isFinite, rest.isFinite, (end ?? 0).isFinite else { return nil }
+        if let end = end { guard end > time, end - time <= total + 1 else { return nil } }
+        else { guard rest > 0, rest <= total else { return nil } }
+        self.total = total
+        self.end = end
+        self.rest = rest
+    }
+
+    var running: Bool { end != nil }
+
+    func left(at time: Double) -> Double { max(0, end.map { $0 - time } ?? rest) }
+
+    /// La part qui reste, de 1 à 0.
+    func fraction(at time: Double) -> Double { total > 0 ? min(1, left(at: time) / total) : 0 }
+
+    func done(at time: Double) -> Bool { running && left(at: time) <= 0 }
+
+    mutating func toggle(at time: Double) {
+        if running {
+            rest = left(at: time)
+            end = nil
+        } else {
+            end = time + rest
+        }
+    }
+
+    mutating func add(_ seconds: Double, at time: Double) {
+        let left = self.left(at: time) + seconds
+        total = max(total, left)
+        if running { end = time + left } else { rest = left }
+    }
+
+    /// « 4:59 » : la dernière seconde s'affiche jusqu'au bout.
+    func text(at time: Double) -> String { playClock(left(at: time).rounded(.up)) }
+
+    /// « 25 min » ou « 45 s ».
+    static func name(_ seconds: Double) -> String {
+        seconds < 60 ? "\(Int(seconds.rounded())) s" : "\(Int((seconds / 60).rounded())) min"
+    }
+}
+
+/// Un balayage à deux doigts sur l'encoche : un seul ordre par geste.
+struct SwipeReader {
+    enum Move: Equatable { case left, right, up, down }
+
+    static let distance = 45.0
+    private var x = 0.0, y = 0.0
+    private var spent = false
+
+    mutating func begin() { self = SwipeReader() }
+
+    /// Le déplacement des doigts : vers la droite et vers le bas, positifs.
+    mutating func add(_ dx: Double, _ dy: Double) -> Move? {
+        guard !spent else { return nil }
+        x += dx
+        y += dy
+        // Un geste en diagonale ne veut rien dire : il faut une direction nette.
+        if abs(x) >= Self.distance && abs(x) > 1.6 * abs(y) {
+            spent = true
+            return x < 0 ? .left : .right
+        }
+        if abs(y) >= Self.distance && abs(y) > 1.6 * abs(x) {
+            spent = true
+            return y < 0 ? .up : .down
+        }
+        return nil
     }
 }

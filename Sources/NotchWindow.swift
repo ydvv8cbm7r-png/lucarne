@@ -29,7 +29,14 @@ final class NotchPanel: NSPanel {
 
 /// Les boutons répondent dès le premier clic.
 final class NotchHostingView<Content: View>: NSHostingView<Content> {
+    /// Reçoit les balayages à deux doigts ; vrai quand il s'en sert.
+    var scrolled: (NSEvent) -> Bool = { _ in false }
+
     override func acceptsFirstMouse(for event: NSEvent?) -> Bool { true }
+
+    override func scrollWheel(with event: NSEvent) {
+        if !scrolled(event) { super.scrollWheel(with: event) }
+    }
 }
 
 /// Voit la souris entrer et sortir, et reçoit les fichiers qu'on glisse.
@@ -92,6 +99,11 @@ final class NotchController: NSObject {
     private var watch: Timer?
     private var outside = 0
     private let fullScreen = FullScreenWatcher()
+    private let pace = RateHold()
+    private var swipe = SwipeReader()
+    private var swiping = false
+    /// Jusque-là, la souris restée sur l'encoche ne la rouvre pas (fermée d'un balayage).
+    private var restUntil = 0.0
     /// Faux pendant l'essai automatique, où la souris n'est pas là.
     var followsPointer = true
 
@@ -112,6 +124,8 @@ final class NotchController: NSObject {
         hosting.autoresizingMask = [.width, .height]
         container.addSubview(hosting)
         panel.contentView = container
+        hosting.scrolled = { [weak self] event in self?.scrolled(event) ?? false }
+        model.meter.screen = { NotchController.screen() }
 
         container.entered = { [weak self] in self?.pointerEntered() }
         container.exited = { [weak self] in self?.pointerExited() }
@@ -137,7 +151,7 @@ final class NotchController: NSObject {
     }
 
     /// L'écran à encoche s'il y en a un, sinon l'écran principal.
-    private static func screen() -> NSScreen? {
+    static func screen() -> NSScreen? {
         NSScreen.screens.first { $0.safeAreaInsets.top > 0 } ?? NSScreen.screens.first
     }
 
@@ -153,6 +167,7 @@ final class NotchController: NSObject {
         panel.setFrame(model.geometry.frame(model.geometry.windowSize), display: true)
         container.hotRect = model.geometry.hotRect(for: model.state, banner: model.banner != nil)
         applyQuiet()
+        model.meter.retime()
         if !hidden { panel.orderFrontRegardless() }
     }
 
@@ -160,6 +175,7 @@ final class NotchController: NSObject {
         // Seule la zone qui réagit à la souris suit la forme : la marge reste transparente,
         // et macOS laisse passer les clics à travers.
         container.hotRect = model.geometry.hotRect(for: model.state, banner: model.banner != nil)
+        pace.hold(on: Self.screen())
         applyQuiet()
         updateWatch()
         if model.state == .open { NotchController.journal("encoche ouverte") }
@@ -204,8 +220,9 @@ final class NotchController: NSObject {
 
     private func pointerEntered() {
         closeTask?.cancel()
-        guard !model.isOpen else { return }
+        guard !model.isOpen, ProcessInfo.processInfo.systemUptime >= restUntil else { return }
         model.prepare()
+        pace.hold(on: Self.screen(), for: 0.5)
         model.hovering = true
         updateWatch()
         guard model.openOnHover else { return }
@@ -216,7 +233,9 @@ final class NotchController: NSObject {
             // Un court délai : on ne s'ouvre pas pour une souris qui ne fait que passer.
             try? await Task.sleep(nanoseconds: delay)
             // Arrivée par la bande : on attend qu'elle monte jusqu'à l'encoche.
-            while !Task.isCancelled, self?.pointerInside == true, self?.pointerOnNotch == false {
+            // Des doigts qui balaient : on attend de savoir ce qu'ils veulent.
+            while !Task.isCancelled, self?.pointerInside == true,
+                  self?.pointerOnNotch == false || self?.swiping == true {
                 try? await Task.sleep(nanoseconds: 80_000_000)
             }
             guard !Task.isCancelled, let self = self, self.pointerOnNotch else { return }
@@ -228,6 +247,7 @@ final class NotchController: NSObject {
 
     private func pointerExited() {
         openTask?.cancel()
+        swiping = false
         model.hovering = false
         guard model.isOpen else { return }
         closeTask?.cancel()
@@ -273,11 +293,50 @@ final class NotchController: NSObject {
         }
     }
 
+    // MARK: Balayages à deux doigts
+
+    private func scrolled(_ event: NSEvent) -> Bool {
+        guard model.swipes, event.hasPreciseScrollingDeltas else { return false }
+        if event.phase.contains(.began) {
+            swipe.begin()
+            swiping = true
+        }
+        if !event.phase.isDisjoint(with: [.ended, .cancelled]) { swiping = false }
+        // L'élan qui suit le geste ne compte pas.
+        guard event.momentumPhase.isEmpty, event.phase.contains(.began) || event.phase.contains(.changed)
+        else { return true }
+        // macOS donne le sens du défilement ; on veut celui des doigts.
+        let way = event.isDirectionInvertedFromDevice ? 1.0 : -1.0
+        if let move = swipe.add(Double(event.scrollingDeltaX) * way, Double(event.scrollingDeltaY) * way) {
+            act(on: move)
+        }
+        return true
+    }
+
+    /// Vers la gauche : morceau suivant, comme on tourne une page. Vers le bas, on ouvre.
+    func act(on move: SwipeReader.Move) {
+        switch move {
+        case .left, .right:
+            guard model.showMusic, model.track != nil else { return }
+            model.press(move == .left ? .next : .previous)
+        case .down:
+            guard !model.isOpen else { return }
+            openTask?.cancel()
+            model.setOpen(true)
+        case .up:
+            guard model.isOpen else { return }
+            restUntil = ProcessInfo.processInfo.systemUptime + 0.8
+            model.setOpen(false)
+        }
+        NSHapticFeedbackManager.defaultPerformer.perform(.alignment, performanceTime: .now)
+    }
+
     // MARK: Fichiers glissés
 
     private func dragBegan() -> Bool {
         guard model.showFiles else { return false }
         closeTask?.cancel()
+        model.timerOpen = false     // les fichiers reprennent leur place
         model.dropping = true
         model.setOpen(true)
         return true

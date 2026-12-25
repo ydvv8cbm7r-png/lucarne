@@ -55,6 +55,26 @@ final class NotchModel: ObservableObject {
     @Published var quietInFullScreen = true {
         didSet { defaults.set(!quietInFullScreen, forKey: "noQuiet"); update(); stateChanged() }
     }
+    /// Une lumière aux couleurs de la pochette bat autour de l'encoche avec les graves.
+    @Published var halo = true { didSet { defaults.set(!halo, forKey: "noHalo") } }
+    @Published var showTimer = true {
+        didSet {
+            defaults.set(!showTimer, forKey: "noTimer")
+            if !showTimer { timerOpen = false; stopTimer() }
+        }
+    }
+    /// L'encoche prévient cinq minutes avant un rendez-vous.
+    @Published var remind = true { didSet { defaults.set(!remind, forKey: "noRemind") } }
+    /// Balayer l'encoche à deux doigts : morceau suivant ou précédent, ouvrir, fermer.
+    @Published var swipes = true { didSet { defaults.set(!swipes, forKey: "noSwipes") } }
+    /// Toute la vitesse de l'écran (120 images par seconde sur ProMotion), sinon 60.
+    @Published var fullRate = true {
+        didSet {
+            defaults.set(!fullRate, forKey: "noFullRate")
+            FrameClock.fullRate = fullRate
+            meter.retime()
+        }
+    }
     @Published private(set) var openAtLogin = false
 
     // MARK: État affiché
@@ -74,6 +94,11 @@ final class NotchModel: ObservableObject {
     @Published private(set) var activity: Activity? = nil
     /// La dernière activité montrée : elle reste dessinée pendant qu'elle rentre dans l'encoche.
     @Published private(set) var lastActivity: Activity? = nil
+    /// La dernière alerte : son contour garde sa couleur pendant qu'il s'efface.
+    @Published private(set) var lastAlert: Activity? = nil
+    @Published private(set) var countdown: Countdown? = nil
+    /// La carte du minuteur est ouverte, à la place des fichiers.
+    @Published var timerOpen = false { didSet { if timerOpen && mirrorOn { mirrorOn = false } } }
     /// La bande descendue sous l'encoche fermée.
     @Published private(set) var banner: Banner? = nil
     /// Où en est le morceau, pour la barre d'avancement.
@@ -102,7 +127,10 @@ final class NotchModel: ObservableObject {
     /// Un fichier est en train d'être glissé au-dessus de l'encoche.
     @Published var dropping = false
     @Published var mirrorOn = false {
-        didSet { if mirrorOn { camera.start() } else { camera.stop() } }
+        didSet {
+            if mirrorOn { camera.start() } else { camera.stop() }
+            if mirrorOn && timerOpen { timerOpen = false }
+        }
     }
 
     let meter = LevelMeter()
@@ -127,6 +155,13 @@ final class NotchModel: ObservableObject {
     private var looked = Date.distantPast
     private var advertised: Bool?
     private var charge: BatteryState?
+    private var rung: Double?
+    private var coming: NextEvent?
+    private var told = Set<String>()
+    private var timerTask: Task<Void, Never>?
+    private var ringTask: Task<Void, Never>?
+    private var comingTask: Task<Void, Never>?
+    private var agendaTask: Task<Void, Never>?
     private var levelTimer: Task<Void, Never>?
     private var chargeTimer: Task<Void, Never>?
     private let notices = Notices()
@@ -156,6 +191,12 @@ final class NotchModel: ObservableObject {
         onlineCover = !defaults.bool(forKey: "noOnlineCover")
         followSound = !defaults.bool(forKey: "noSound")
         quietInFullScreen = !defaults.bool(forKey: "noQuiet")
+        halo = !defaults.bool(forKey: "noHalo")
+        showTimer = !defaults.bool(forKey: "noTimer")
+        remind = !defaults.bool(forKey: "noRemind")
+        swipes = !defaults.bool(forKey: "noSwipes")
+        fullRate = !defaults.bool(forKey: "noFullRate")
+        FrameClock.fullRate = fullRate
         coverStyle = defaults.string(forKey: "coverStyle").flatMap(CoverStyle.init) ?? .turntable
         spectrumStyle = defaults.string(forKey: "spectrumStyle").flatMap(SpectrumStyle.init) ?? .bars
         shelf = (defaults.stringArray(forKey: "shelf") ?? [])
@@ -191,6 +232,8 @@ final class NotchModel: ObservableObject {
             let gone = app?.bundleIdentifier
             MainActor.assumeIsolated { self?.playerQuit(gone) }
         }
+        restoreTimer()
+        watchAgenda()
         update()  // dit à Rebord que l'encoche est prête
         // Musique joue peut-être déjà : on n'attend pas le morceau suivant.
         Task { [weak self] in
@@ -263,8 +306,10 @@ final class NotchModel: ObservableObject {
         meter.run(heard ? (track?.source == "Spotify" ? "com.spotify.client" : "com.apple.Music") : nil,
                   listen: followSound)
         let next = NotchRules.activity(level: level, video: video, charge: charge,
-                                       musicPlaying: playing && musicWings, hushed: hushed)
+                                       musicPlaying: playing && musicWings, rung: rung, event: coming,
+                                       timing: countdown != nil, hushed: hushed)
         if let next = next, next != lastActivity { lastActivity = next }
+        if let next = next, next.isAlert, next != lastAlert { lastAlert = next }
         if next != activity { activity = next }
         let below = isOpen ? nil : NotchRules.banner(for: next, song: announcement)
         let wanted = NotchRules.state(open: isOpen, activity: next)
@@ -364,6 +409,75 @@ final class NotchModel: ObservableObject {
             self?.update()
         }
         update()
+    }
+
+    // MARK: Minuteur
+
+    /// La musique joue à côté du minuteur : sa pochette garde sa place à gauche.
+    var musicBeside: Bool { showMusic && musicWings && track?.playing == true }
+
+    func startTimer(_ seconds: Double) {
+        rung = nil
+        setCountdown(Countdown(seconds: seconds, at: Self.time))
+    }
+
+    func toggleTimer() {
+        guard var now = countdown else { return }
+        now.toggle(at: Self.time)
+        setCountdown(now)
+    }
+
+    func extendTimer() {
+        guard var now = countdown else { return }
+        now.add(60, at: Self.time)
+        setCountdown(now)
+    }
+
+    func stopTimer() { setCountdown(nil) }
+
+    private func setCountdown(_ next: Countdown?) {
+        countdown = next
+        // Gardé sur le Mac : une mise à jour de l'app ne fait pas perdre le minuteur.
+        defaults.set(next?.total, forKey: "timerTotal")
+        defaults.set(next?.end, forKey: "timerEnd")
+        defaults.set(next?.rest, forKey: "timerRest")
+        timerTask?.cancel()
+        if next?.running == true {
+            timerTask = Task { [weak self] in
+                // Une seconde au plus à la fois : après une veille du Mac, l'heure a sauté.
+                while !Task.isCancelled {
+                    guard let self = self, let now = self.countdown else { return }
+                    if now.done(at: Self.time) { self.ring(now.total); return }
+                    let pause = min(1, max(0.02, now.left(at: Self.time)))
+                    try? await Task.sleep(nanoseconds: UInt64(pause * 1_000_000_000))
+                }
+            }
+        }
+        update()
+    }
+
+    private func restoreTimer() {
+        guard showTimer, let total = defaults.object(forKey: "timerTotal") as? Double else { return }
+        let found = Countdown(total: total, end: defaults.object(forKey: "timerEnd") as? Double,
+                              rest: defaults.double(forKey: "timerRest"), at: Self.time)
+        setCountdown(found)
+    }
+
+    /// Fini : l'encoche s'allume, et le Mac sonne deux fois.
+    private func ring(_ total: Double) {
+        rung = total
+        setCountdown(nil)
+        ringTask?.cancel()
+        ringTask = Task { [weak self] in
+            NSSound(named: "Glass")?.play()
+            try? await Task.sleep(nanoseconds: 1_600_000_000)
+            guard !Task.isCancelled else { return }
+            NSSound(named: "Glass")?.play()
+            try? await Task.sleep(nanoseconds: 6_000_000_000)
+            guard !Task.isCancelled else { return }
+            self?.rung = nil
+            self?.update()
+        }
     }
 
     // MARK: Musique
@@ -553,6 +667,39 @@ final class NotchModel: ObservableObject {
     func rehearseAgenda(_ found: [NextEvent]?) {
         rehearsedEvents = found
         refreshAgenda()
+    }
+
+    /// Un coup d'œil à l'agenda toutes les 30 secondes, pour prévenir à temps.
+    private func watchAgenda() {
+        agendaTask?.cancel()
+        agendaTask = Task { [weak self] in
+            while !Task.isCancelled {
+                self?.lookAhead()
+                try? await Task.sleep(nanoseconds: 30_000_000_000)
+            }
+        }
+    }
+
+    func lookAhead() {
+        guard remind, showAgenda, !isOpen, agenda.authorized || rehearsedEvents != nil else { return }
+        refreshAgenda()
+        guard let next = Reminder.due(events, now: Date(), told: told) else { return }
+        told.insert(next.key)
+        lookAround()
+        coming = next
+        comingTask?.cancel()
+        comingTask = Task { [weak self] in
+            try? await Task.sleep(nanoseconds: 10_000_000_000)
+            guard !Task.isCancelled else { return }
+            self?.coming = nil
+            self?.update()
+        }
+        update()
+    }
+
+    /// Ouvre la réunion en ligne, sur un clic seulement.
+    func join(_ event: NextEvent) {
+        if let link = event.link { NSWorkspace.shared.open(link) }
     }
 
     func askAgenda() {

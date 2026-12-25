@@ -79,8 +79,7 @@ private struct Record: View {
     let visible: Bool
 
     var body: some View {
-        let interval: Double? = size < 40 ? 1.0 / 30 : nil
-        TimelineView(.animation(minimumInterval: interval, paused: !(visible && model.discTurning))) { timeline in
+        TimelineView(.animation(paused: !(visible && model.discTurning))) { timeline in
             RecordFace(image: model.cover, tint: model.tint, size: size, picture: picture)
                 .rotationEffect(.degrees(model.platter.angle(at: timeline.date.timeIntervalSinceReferenceDate)))
         }
@@ -236,14 +235,20 @@ struct Equalizer: View {
     }
 
     private func bars(_ levels: [Float], width: CGFloat, spacing: CGFloat) -> some View {
-        HStack(alignment: .center, spacing: spacing) {
-            ForEach(levels.indices, id: \.self) { bar in
-                Capsule()
-                    .fill(gradient)
-                    .frame(width: width, height: max(width, height * CGFloat(levels[bar])))
-                    .animation(Springs.frame, value: levels[bar])
+        // Un seul dessin par image : replacer chaque barre dans la mise en page coûtait trop
+        // cher à 120 images par seconde.
+        Canvas { context, size in
+            let colors = Gradient(colors: [Color(tint.lighter(0.4)), Color(tint)])
+            for (index, level) in levels.enumerated() {
+                let tall = max(width, size.height * CGFloat(min(1, max(0, level))))
+                let box = CGRect(x: CGFloat(index) * (width + spacing), y: (size.height - tall) / 2,
+                                 width: width, height: tall)
+                context.fill(Path(roundedRect: box, cornerRadius: width / 2),
+                             with: .linearGradient(colors, startPoint: CGPoint(x: box.midX, y: box.minY),
+                                                   endPoint: CGPoint(x: box.midX, y: box.maxY)))
             }
         }
+        .frame(width: CGFloat(levels.count) * (width + spacing) - spacing, height: height)
     }
 
     private func wave(_ time: Double) -> some View {

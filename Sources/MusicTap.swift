@@ -22,6 +22,7 @@ final class MusicTap: @unchecked Sendable {
 
     // Sur la file `audio` seulement.
     private var samples: [Float] = []
+    private var fresh = 0     // échantillons arrivés depuis la dernière analyse
     private var sampleRate = 48_000.0
     private var scale = BarScale()
 
@@ -115,6 +116,7 @@ final class MusicTap: @unchecked Sendable {
         let rate = Self.rate(of: tap)
         audio.sync {
             samples.removeAll(keepingCapacity: true)
+            fresh = 0
             sampleRate = rate
             scale = BarScale()
         }
@@ -163,10 +165,13 @@ final class MusicTap: @unchecked Sendable {
         }
         var result: [Float]?
         var loud = false
-        if samples.count >= Spectrum.size {
-            loud = samples.contains { abs($0) > 0.0005 }
-            result = scale.heights(Spectrum.levels(samples, sampleRate: sampleRate))
-            samples.removeAll(keepingCapacity: true)
+        fresh += frames
+        if samples.count >= Spectrum.size && fresh >= Spectrum.hop {
+            loud = samples.suffix(fresh).contains { abs($0) > 0.0005 }
+            let fall = 0.15 * Float(min(fresh, Spectrum.size)) / Float(Spectrum.size)
+            result = scale.heights(Spectrum.levels(samples, sampleRate: sampleRate), fall: fall)
+            samples.removeFirst(samples.count - Spectrum.size)
+            fresh = 0
         }
         lock.lock()
         received += 1

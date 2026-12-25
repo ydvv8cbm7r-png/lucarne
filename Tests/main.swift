@@ -281,4 +281,57 @@ check("dans quelques minutes", soon(25) == "Dans 25 min")
 check("plus tard dans la journée", soon(120) == "Dans 2 h" && soon(185) == "Dans 3 h 05")
 check("le lendemain et après", soon(24 * 60) == "Demain" && soon(47 * 60) == "Après-demain")
 
+// La même barre à 60 et à 120 images par seconde.
+func run(_ rate: Double) -> Float {
+    var bars: [Float] = [0]
+    for _ in 0..<Int(rate / 10) { bars = Spectrum.follow(bars, [1], elapsed: 1 / rate) }
+    for _ in 0..<Int(rate / 10) { bars = Spectrum.follow(bars, [0.2], elapsed: 1 / rate) }
+    return bars[0]
+}
+check("même mouvement à 30, 60 et 120 images par seconde", abs(run(120) - run(60)) < 0.01 && abs(run(60) - run(30)) < 0.01)
+
+// Minuteur.
+var watch = Countdown(seconds: 300, at: 1000)
+check("minuteur : temps restant", watch.text(at: 1000) == "5:00" && watch.text(at: 1000.5) == "5:00" && watch.text(at: 1001) == "4:59")
+watch.toggle(at: 1100)
+check("en pause, il ne bouge pas", !watch.running && watch.left(at: 5000) == 200)
+watch.toggle(at: 2000)
+check("il reprend où il en était", watch.left(at: 2050) == 150)
+watch.add(60, at: 2050)
+check("une minute de plus", watch.left(at: 2050) == 210 && watch.total == 300)
+check("fini à l'heure dite", !watch.done(at: 2259) && watch.done(at: 2260) && watch.fraction(at: 9999) == 0)
+check("minuteur repris après un redémarrage", Countdown(total: 300, end: 1200, rest: 300, at: 1100)?.left(at: 1100) == 100)
+check("minuteur dépassé oublié", Countdown(total: 300, end: 1000, rest: 300, at: 1100) == nil)
+check("durée en clair", Countdown.name(1500) == "25 min" && Countdown.name(45) == "45 s")
+check("un réglage passe avant le minuteur",
+      NotchRules.activity(level: level, charge: nil, musicPlaying: true, timing: true) == .level(level))
+check("le minuteur avant la musique",
+      NotchRules.activity(level: nil, charge: nil, musicPlaying: true, timing: true) == .timer)
+check("il sonne avant tout le reste, réglages et chargeur exceptés",
+      NotchRules.activity(level: nil, charge: nil, musicPlaying: true, rung: 60, timing: true) == .rung(60))
+check("rien en plein écran",
+      NotchRules.activity(level: nil, charge: nil, musicPlaying: true, rung: 60, timing: true, hushed: true) == nil)
+
+// Rappel et réunion en ligne.
+let meeting = NextEvent(title: "Point", start: noon, end: noon.addingTimeInterval(3600), link: URL(string: "https://zoom.us/j/1"))
+check("rappel cinq minutes avant", Reminder.due([meeting], now: noon.addingTimeInterval(-290), told: []) == meeting)
+check("pas plus tôt", Reminder.due([meeting], now: noon.addingTimeInterval(-400), told: []) == nil)
+check("pas après le début", Reminder.due([meeting], now: noon.addingTimeInterval(5), told: []) == nil)
+check("une seule fois", Reminder.due([meeting], now: noon.addingTimeInterval(-200), told: [meeting.key]) == nil)
+check("rejoindre au bon moment", meeting.joinable(at: noon.addingTimeInterval(-600)) && meeting.joinable(at: noon.addingTimeInterval(600))
+      && !meeting.joinable(at: noon.addingTimeInterval(-3600)) && !meeting.joinable(at: noon.addingTimeInterval(4000)))
+check("lien dans les notes", MeetingLink.find([nil, "Salle 3", "Rejoindre : <https://us02web.zoom.us/j/123?pwd=a>."])?.absoluteString == "https://us02web.zoom.us/j/123?pwd=a")
+check("le premier lien utile", MeetingLink.find(["https://exemple.fr/x https://meet.google.com/abc-defg-hij"])?.host == "meet.google.com")
+check("faux service refusé", MeetingLink.find(["https://zoom.us.exemple.com/j/1", "https://exemple.com/zoom.us/j", "http://zoom.us/j/1", "https://zoom.us@exemple.com/j"]) == nil)
+
+// Balayages.
+var hand = SwipeReader()
+check("petit mouvement ignoré", hand.add(-20, 3) == nil)
+check("vers la gauche", hand.add(-30, 2) == .left)
+check("un seul ordre par geste", hand.add(-200, 0) == nil)
+hand.begin()
+check("vers le bas", hand.add(4, 60) == .down)
+hand.begin()
+check("diagonale ignorée", hand.add(60, 55) == nil)
+
 if failures > 0 { fatalError("\(failures) test(s) en échec") }

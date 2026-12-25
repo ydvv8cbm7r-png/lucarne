@@ -53,10 +53,13 @@ struct NotchView: View {
         return NotchShape(top: 6, bottom: model.banner == nil ? 10 : 16)
     }
 
-    /// Une alerte de batterie est affichée à côté de l'encoche fermée.
-    private var alerting: Bool {
-        guard model.state == .activity, case .charge? = model.activity else { return false }
-        return true
+    /// Une alerte (batterie, minuteur, rendez-vous) est affichée à côté de l'encoche fermée.
+    private var alerting: Bool { model.state == .activity && model.activity?.isAlert == true }
+
+    /// La musique s'entend et se voit : le halo peut battre.
+    private var glowing: Bool {
+        guard model.track?.playing == true else { return false }
+        return expanded || (model.state == .activity && (model.activity == .music || model.activity == .timer))
     }
 
     /// La bande descend et remonte avec le même élan que les ailes.
@@ -80,8 +83,11 @@ struct NotchView: View {
         ZStack(alignment: .top) {
             // Sous la forme noire : seul le bord extérieur du contour dépasse, et il
             // passe donc aussi sous la vraie encoche.
-            if let battery = model.battery {
-                BatteryOutline(battery: battery, shape: shape, shown: alerting)
+            if model.halo && model.showMusic && model.musicWings && model.track != nil && !reduceMotion {
+                Halo(meter: model.meter, tint: model.tint, shape: shape, shown: glowing)
+            }
+            if let alert = model.lastAlert {
+                AlertOutline(alert: alert, shape: shape, shown: alerting)
             }
             shape.fill(Color.black)
                 .shadow(color: Color.black.opacity(expanded ? 0.45 : 0), radius: 14, y: 8)
@@ -156,11 +162,19 @@ struct ActivityStrip: View {
     private var shown: Activity? { model.activity ?? model.lastActivity }
 
     /// Change quand ce qui s'affiche change de nature.
-    private var kind: String {
+    private var kind: String { side + (covered ? "+" : "") }
+
+    /// La pochette est à gauche : elle ne bouge pas quand le minuteur prend la place du spectre.
+    private var covered: Bool { shown == .music || (shown == .timer && model.musicBeside) }
+
+    private var side: String {
         switch shown {
         case .level(let notice)?: return notice.kind.rawValue
         case .video?: return "video"
         case .charge?: return "charge"
+        case .rung?: return "rung"
+        case .event?: return "event"
+        case .timer?: return "timer"
         case .music?: return "music"
         case .none: return ""
         }
@@ -169,11 +183,11 @@ struct ActivityStrip: View {
     var body: some View {
         let swap = Materialize.appear(delay: 0.05, reduced: reduceMotion)
         HStack(spacing: 0) {
-            ZStack(alignment: .leading) { leading.id(kind).transition(swap) }
+            ZStack(alignment: .leading) { leading.id(covered ? "cover" : side).transition(swap) }
                 .frame(width: NotchGeometry.wing - Self.inset, alignment: .leading)
                 .padding(.leading, Self.inset)
             Spacer(minLength: 0)
-            ZStack(alignment: .trailing) { trailing.id(kind).transition(swap) }
+            ZStack(alignment: .trailing) { trailing.id(side).transition(swap) }
                 .frame(width: NotchGeometry.wing - Self.inset, alignment: .trailing)
                 .padding(.trailing, Self.inset)
         }
@@ -193,7 +207,21 @@ struct ActivityStrip: View {
             Image(systemName: chargeSymbol(battery))
                 .font(.system(size: 13, weight: .semibold))
                 .foregroundStyle(chargeColor(battery))
-        case .music?:
+        case .rung?:
+            Image(systemName: "bell.fill").font(.system(size: 13, weight: .semibold))
+                .foregroundStyle(timerAmber)
+        case .event?:
+            Image(systemName: "calendar").font(.system(size: 13, weight: .semibold))
+                .foregroundStyle(agendaRed)
+        case .timer? where !model.musicBeside:
+            if let countdown = model.countdown {
+                TimelineView(.periodic(from: Date(), by: 1)) { timeline in
+                    TimerRing(fraction: countdown.fraction(at: timeline.date.timeIntervalSinceReferenceDate),
+                              width: 2.5)
+                        .frame(width: 16, height: 16)
+                }
+            }
+        case .music?, .timer?:
             CoverArt(model: model, size: 22, visible: model.state == .activity)
         case .none:
             EmptyView()
@@ -221,6 +249,18 @@ struct ActivityStrip: View {
                 .foregroundStyle(battery.plugged ? Color.white : chargeColor(battery))
                 .contentTransition(.numericText())
                 .lineLimit(1).minimumScaleFactor(0.8)
+        case .rung?:
+            Text(verbatim: "Fini").font(.system(size: 11, weight: .semibold)).foregroundStyle(timerAmber)
+        case .event(let event)?:
+            TimelineView(.periodic(from: Date(), by: 5)) { timeline in
+                Text(verbatim: "\(Reminder.minutes(to: event, now: timeline.date)) min")
+                    .font(.system(size: 11, weight: .semibold)).monospacedDigit()
+                    .lineLimit(1).minimumScaleFactor(0.8)
+            }
+        case .timer?:
+            if let countdown = model.countdown {
+                TimerText(countdown: countdown, size: 11)
+            }
         case .music?:
             Equalizer(meter: model.meter, style: model.spectrumStyle, tint: model.tint,
                       moving: model.state == .activity && model.track?.playing == true)
@@ -237,21 +277,57 @@ struct ActivityStrip: View {
 
 // MARK: Autour de l'encoche
 
-/// Pendant une alerte de batterie : un fin contour autour de l'encoche. Sa partie vive fait
-/// d'abord le tour complet, puis redescend jusqu'au niveau de la batterie.
-struct BatteryOutline: View {
-    let battery: BatteryState
+/// La lumière de la pochette, qui bat autour de l'encoche avec les graves.
+private struct Halo: View {
+    @ObservedObject var meter: LevelMeter
+    let tint: RGB
+    let shape: NotchShape
+    let shown: Bool
+
+    var body: some View {
+        let low = meter.bars.prefix(2).reduce(0, +) / 2
+        let beat = pow(Double(low), 1.5)     // les temps forts se détachent du reste
+        let edge = NotchShape(top: shape.top, bottom: shape.bottom, closed: false)
+        let color = Color(tint.lighter(0.1))
+        // Trois traits de plus en plus larges et pâles : une lueur, sans flou, qui coûte cher.
+        ZStack {
+            edge.stroke(color.opacity(0.05 + 0.13 * beat), lineWidth: 6 + 16 * beat)
+            edge.stroke(color.opacity(0.08 + 0.22 * beat), lineWidth: 4 + 8 * beat)
+            edge.stroke(color.opacity(0.22 + 0.6 * beat), lineWidth: 2 + 1.6 * beat)
+        }
+        .animation(.easeOut(duration: shown ? 0.5 : 0.15)) { $0.opacity(shown ? 1 : 0) }
+        .allowsHitTesting(false)
+        .accessibilityHidden(true)
+    }
+}
+
+/// Pendant une alerte : un fin contour autour de l'encoche. Sa partie vive fait d'abord le tour
+/// complet ; pour la batterie, elle redescend ensuite jusqu'à son niveau.
+struct AlertOutline: View {
+    let alert: Activity
     let shape: NotchShape
     let shown: Bool
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     /// La partie vive, de 0 (rien) à 1 (le tour complet).
     @LocalState private var lit: CGFloat = 0
 
-    private var level: CGFloat { CGFloat(min(max(battery.percent, 0), 100)) / 100 }
+    private var level: CGFloat {
+        guard case .charge(let battery) = alert else { return 1 }
+        return CGFloat(min(max(battery.percent, 0), 100)) / 100
+    }
 
-    /// Change à chaque nouvelle alerte, pour rejouer le tour : chargeur, 20 %, 10 %.
-    private var alert: Int {
+    private var color: Color {
+        switch alert {
+        case .charge(let battery): return chargeColor(battery)
+        case .rung: return timerAmber
+        default: return agendaRed
+        }
+    }
+
+    /// Change à chaque nouvelle alerte, pour rejouer le tour : chargeur, 20 %, 10 %, minuteur…
+    private var number: Int {
         guard shown else { return 0 }
+        guard case .charge(let battery) = alert else { return color == timerAmber ? 5 : 6 }
         if battery.plugged { return 1 }
         if battery.percent <= 10 { return 2 }
         return battery.percent <= 20 ? 3 : 4
@@ -259,7 +335,7 @@ struct BatteryOutline: View {
 
     var body: some View {
         let edge = NotchShape(top: shape.top, bottom: shape.bottom, closed: false)
-        let color = chargeColor(battery)
+        let color = self.color
         let style = StrokeStyle(lineWidth: 3, lineCap: .round)    // la moitié reste sous le noir
         ZStack {
             edge.stroke(color.opacity(0.35), style: style)
@@ -268,7 +344,7 @@ struct BatteryOutline: View {
         .animation(.easeOut(duration: shown ? 0.3 : 0.14)) { $0.opacity(shown ? 1 : 0) }
         .allowsHitTesting(false)
         .accessibilityHidden(true)
-        .task(id: alert) { await sweep() }
+        .task(id: number) { await sweep() }
     }
 
     /// Le tour complet, un court temps d'arrêt, puis le niveau réel.
@@ -304,6 +380,8 @@ struct BannerStrip: View {
             switch banner {
             case .song(let title, let artist):
                 song(title, artist).id(title + artist).transition(.opacity)
+            case .note(let title, let detail):
+                song(title, detail).id(title + detail).transition(.opacity)
             case .video(let current, let duration):
                 video(current, duration).transition(.opacity)
             }
@@ -358,7 +436,7 @@ struct OpenPanel: View {
     /// Qui prend quelle largeur : les cartes gardées se partagent tout le panneau.
     private var plan: PanelLayout {
         PanelLayout.make(width: model.geometry.openedSize.width - 2 * Self.margin,
-                         music: model.showMusic, middle: model.mirrorOn || model.showFiles,
+                         music: model.showMusic, middle: model.mirrorOn || model.timerOpen || model.showFiles,
                          agenda: model.showAgenda, mirror: model.showMirror)
     }
 
@@ -373,6 +451,11 @@ struct OpenPanel: View {
                 }
                 if model.mirrorOn {
                     MirrorCard(camera: model.camera, model: model)
+                        .frame(width: plan.middle)
+                        .modifier(Reveal(order: 2))
+                        .transition(.opacity.combined(with: .scale(scale: 0.94)))
+                } else if model.timerOpen {
+                    TimerCard(model: model)
                         .frame(width: plan.middle)
                         .modifier(Reveal(order: 2))
                         .transition(.opacity.combined(with: .scale(scale: 0.94)))
@@ -392,6 +475,7 @@ struct OpenPanel: View {
             }
             .frame(height: NotchGeometry.openArea.height - 22)
             .animation(Springs.content, value: model.mirrorOn)
+            .animation(Springs.content, value: model.timerOpen)
         }
         .padding(.horizontal, Self.margin)
         .padding(.bottom, 14)
@@ -423,6 +507,14 @@ struct OpenPanel: View {
                             .contentTransition(.numericText())
                     }
                     .font(.system(size: 12, weight: .medium))
+                }
+                if model.showTimer {
+                    Button { model.timerOpen.toggle() } label: {
+                        Image(systemName: "timer").font(.system(size: 13, weight: .semibold))
+                            .foregroundStyle(model.timerOpen || model.countdown != nil ? timerAmber : Color.white)
+                    }
+                    .buttonStyle(LivelyButtonStyle(grow: 1.2))
+                    .help(model.timerOpen ? "Fermer le minuteur" : "Minuteur")
                 }
                 Button { model.openSettings() } label: {
                     Image(systemName: "gearshape.fill").font(.system(size: 13))
@@ -662,11 +754,13 @@ private struct SeekBar: View {
         .foregroundStyle(secondary)
     }
 
+    /// Entre deux lectures, la ligne avance sans à-coups ; tenue, elle suit la souris.
     private func line(_ fraction: Double) -> some View {
         let thick: CGFloat = hovering || held != nil ? 6 : 4
         return GeometryReader { space in
             ProgressLine(fraction: fraction, color: Color(model.tint.lighter(0.35)))
                 .frame(height: thick)
+                .animation(held == nil ? .linear(duration: 0.5) : nil, value: fraction)
                 .frame(maxHeight: .infinity)
                 .contentShape(Rectangle())
                 .gesture(drag(width: space.size.width))
@@ -710,7 +804,6 @@ private struct BigCover: View {
                     .scaleEffect(1 + 0.14 * bass)
                     .opacity(light)
             )
-            .animation(Springs.frame, value: bass)
             .animation(.spring(response: 0.45, dampingFraction: 0.68), value: playing)
             .contentShape(Rectangle())
             .onTapGesture { model.coverStyle = model.coverStyle.next }
@@ -879,6 +972,101 @@ struct SideColumn: View {
 }
 
 private let agendaRed = Color(red: 1, green: 0.45, blue: 0.4)
+private let timerAmber = Color(red: 1, green: 0.72, blue: 0.3)
+
+/// L'anneau du minuteur, qui se vide.
+private struct TimerRing: View {
+    let fraction: Double
+    let width: CGFloat
+
+    var body: some View {
+        ZStack {
+            Circle().stroke(Color.white.opacity(0.16), lineWidth: width)
+            Circle().trim(from: 0, to: CGFloat(fraction))
+                .stroke(timerAmber, style: StrokeStyle(lineWidth: width, lineCap: .round))
+                .rotationEffect(.degrees(-90))
+        }
+        .padding(width / 2)
+    }
+}
+
+/// Le temps qui reste, chiffre après chiffre.
+private struct TimerText: View {
+    let countdown: Countdown
+    let size: CGFloat
+
+    var body: some View {
+        TimelineView(.periodic(from: Date(), by: 0.25)) { timeline in
+            let text = countdown.text(at: timeline.date.timeIntervalSinceReferenceDate)
+            Text(verbatim: text)
+                .font(.system(size: size, weight: .semibold)).monospacedDigit()
+                .foregroundStyle(countdown.running ? Color.white : secondary)
+                .contentTransition(.numericText(countsDown: true))
+                .animation(.snappy(duration: 0.25), value: text)
+                .lineLimit(1).minimumScaleFactor(0.6)
+        }
+    }
+}
+
+/// Le minuteur : quatre durées, puis l'anneau qui se vide.
+struct TimerCard: View {
+    @ObservedObject var model: NotchModel
+
+    var body: some View {
+        Group {
+            if let countdown = model.countdown {
+                running(countdown).transition(.scale(scale: 0.85).combined(with: .opacity))
+            } else {
+                choices.transition(.scale(scale: 0.85).combined(with: .opacity))
+            }
+        }
+        .animation(Springs.content, value: model.countdown == nil)
+        .card(edge: false)
+    }
+
+    private func running(_ countdown: Countdown) -> some View {
+        VStack(spacing: 8) {
+            ZStack {
+                TimelineView(.periodic(from: Date(), by: 1)) { timeline in
+                    let part = countdown.fraction(at: timeline.date.timeIntervalSinceReferenceDate)
+                    // Une seconde de mouvement continu, jusqu'à la lecture suivante.
+                    TimerRing(fraction: part, width: 7).animation(.linear(duration: 1), value: part)
+                }
+                TimerText(countdown: countdown, size: 19).frame(width: 66)
+            }
+            .frame(width: 92, height: 92)
+            HStack(spacing: 10) {
+                RoundButton(symbol: countdown.running ? "pause.fill" : "play.fill",
+                            help: countdown.running ? "Mettre en pause" : "Reprendre") { model.toggleTimer() }
+                RoundButton(symbol: "plus", help: "Une minute de plus") { model.extendTimer() }
+                RoundButton(symbol: "xmark", help: "Arrêter le minuteur") { model.stopTimer() }
+            }
+        }
+    }
+
+    private var choices: some View {
+        VStack(spacing: 8) {
+            Text("Minuteur").font(.system(size: 12, weight: .semibold)).foregroundStyle(secondary)
+            ForEach([[5.0, 15.0], [25.0, 50.0]], id: \.self) { row in
+                HStack(spacing: 8) {
+                    ForEach(row, id: \.self) { minutes in
+                        Button { model.startTimer(minutes * 60) } label: {
+                            VStack(spacing: -1) {
+                                Text(verbatim: "\(Int(minutes))").font(.system(size: 18, weight: .semibold))
+                                Text("min").font(.system(size: 10)).foregroundStyle(secondary)
+                            }
+                            .frame(maxWidth: 110, maxHeight: .infinity)
+                            .background(RoundedRectangle(cornerRadius: 11, style: .continuous)
+                                .fill(Color.white.opacity(0.11)))
+                            .contentShape(Rectangle())
+                        }
+                        .buttonStyle(LivelyButtonStyle(grow: 1.04))
+                    }
+                }
+            }
+        }
+    }
+}
 
 /// L'heure seule aujourd'hui ; avec le jour sinon.
 private func startFormat(_ date: Date) -> Date.FormatStyle {
@@ -927,6 +1115,7 @@ struct AgendaCard: View {
                 Text(event.start, format: startFormat(event.start))
                     .font(.system(size: 11, weight: .bold)).foregroundStyle(agendaRed)
                 Text(event.title).font(.system(size: 11, weight: .medium)).lineLimit(3)
+                JoinButton(model: model, event: event)
             } else {
                 Text("Rien dans les 48 heures").font(.system(size: 11)).foregroundStyle(secondary)
             }
@@ -966,6 +1155,7 @@ struct AgendaCard: View {
                 Text(event.end, format: .dateTime.hour().minute())
             }
             .font(.system(size: 12).monospacedDigit()).foregroundStyle(secondary)
+            JoinButton(model: model, event: event).padding(.top, 3)
             Spacer(minLength: 0)
         }
         .padding(.vertical, 4)
@@ -981,11 +1171,24 @@ struct AgendaCard: View {
                     Text(events[index].start, format: startFormat(events[index].start))
                         .font(.system(size: 10, weight: .bold)).foregroundStyle(agendaRed)
                     Text(events[index].title).font(.system(size: 11, weight: .medium)).lineLimit(1)
+                    if index == 0 { JoinButton(model: model, event: events[index]).padding(.top, 2) }
                 }
             }
             Spacer(minLength: 0)
         }
         .frame(maxWidth: .infinity, alignment: .leading)
+    }
+}
+
+/// La réunion en ligne à un clic, quand elle est proche.
+private struct JoinButton: View {
+    let model: NotchModel
+    let event: NextEvent
+
+    var body: some View {
+        if event.joinable(at: Date()) {
+            PillButton(title: "Rejoindre", symbol: "video.fill") { model.join(event) }
+        }
     }
 }
 

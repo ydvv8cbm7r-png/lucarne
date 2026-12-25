@@ -1,12 +1,6 @@
 import EventKit
 import Foundation
 
-struct NextEvent: Equatable {
-    let title: String
-    let start: Date
-    let end: Date
-}
-
 /// Les prochains rendez-vous du calendrier. L'accès n'est demandé que sur un clic.
 @MainActor
 final class Agenda {
@@ -35,6 +29,7 @@ final class Agenda {
         return events.filter { !$0.isAllDay && $0.endDate > now }
             .sorted { $0.startDate < $1.startDate }
             .prefix(limit)
-            .map { NextEvent(title: $0.title ?? "Sans titre", start: $0.startDate, end: $0.endDate) }
+            .map { NextEvent(title: $0.title ?? "Sans titre", start: $0.startDate, end: $0.endDate,
+                             link: MeetingLink.find([$0.url?.absoluteString, $0.location, $0.notes])) }
     }
 }

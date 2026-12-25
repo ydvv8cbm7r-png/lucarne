@@ -98,6 +98,9 @@ enum Palette {
 enum Spectrum {
     /// Échantillons analysés à la fois (puissance de deux).
     static let size = 1024
+    /// Nouveaux échantillons entre deux analyses : les fenêtres se chevauchent, une mesure toutes
+    /// les 11 ms, pour nourrir un écran rapide.
+    static let hop = 512
     static let count = 6
 
     /// Niveau de chaque bande en décibels (0 : pleine puissance), pour les `size` derniers échantillons.
@@ -128,10 +131,12 @@ enum Spectrum {
         return result
     }
 
-    /// Les barres montent vite et redescendent en douceur, comme un vumètre.
-    static func follow(_ current: [Float], _ target: [Float]) -> [Float] {
-        zip(current, target).map { now, wanted in
-            let next = now + (wanted - now) * (wanted > now ? 0.7 : 0.25)
+    /// Les barres montent vite et redescendent en douceur, comme un vumètre. `elapsed` : le temps
+    /// depuis l'image d'avant, pour le même mouvement à 60 et à 120 images par seconde.
+    static func follow(_ current: [Float], _ target: [Float], elapsed: Double = 1.0 / 30) -> [Float] {
+        let rise = Float(1 - pow(0.3, elapsed * 30)), fall = Float(1 - pow(0.75, elapsed * 30))
+        return zip(current, target).map { now, wanted in
+            let next = now + (wanted - now) * (wanted > now ? rise : fall)
             return next < 0.005 ? 0 : next
         }
     }
@@ -198,10 +203,11 @@ struct BarScale {
     private static let quiet: Float = -36
     private var peaks = [Float](repeating: BarScale.quiet, count: Spectrum.count)
 
-    mutating func heights(_ levels: [Float]) -> [Float] {
+    /// `fall` : ce que la référence perd à chaque mesure, en décibels.
+    mutating func heights(_ levels: [Float], fall: Float = 0.15) -> [Float] {
         var result = [Float](repeating: 0, count: peaks.count)
         for bar in 0..<min(levels.count, peaks.count) {
-            peaks[bar] = max(levels[bar], peaks[bar] - 0.15, Self.quiet)
+            peaks[bar] = max(levels[bar], peaks[bar] - fall, Self.quiet)
             result[bar] = min(1, max(0, 1 - (peaks[bar] - levels[bar]) / 24))
         }
         return result

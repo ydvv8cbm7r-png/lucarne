@@ -1,7 +1,7 @@
+import AppKit
 import CoreAudio
-import Foundation
 
-/// La hauteur des barres, trente fois par seconde : le son réel quand il est
+/// La hauteur des barres, à chaque image de l'écran : le son réel quand il est
 /// accessible, un mouvement de secours sinon. Le volume du Mac règle leur amplitude.
 /// Séparé du reste pour que seules les barres se redessinent à ce rythme.
 @MainActor
@@ -14,16 +14,19 @@ final class LevelMeter: ObservableObject {
     /// Identifiant de l'app écoutée, nil quand rien ne joue.
     private var player: String?
     private var listen = true
-    private var timer: Timer?
+    /// L'écran qui donne la cadence.
+    var screen: @MainActor () -> NSScreen? = { nil }
+    private(set) lazy var clock = FrameClock { [weak self] elapsed in self?.tick(elapsed) }
     private var tap: AnyObject?
     private var connected = false
-    private var ticks = 0
+    /// Secondes avant le prochain essai de branchement.
+    private var wait = 0.0
     /// Branchement en cours : macOS peut être en train de demander l'autorisation.
     private var pending = false
     /// Numéro du branchement, pour ignorer la réponse d'un branchement abandonné.
     private var attempt = 0
-    /// Images passées depuis le branchement sans rien entendre.
-    private var deaf = 0
+    /// Secondes passées depuis le branchement sans rien entendre.
+    private var deaf = 0.0
     private var retries = 0
     /// Lecteur dont le vrai son a déjà été entendu : ses silences restent des silences.
     private var proven: String?
@@ -44,20 +47,21 @@ final class LevelMeter: ObservableObject {
         self.player = player
         self.listen = listen
         disconnect()
-        ticks = 0
+        wait = 0
         retries = 0
         guard player != nil else {
-            timer?.invalidate()
-            timer = nil
+            clock.stop()
             bars = [Float](repeating: 0, count: Spectrum.count)
             return
         }
-        guard timer == nil else { return }
-        let made = Timer(timeInterval: 1.0 / 30, repeats: true) { [weak self] _ in
-            MainActor.assumeIsolated { self?.tick() }
-        }
-        RunLoop.main.add(made, forMode: .common)
-        timer = made
+        clock.start(on: screen())
+    }
+
+    /// L'écran ou la cadence voulue a changé.
+    func retime() {
+        guard clock.running else { return }
+        clock.stop()
+        clock.start(on: screen())
     }
 
     private func connect() {
@@ -90,10 +94,13 @@ final class LevelMeter: ObservableObject {
         return tap.read()
     }
 
-    private func tick() {
-        ticks += 1
+    private func tick(_ elapsed: Double) {
+        wait -= elapsed
         // Le lecteur n'apparaît côté son qu'une fois qu'il joue : on réessaie toutes les 2 s.
-        if !connected && ticks % 60 == 1 { connect() }
+        if !connected && wait <= 0 {
+            wait = 2
+            connect()
+        }
         var target: [Float]
         if let reading = sound(), reading.quiet.isFinite {
             proven = player
@@ -107,8 +114,8 @@ final class LevelMeter: ObservableObject {
             // L'autorisation donnée après le branchement n'est pas toujours prise en
             // compte : au bout de 10 s sans rien, on rebranche, trois fois au plus.
             if connected && !pending {
-                deaf += 1
-                if deaf > 300 && retries < 3 {
+                deaf += elapsed
+                if deaf > 10 && retries < 3 {
                     retries += 1
                     disconnect()
                 }
@@ -116,7 +123,7 @@ final class LevelMeter: ObservableObject {
         }
         let gain = Spectrum.gain(volume: volume())
         target = target.map { $0 * gain }
-        let next = Spectrum.follow(bars, target)
+        let next = Spectrum.follow(bars, target, elapsed: elapsed)
         if next != bars { bars = next }
     }
 }

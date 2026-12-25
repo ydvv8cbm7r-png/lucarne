@@ -23,6 +23,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMe
     private var testStep = 0
     private var testStarted = 0.0
     private var failures = 0
+    private var measured = (frames: 0, at: 0.0)
     private var player: Process?      // essai : un son joué par le Mac
     private var listener: AnyObject?  // essai : l'écoute de ce son
 
@@ -396,7 +397,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMe
                            "square.and.arrow.up", "trash", "doc.fill", "xmark.circle.fill", "camera.fill",
                            "calendar", "speaker.slash.fill", "speaker.wave.1.fill", "speaker.wave.2.fill",
                            "speaker.wave.3.fill", "sun.max.fill", "keyboard", "goforward", "gobackward",
-                           "arrow.clockwise", "doc.text"]
+                           "arrow.clockwise", "doc.text", "timer", "bell.fill", "plus", "xmark", "video.fill"]
             let missing = symbols.filter { NSImage(systemSymbolName: $0, accessibilityDescription: nil) == nil }
             check("symboles", missing.isEmpty, missing.joined(separator: ", "))
             if let main = NSScreen.screens.first, let id = FullScreenWatcher.displayID(main) {
@@ -692,6 +693,79 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMe
         case 83:
             snapshot(notch.content, "32-musique-seule-a-l-arret", scale: 2)
             model.showFiles = true; model.showAgenda = true; model.showMirror = true
+            model.setOpen(false)
+        // La cadence : celle de l'écran, plus les 30 images par seconde d'avant.
+        case 84:
+            model.showTimer = true; model.halo = true; model.remind = false
+            let song = NowPlaying(title: "Morceau d'essai", artist: "Lucarne", album: "Essais",
+                                  playing: true, source: "Musique")
+            if let cover = ArtworkLoader.Found(testCover()) { model.rememberCover(cover, for: song) }
+            model.announceTracks = false
+            post(NowPlaying.musicNotice, ["Player State": "Playing", "Name": song.title,
+                                          "Artist": song.artist, "Album": song.album])
+        case 85: break
+        case 86:
+            measured = (model.meter.clock.frames, ProcessInfo.processInfo.systemUptime)
+        case 87:
+            let best = FrameClock.best(NotchController.screen()), asked = model.meter.clock.rate
+            let seconds = ProcessInfo.processInfo.systemUptime - measured.at
+            let seen = Double(model.meter.clock.frames - measured.frames) / seconds
+            print("SONDE info cadence : \(Int(seen.rounded())) images par seconde, écran à \(best)")
+            check("cadence demandée : celle de l'écran", asked == FrameClock.wanted(NotchController.screen()))
+            check("les images suivent l'écran", seen > 5, "(\(seen))")
+            photograph("33-ecran-halo")
+            // Le minuteur, avec la musique puis sans.
+            model.startTimer(1500)
+        case 88: break
+        case 89:
+            check("minuteur à côté de l'encoche", model.activity == .timer && model.musicBeside)
+            photograph("34-ecran-minuteur-musique")
+            model.timerOpen = true
+            model.setOpen(true)
+        case 90: break
+        case 91:
+            snapshot(notch.content, "35-minuteur-ouvert", scale: 2)
+            model.toggleTimer()
+            check("minuteur en pause", model.countdown?.running == false)
+            model.stopTimer()
+        case 92: break
+        case 93:
+            snapshot(notch.content, "36-minuteur-durees", scale: 2)
+            model.timerOpen = false
+            notch.act(on: .up)
+            check("balayer vers le haut referme", !model.isOpen)
+            post(NowPlaying.musicNotice, ["Player State": "Stopped"])
+            model.startTimer(2.4)
+        case 94: break
+        case 95:
+            check("minuteur seul", model.activity == .timer && !model.musicBeside)
+            photograph("37-ecran-minuteur-seul")
+        case 96, 97: break
+        case 98:
+            check("le minuteur sonne", model.activity == .rung(2.4) && model.countdown == nil,
+                  "\(String(describing: model.activity))")
+            photograph("38-ecran-minuteur-fini", size: CGSize(width: 320, height: 76))
+        // Le rendez-vous qui approche. L'alerte du minuteur dure 7,6 s : on la remplace.
+        case 99:
+            model.startTimer(600); model.stopTimer()
+            model.remind = true
+            let start = Date().addingTimeInterval(280)
+            model.rehearseAgenda([NextEvent(title: "Point avec l'équipe projet", start: start,
+                                            end: start.addingTimeInterval(1800),
+                                            link: URL(string: "https://meet.google.com/abc-defg-hij"))])
+            model.lookAhead()
+        case 100: break
+        case 101:
+            var announced = false
+            if case .event? = model.activity { announced = true }
+            check("rendez-vous annoncé", announced && model.banner == .note(title: "Point avec l'équipe projet", detail: ""))
+            photograph("39-ecran-rendez-vous", size: CGSize(width: 320, height: 76))
+            notch.act(on: .down)
+            check("balayer vers le bas ouvre", model.isOpen)
+        case 102: break
+        case 103:
+            snapshot(notch.content, "40-rejoindre", scale: 2)
+            model.rehearseAgenda(nil)
             model.setOpen(false)
         default:
             model.clearShelf()

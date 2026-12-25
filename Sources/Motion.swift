@@ -9,8 +9,6 @@ enum Springs {
     static let content = Animation.spring(response: 0.34, dampingFraction: 0.86)
     /// Le temps (en nanosecondes) laissé au panneau pour rentrer dans l'encoche.
     static let tuck: UInt64 = 450_000_000
-    /// Une image de l'écoute à l'autre (30 par seconde) : l'écran comble l'intervalle.
-    static let frame = Animation.linear(duration: 1.0 / 30)
 }
 
 /// Ce qui change à côté de l'encoche se précise en descendant, sans flou : le flou

@@ -55,6 +55,8 @@ struct SettingsView: View {
                         .disabled(!model.showMusic || !model.showCover)
                     Toggle("Barres au rythme du son", isOn: $model.followSound)
                         .disabled(!model.showMusic)
+                    Toggle("Halo autour de l'encoche au rythme de la musique", isOn: $model.halo)
+                        .disabled(!model.showMusic || !model.musicWings)
                     Toggle("Titre sous l'encoche quand le morceau change", isOn: $model.announceTracks)
                         .disabled(!model.showMusic || !model.musicWings)
                     LabeledContent("Pochette ou rythme absents ?") {
@@ -69,6 +71,9 @@ struct SettingsView: View {
                 Section("Dans l'encoche") {
                     Toggle("Fichiers et AirDrop", isOn: $model.showFiles)
                     Toggle("Prochain rendez-vous", isOn: $model.showAgenda)
+                    Toggle("Prévenir 5 minutes avant un rendez-vous", isOn: $model.remind)
+                        .disabled(!model.showAgenda)
+                    Toggle("Minuteur", isOn: $model.showTimer)
                     Toggle("Miroir (caméra)", isOn: $model.showMirror)
                     Toggle("Batterie et chargeur", isOn: $model.showBattery)
                     Toggle("Volume, lumière et vidéo", isOn: $model.showLevels)
@@ -76,6 +81,11 @@ struct SettingsView: View {
                 }
                 Section("Fonctionnement") {
                     Toggle("S'ouvrir au survol (sinon au clic)", isOn: $model.openOnHover)
+                    Toggle("Balayer l'encoche à deux doigts", isOn: $model.swipes)
+                    Text("À gauche ou à droite : change de morceau. Vers le bas : ouvre. Vers le haut : ferme.")
+                        .font(.system(size: 11)).foregroundStyle(.secondary)
+                    Toggle("Animations à la vitesse maximale de l'écran", isOn: $model.fullRate)
+                    Text(rateNote).font(.system(size: 11)).foregroundStyle(.secondary)
                     Toggle("Rien à côté de l'encoche en plein écran", isOn: $model.quietInFullScreen)
                     Toggle("Icône dans le Dock", isOn: $model.showDock)
                     Toggle("Ouvrir au démarrage du Mac", isOn: Binding(
@@ -97,6 +107,13 @@ struct SettingsView: View {
         }
         .frame(width: 440, height: height)
         .environment(\.locale, Locale(identifier: "fr_FR"))
+    }
+
+    private var rateNote: String {
+        let best = FrameClock.best(NotchController.screen())
+        return best > 60
+            ? "Cet écran affiche jusqu'à \(best) images par seconde. Sans ce réglage, Lucarne en reste à 60."
+            : "Cet écran affiche \(best) images par seconde au plus : Lucarne les utilise toutes. Sur un écran 120 Hz, elle monte à 120."
     }
 
     private var rebordNote: String {
