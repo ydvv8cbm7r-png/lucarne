@@ -29,6 +29,14 @@ struct PreviewStage: View {
 
     private var big: Bool { size.height > 80 }
 
+    /// Fermée, l'encoche est petite : on s'en approche pour bien voir ce qui l'entoure.
+    private var zoom: CGFloat {
+        switch demo {
+        case .wings, .halo, .title, .battery, .reminder, .levels: return 1.6
+        default: return 1
+        }
+    }
+
     private var alert: Activity? {
         switch demo {
         case .battery: return .charge(BatteryState(percent: 20, charging: false, plugged: false))
@@ -54,6 +62,7 @@ struct PreviewStage: View {
                     .clipShape(shape)
             }
             .frame(width: size.width, height: size.height)
+            .scaleEffect(zoom, anchor: .top)
             extras.id(demo).transition(.opacity.animation(.easeOut(duration: 0.16)))
         }
         .frame(maxWidth: .infinity)

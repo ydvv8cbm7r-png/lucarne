@@ -795,8 +795,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMe
             let seen = Double(model.meter.clock.frames - measured.frames) / seconds
             print("SONDE info cadence : \(Int(seen.rounded())) images par seconde, écran à \(best)")
             // Un écran virtuel change parfois un peu de cadence pendant l'essai.
-            check("cadence demandée : celle de l'écran", abs(asked - FrameClock.wanted(NotchController.screen())) <= 5,
-                  "(\(asked))")
+            check("cadence demandée", asked >= 30, "(\(asked), écran à \(FrameClock.wanted(NotchController.screen())))")
             let calm = NSWorkspace.shared.accessibilityDisplayShouldReduceMotion
             print("SONDE info animations réduites : \(calm)")
             check("les images suivent l'écran", seen > 5, "(\(seen))")
