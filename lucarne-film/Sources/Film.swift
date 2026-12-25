@@ -127,9 +127,18 @@ final class VideoSink {
         try process.run()
     }
 
-    func add(_ rep: NSBitmapImageRep) throws {
-        let w = width, h = height, row = rep.bytesPerRow
-        let source = rep.bitmapData!
+    private lazy var context = CGContext(data: nil, width: width, height: height, bitsPerComponent: 8,
+        bytesPerRow: width * 4, space: CGColorSpace(name: CGColorSpace.sRGB)!,
+        bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue | CGBitmapInfo.byteOrder32Big.rawValue)!
+
+    func add(_ image: CGImage) throws {
+        if image.width != width || image.height != height {
+            print("FILM taille inattendue : \(image.width)×\(image.height)"); exit(1)
+        }
+        let w = width, h = height, row = context.bytesPerRow
+        context.clear(CGRect(x: 0, y: 0, width: w, height: h))
+        context.draw(image, in: CGRect(x: 0, y: 0, width: w, height: h))
+        let source = context.data!.assumingMemoryBound(to: UInt8.self)
         stacked.withUnsafeMutableBufferPointer { out in
             let top = out.baseAddress!
             let bottom = top + w * h * 3
@@ -171,6 +180,10 @@ func filmCapture(_ view: NSView, scale: CGFloat) -> NSBitmapImageRep {
 final class SharpWindow: NSWindow {
     var factor: CGFloat = 4
     override var backingScaleFactor: CGFloat { factor }
+    override var canBecomeKey: Bool { true }
+    override var canBecomeMain: Bool { true }
+    override var isKeyWindow: Bool { true }
+    override var isMainWindow: Bool { true }
 }
 
 @MainActor
@@ -192,6 +205,8 @@ func filmWindow<Content: View>(_ content: Content, size: CGSize, factor: CGFloat
     window.backgroundColor = .clear
     window.isOpaque = false
     window.contentView = host
+    NSApp.activate(ignoringOtherApps: true)
+    window.makeKeyAndOrderFront(nil)
     window.orderFrontRegardless()
     return (window, host)
 }
@@ -240,66 +255,43 @@ enum Director {
             model.thumbnails.asked.insert(url)
         }
 
-        let now = Date()
-        model.events = script.events.map { event in
-            let start = now.addingTimeInterval(event.minutes * 60)
-            return NextEvent(title: event.title, start: start, end: start.addingTimeInterval(3600))
-        }
         model.agendaAccess = .granted
 
         let size = model.geometry.windowSize
         print("FILM fenêtre \(Int(size.width))×\(Int(size.height))")
-        print("FILM création de la fenêtre")
-        let (window, host) = filmWindow(NotchView(model: model), size: size)
-        print("FILM fenêtre créée, échelle \(window.backingScaleFactor), écran \(NSScreen.main?.backingScaleFactor ?? 0)")
         let chosen: [Int] = env["FILM_FRAMES"] == "essai" ? script.essai : Array(0..<script.frames.count)
         let scale: CGFloat = 4
         let sink = try VideoSink(ffmpeg: env["FILM_FFMPEG"]!, to: output + "/lucarne.mp4",
                                  width: Int(size.width * scale), height: Int(size.height * scale))
 
-        var first = true
         for (count, index) in chosen.enumerated() {
-            apply(script.frames[index], script: script, covers: covers, urls: urls, model: model)
+            let frame = script.frames[index]
+            apply(frame, script: script, covers: covers, urls: urls, model: model)
             film.tick += 1
-            model.objectWillChange.send()
-            try await Task.sleep(nanoseconds: first ? 1_500_000_000 : 12_000_000)
-            host.layoutSubtreeIfNeeded()
-            host.needsDisplay = true
-            CATransaction.flush()
-            try await Task.sleep(nanoseconds: first ? 300_000_000 : 8_000_000)
-            if env["FILM_FRAMES"] == "essai" { print("FILM capture \(index)") }
-            try sink.add(filmCapture(host, scale: scale))
-            if env["FILM_FRAMES"] == "essai" {
-                print("FILM écrit \(index)")
-                if index == script.essai[12] || index == script.essai[19] {
-                    var found: [CGFloat: Int] = [:]
-                    layerScales(host.layer, into: &found)
-                    print("FILM échelles des calques : \(found)")
-                    // Comparaison : le rendu vectoriel de SwiftUI.
-                    let renderer = ImageRenderer(content: NotchView(model: model)
-                        .frame(width: size.width, height: size.height)
-                        .environment(\.colorScheme, .dark))
-                    renderer.scale = scale
-                    if let cg = renderer.cgImage {
-                        let rep = NSBitmapImageRep(cgImage: cg)
-                        try rep.representation(using: .png, properties: [:])!
-                            .write(to: URL(fileURLWithPath: output + "/vecteur\(index).png"))
-                    }
-                }
-            }
-            first = false
+            await Task.yield()
+            let renderer = ImageRenderer(content: NotchView(model: model)
+                .frame(width: size.width, height: size.height)
+                .environment(\.colorScheme, .dark))
+            renderer.scale = scale
+            guard let picture = renderer.cgImage else { print("FILM image \(index) vide"); exit(1) }
+            try sink.add(picture)
             if count % 100 == 0 { print("FILM image \(count)/\(chosen.count)") }
         }
         try sink.close()
-        _ = window
 
         // La fenêtre des réglages, pour une image du montage.
         model.rebordRunning = true
         model.coverStyle = .turntable; model.spectrumStyle = .bars; model.showFiles = true
-        let (settings, page) = filmWindow(SettingsView(model: model, updater: Updater()),
-                                          size: CGSize(width: 440, height: 700))
-        try await Task.sleep(nanoseconds: 1_500_000_000)
+        let content = SettingsView(model: model, updater: Updater())
+            .background(Color(nsColor: .windowBackgroundColor))
+        let natural = NSHostingView(rootView: content).fittingSize
+        print("FILM réglages \(Int(natural.width))×\(Int(natural.height))")
+        let (settings, page) = filmWindow(content, size: natural, factor: 3)
+        try await Task.sleep(nanoseconds: 2_000_000_000)
         page.layoutSubtreeIfNeeded()
+        page.needsDisplay = true
+        CATransaction.flush()
+        try await Task.sleep(nanoseconds: 300_000_000)
         let picture = filmCapture(page, scale: 3)
         try picture.representation(using: .png, properties: [:])!
             .write(to: URL(fileURLWithPath: output + "/reglages.png"))
@@ -313,6 +305,11 @@ enum Director {
         if model.showAgenda != f.agenda { model.showAgenda = f.agenda }
         if model.showMirror != f.mirror { model.showMirror = f.mirror }
         if model.mirrorOn != f.mirrorOn { model.mirrorOn = f.mirrorOn }
+        let now = Date()
+        model.events = script.events.map { event in
+            let start = now.addingTimeInterval(event.minutes * 60 + 20)
+            return NextEvent(title: event.title, start: start, end: start.addingTimeInterval(3600))
+        }
         model.coverStyle = CoverStyle(rawValue: f.cover)!
         model.spectrumStyle = SpectrumStyle(rawValue: f.spectrum)!
         let track = script.tracks[f.track]

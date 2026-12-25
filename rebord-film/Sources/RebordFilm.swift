@@ -94,6 +94,10 @@ func rebordCapture(_ view: NSView, scale: CGFloat) -> NSBitmapImageRep {
 final class RebordWindow: NSWindow {
     var factor: CGFloat = 4
     override var backingScaleFactor: CGFloat { factor }
+    override var canBecomeKey: Bool { true }
+    override var canBecomeMain: Bool { true }
+    override var isKeyWindow: Bool { true }
+    override var isMainWindow: Bool { true }
 }
 
 @MainActor
@@ -106,6 +110,8 @@ func rebordWindow<Content: View>(_ content: Content, size: CGSize) -> (NSWindow,
     window.backgroundColor = .clear
     window.isOpaque = false
     window.contentView = host
+    NSApp.activate(ignoringOtherApps: true)
+    window.makeKeyAndOrderFront(nil)
     window.orderFrontRegardless()
     return (window, host)
 }
