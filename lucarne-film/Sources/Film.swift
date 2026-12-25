@@ -167,13 +167,27 @@ func filmCapture(_ view: NSView, scale: CGFloat) -> NSBitmapImageRep {
     return rep
 }
 
+/// Les écrans des Mac de GitHub sont en 1× : sans ça, le texte est dessiné petit puis agrandi (flou).
+final class SharpWindow: NSWindow {
+    var factor: CGFloat = 4
+    override var backingScaleFactor: CGFloat { factor }
+}
+
 @MainActor
-func filmWindow<Content: View>(_ content: Content, size: CGSize) -> (NSWindow, NSHostingView<Content>) {
+func layerScales(_ layer: CALayer?, into found: inout [CGFloat: Int]) {
+    guard let layer = layer else { return }
+    found[layer.contentsScale, default: 0] += 1
+    for child in layer.sublayers ?? [] { layerScales(child, into: &found) }
+}
+
+@MainActor
+func filmWindow<Content: View>(_ content: Content, size: CGSize, factor: CGFloat = 4) -> (NSWindow, NSHostingView<Content>) {
     let host = NSHostingView(rootView: content)
     host.sizingOptions = []
     host.safeAreaRegions = []
     host.frame = NSRect(origin: .zero, size: size)
-    let window = NSWindow(contentRect: host.frame, styleMask: .borderless, backing: .buffered, defer: false)
+    let window = SharpWindow(contentRect: host.frame, styleMask: .borderless, backing: .buffered, defer: false)
+    window.factor = factor
     window.appearance = NSAppearance(named: .darkAqua)
     window.backgroundColor = .clear
     window.isOpaque = false
@@ -237,7 +251,7 @@ enum Director {
         print("FILM fenêtre \(Int(size.width))×\(Int(size.height))")
         print("FILM création de la fenêtre")
         let (window, host) = filmWindow(NotchView(model: model), size: size)
-        print("FILM fenêtre créée")
+        print("FILM fenêtre créée, échelle \(window.backingScaleFactor), écran \(NSScreen.main?.backingScaleFactor ?? 0)")
         let chosen: [Int] = env["FILM_FRAMES"] == "essai" ? script.essai : Array(0..<script.frames.count)
         let scale: CGFloat = 4
         let sink = try VideoSink(ffmpeg: env["FILM_FFMPEG"]!, to: output + "/lucarne.mp4",
@@ -255,7 +269,24 @@ enum Director {
             try await Task.sleep(nanoseconds: first ? 300_000_000 : 8_000_000)
             if env["FILM_FRAMES"] == "essai" { print("FILM capture \(index)") }
             try sink.add(filmCapture(host, scale: scale))
-            if env["FILM_FRAMES"] == "essai" { print("FILM écrit \(index)") }
+            if env["FILM_FRAMES"] == "essai" {
+                print("FILM écrit \(index)")
+                if index == script.essai[12] || index == script.essai[19] {
+                    var found: [CGFloat: Int] = [:]
+                    layerScales(host.layer, into: &found)
+                    print("FILM échelles des calques : \(found)")
+                    // Comparaison : le rendu vectoriel de SwiftUI.
+                    let renderer = ImageRenderer(content: NotchView(model: model)
+                        .frame(width: size.width, height: size.height)
+                        .environment(\.colorScheme, .dark))
+                    renderer.scale = scale
+                    if let cg = renderer.cgImage {
+                        let rep = NSBitmapImageRep(cgImage: cg)
+                        try rep.representation(using: .png, properties: [:])!
+                            .write(to: URL(fileURLWithPath: output + "/vecteur\(index).png"))
+                    }
+                }
+            }
             first = false
             if count % 100 == 0 { print("FILM image \(count)/\(chosen.count)") }
         }

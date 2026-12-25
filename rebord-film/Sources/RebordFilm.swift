@@ -91,12 +91,17 @@ func rebordCapture(_ view: NSView, scale: CGFloat) -> NSBitmapImageRep {
     return rep
 }
 
+final class RebordWindow: NSWindow {
+    var factor: CGFloat = 4
+    override var backingScaleFactor: CGFloat { factor }
+}
+
 @MainActor
 func rebordWindow<Content: View>(_ content: Content, size: CGSize) -> (NSWindow, NSHostingView<Content>) {
     let host = NSHostingView(rootView: content)
     host.sizingOptions = []
     host.frame = NSRect(origin: .zero, size: size)
-    let window = NSWindow(contentRect: host.frame, styleMask: .borderless, backing: .buffered, defer: false)
+    let window = RebordWindow(contentRect: host.frame, styleMask: .borderless, backing: .buffered, defer: false)
     window.appearance = NSAppearance(named: .darkAqua)
     window.backgroundColor = .clear
     window.isOpaque = false
