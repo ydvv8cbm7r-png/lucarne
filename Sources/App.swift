@@ -682,6 +682,16 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMe
             model.rehearseAgenda(nil)
             model.setOpen(false)
             post(NowPlaying.musicNotice, ["Player State": "Stopped"])
+        // Le grand lecteur quand rien ne joue.
+        case 80: break
+        case 81:
+            model.showFiles = false; model.showAgenda = false; model.showMirror = false
+            model.setOpen(true)
+        case 82: break
+        case 83:
+            snapshot(notch.content, "32-musique-seule-a-l-arret", scale: 2)
+            model.showFiles = true; model.showAgenda = true; model.showMirror = true
+            model.setOpen(false)
         default:
             model.clearShelf()
             try? FileManager.default.removeItem(at: sample)
