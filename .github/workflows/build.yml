@@ -101,8 +101,8 @@ jobs:
           : > "$journal"
           LUCARNE_REGLAGES=1 LUCARNE_JOURNAL="$journal" /Applications/Lucarne.app/Contents/MacOS/Lucarne > app.log 2>&1 & pid=$!
           attendre_journal "suivi du plein écran démarré"
-          open -n Couvrir.app --args natif 40
-          for _ in $(seq 1 80); do grep -q "par l'icône" "$journal" && break; sleep 0.5; done
+          open -n Couvrir.app --args natif 90
+          for _ in $(seq 1 140); do grep -q "par l'icône" "$journal" && break; sleep 0.5; done
           screencapture -x "$RUNNER_TEMP/apercus/8-reglages-icone.png"
           for _ in $(seq 1 40); do grep -q "par l'encoche" "$journal" && break; sleep 0.5; done
           screencapture -x "$RUNNER_TEMP/apercus/9-reglages-encoche.png"

@@ -140,6 +140,7 @@ case "natif":
     let app = NSApplication.shared
     app.setActivationPolicy(.regular)
     let seconds = arguments.count > 1 ? Double(arguments[1]) ?? 20 : 20
+    print("natif")
     DispatchQueue.main.async {
         let window = NSWindow(contentRect: NSRect(x: 200, y: 200, width: 900, height: 600),
                               styleMask: [.titled, .resizable, .closable], backing: .buffered, defer: false)
@@ -147,7 +148,14 @@ case "natif":
         window.collectionBehavior = [.fullScreenPrimary]
         window.makeKeyAndOrderFront(nil)
         app.activate(ignoringOtherApps: true)
-        DispatchQueue.main.asyncAfter(deadline: .now() + 1.5) { window.toggleFullScreen(nil) }
+        // Le passage en plein écran échoue parfois sur ces machines : on insiste, sans jamais en sortir.
+        Timer.scheduledTimer(withTimeInterval: 3, repeats: true) { _ in
+            if !window.styleMask.contains(.fullScreen) {
+                NSApplication.shared.activate(ignoringOtherApps: true)
+                window.makeKeyAndOrderFront(nil)
+                window.toggleFullScreen(nil)
+            }
+        }
         DispatchQueue.main.asyncAfter(deadline: .now() + seconds) { exit(0) }
     }
     app.run()

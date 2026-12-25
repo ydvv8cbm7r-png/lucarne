@@ -63,7 +63,7 @@ final class DropPanel: NSObject {
     func show(under anchor: NSRect, on screen: NSScreen, from window: NSWindow? = nil) {
         anchorWindow = window
         let area = screen.frame.insetBy(dx: 10, dy: 10)
-        let height = min(size.height, anchor.minY - 6 - area.minY)
+        let height = min(size.height, max(240, anchor.minY - 6 - area.minY))
         let x = min(area.maxX - size.width, max(area.minX, anchor.midX - size.width / 2))
         let frame = NSRect(x: x.rounded(), y: (anchor.minY - 6 - height).rounded(),
                            width: size.width, height: height)

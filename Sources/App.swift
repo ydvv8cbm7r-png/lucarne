@@ -75,21 +75,32 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMe
         if ProcessInfo.processInfo.environment["LUCARNE_BATTERIE"] != nil { rehearseAlerts() }
     }
 
+    /// Essai : le bureau affiché est bien celui d'une app en plein écran.
+    private static var trulyFull: Bool {
+        NotchController.screen().flatMap { FullScreenWatcher.displayID($0) }
+            .flatMap { FullScreenWatcher.currentSpaceIsFullScreen($0) } == true
+    }
+
     /// Essai : dès qu'une app est en plein écran, un clic sur l'icône, puis sur la roue dentée.
     private func rehearseFullScreen() {
         Task { [weak self] in
-            for _ in 0..<240 where self?.model.fullScreen == false { try? await Task.sleep(nanoseconds: 250_000_000) }
-            try? await Task.sleep(nanoseconds: 2_500_000_000)
+            // Un vrai plein écran, installé depuis trois secondes.
+            var steady = 0
+            for _ in 0..<240 where steady < 12 {
+                try? await Task.sleep(nanoseconds: 250_000_000)
+                steady = Self.trulyFull ? steady + 1 : 0
+            }
             guard let self = self else { return }
+            NotchController.journal("avant les réglages, plein écran de macOS : \(Self.trulyFull ? "oui" : "non")")
             self.toggleDrop()
             try? await Task.sleep(nanoseconds: 1_500_000_000)
-            NotchController.journal("réglages par l'icône : \(self.drop.isOnScreen ? "visibles" : "invisibles")")
+            NotchController.journal("réglages par l'icône : \(self.drop.isOnScreen && Self.trulyFull ? "visibles" : "invisibles")")
             try? await Task.sleep(nanoseconds: 2_500_000_000)
             self.drop.close()
             try? await Task.sleep(nanoseconds: 700_000_000)
             self.model.openSettings()
             try? await Task.sleep(nanoseconds: 1_500_000_000)
-            NotchController.journal("réglages par l'encoche : \(self.drop.isOnScreen ? "visibles" : "invisibles")")
+            NotchController.journal("réglages par l'encoche : \(self.drop.isOnScreen && Self.trulyFull ? "visibles" : "invisibles")")
         }
     }
 
