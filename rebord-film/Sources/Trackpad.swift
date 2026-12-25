@@ -1,0 +1,76 @@
+import Foundation
+
+/// Lit les doigts posés sur le trackpad intégré, via MultitouchSupport.
+/// C'est un framework PRIVÉ d'Apple : une mise à jour de macOS peut le casser.
+/// Il est chargé à l'exécution, donc s'il change l'app l'indique au lieu de planter.
+final class Trackpad {
+    private typealias Device = UnsafeMutableRawPointer
+    private typealias FrameCallback = @convention(c)
+        (UnsafeMutableRawPointer?, UnsafeRawPointer?, Int32, Double, Int32) -> Int32
+    private typealias CreateList = @convention(c) () -> Unmanaged<CFArray>?
+    private typealias SetCallback = @convention(c) (UnsafeMutableRawPointer, FrameCallback) -> Void
+    private typealias Start = @convention(c) (UnsafeMutableRawPointer, Int32) -> Int32
+    private typealias Stop = @convention(c) (UnsafeMutableRawPointer) -> Int32
+    private typealias IsBuiltIn = @convention(c) (UnsafeMutableRawPointer) -> Bool
+
+    /// Appelé sur le thread principal à chaque image envoyée par le trackpad.
+    static var onFrame: (([Finger]) -> Void)?
+
+    private let lib = dlopen(
+        "/System/Library/PrivateFrameworks/MultitouchSupport.framework/MultitouchSupport", RTLD_LAZY)
+    private var list: CFArray? // garde les appareils en mémoire
+    private var devices: [Device] = []
+
+    private func symbol<T>(_ name: String, as type: T.Type) -> T? {
+        guard let lib = lib, let s = dlsym(lib, name) else { return nil }
+        return unsafeBitCast(s, to: type)
+    }
+
+    // Disposition d'un doigt en mémoire (96 octets), connue par rétro-ingénierie.
+    private static let callback: FrameCallback = { _, data, count, _, _ in
+        var fingers: [Finger] = []
+        if let data = data {
+            for i in 0..<max(0, Int(count)) {
+                let p = data + i * 96
+                let state = p.load(fromByteOffset: 20, as: Int32.self)
+                guard state == 3 || state == 4 else { continue } // 3 = se pose, 4 = posé
+                fingers.append(Finger(
+                    id: p.load(fromByteOffset: 16, as: Int32.self),
+                    x: p.load(fromByteOffset: 32, as: Float.self),
+                    y: p.load(fromByteOffset: 36, as: Float.self)))
+            }
+        }
+        DispatchQueue.main.async { Trackpad.onFrame?(fingers) }
+        return 0
+    }
+
+    /// Renvoie false si aucun trackpad intégré n'est utilisable.
+    func start() -> Bool {
+        stop()
+        guard let create = symbol("MTDeviceCreateList", as: CreateList.self),
+              let register = symbol("MTRegisterContactFrameCallback", as: SetCallback.self),
+              let startDevice = symbol("MTDeviceStart", as: Start.self),
+              let isBuiltIn = symbol("MTDeviceIsBuiltIn", as: IsBuiltIn.self),
+              let found = create()?.takeRetainedValue() else { return false }
+        list = found
+        for i in 0..<CFArrayGetCount(found) {
+            guard let raw = CFArrayGetValueAtIndex(found, i) else { continue }
+            let device = UnsafeMutableRawPointer(mutating: raw)
+            guard isBuiltIn(device) else { continue }
+            register(device, Trackpad.callback)
+            if startDevice(device, 0) == 0 { devices.append(device) }
+        }
+        return !devices.isEmpty
+    }
+
+    func stop() {
+        let unregister = symbol("MTUnregisterContactFrameCallback", as: SetCallback.self)
+        let stopDevice = symbol("MTDeviceStop", as: Stop.self)
+        for device in devices {
+            unregister?(device, Trackpad.callback)
+            _ = stopDevice?(device)
+        }
+        devices = []
+        list = nil
+    }
+}

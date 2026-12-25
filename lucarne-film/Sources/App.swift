@@ -1,0 +1,743 @@
+import AppKit
+import ApplicationServices
+@preconcurrency import AVFoundation
+import CoreServices
+import SwiftUI
+
+@main
+@MainActor
+final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMenuItemValidation {
+    static func main() {
+        let app = NSApplication.shared
+        let delegate = AppDelegate()
+        app.delegate = delegate
+        // NSApplication ne retient pas son délégué : on le garde en vie.
+        withExtendedLifetime(delegate) { app.run() }
+    }
+
+    private lazy var model = NotchModel()
+    private lazy var updater = Updater()
+    private var notch: NotchController!
+    private var item: NSStatusItem!
+    private var window: NSWindow?      // les réglages, créés à la première ouverture
+    private var testStep = 0
+    private var testStarted = 0.0
+    private var failures = 0
+    private var player: Process?      // essai : un son joué par le Mac
+    private var listener: AnyObject?  // essai : l'écoute de ce son
+
+    private var testing: Bool { ProcessInfo.processInfo.environment["LUCARNE_SELFTEST"] != nil }
+
+    func applicationWillFinishLaunching(_ notification: Notification) {
+        NSApp.setActivationPolicy(model.showDock ? .regular : .accessory)
+        buildMenu()
+    }
+
+    func applicationDidFinishLaunching(_ notification: Notification) {
+        if let output = ProcessInfo.processInfo.environment["FILM_OUT"] {
+            Task { @MainActor in await Director.run(model: model, output: output) }
+            return
+        }
+        item = NSStatusBar.system.statusItem(withLength: NSStatusItem.squareLength)
+        item.button?.image = NSImage(systemSymbolName: "menubar.rectangle",
+                                     accessibilityDescription: "Lucarne")
+        let menu = NSMenu()
+        menu.addItem(entry("Réglages…", #selector(showWindow)))
+        menu.addItem(entry("Mettre à jour…", #selector(update)))
+        menu.addItem(.separator())
+        menu.addItem(NSMenuItem(title: "Quitter Lucarne",
+                                action: #selector(NSApplication.terminate(_:)), keyEquivalent: "q"))
+        item.menu = menu
+
+        notch = NotchController(model: model)
+        model.openSettings = { [weak self] in self?.showWindow() }
+        model.dockChanged = { [weak self] in
+            self?.perform(#selector(AppDelegate.applyDockPolicy), with: nil, afterDelay: 0, inModes: [.common])
+        }
+        notch.place()
+        model.start()
+
+        if testing {
+            notch.followsPointer = false
+            perform(#selector(selfTest), with: nil, afterDelay: 0.7)
+            return
+        }
+        notch.watchFullScreen()
+        if (model.showDock || updater.status == .installed) && !launchedAtLogin {
+            showWindow()  // ouverte à la main ; au démarrage du Mac, elle reste discrète
+        }
+        // Pour l'essai de la mise à jour : comme un clic sur « Mettre à jour ».
+        if ProcessInfo.processInfo.environment["LUCARNE_MAJ"] != nil { update() }
+        // Pour le film : les Mac de GitHub n'ont pas de batterie.
+        if ProcessInfo.processInfo.environment["LUCARNE_BATTERIE"] != nil { rehearseAlerts() }
+    }
+
+    /// Essai filmé : le chargeur est branché, puis vient l'alerte à 20 %.
+    private func rehearseAlerts() {
+        Task { [weak self] in
+            try? await Task.sleep(nanoseconds: 8_000_000_000)
+            self?.model.rehearseBattery(from: 64, to: 64, plugged: true)
+            try? await Task.sleep(nanoseconds: 6_000_000_000)
+            self?.model.rehearseBattery(from: 21, to: 20)
+        }
+    }
+
+    @objc private func update() {
+        showWindow()  // pour voir où elle en est
+        updater.start()
+    }
+
+    func validateMenuItem(_ item: NSMenuItem) -> Bool {
+        item.action == #selector(update) ? !updater.busy : true
+    }
+
+    // MARK: Fenêtre, Dock et menus
+
+    /// Vrai si macOS a lancé l'app à l'ouverture de session.
+    private var launchedAtLogin: Bool {
+        guard let event = NSAppleEventManager.shared().currentAppleEvent,
+              event.eventID == AEEventID(kAEOpenApplication),
+              let reason = event.paramDescriptor(forKeyword: AEKeyword(keyAEPropData)) else { return false }
+        return reason.enumCodeValue == OSType(keyAELaunchedAsLogInItem)
+    }
+
+    /// Clic sur l'icône du Dock, ou nouvelle ouverture depuis Applications.
+    func applicationShouldHandleReopen(_ sender: NSApplication, hasVisibleWindows flag: Bool) -> Bool {
+        showWindow()
+        return false
+    }
+
+    @objc private func showWindow() {
+        let shown = window ?? makeWindow()
+        window = shown
+        if shown.isMiniaturized { shown.deminiaturize(nil) }
+        model.refreshSettings()
+        NSApp.activate(ignoringOtherApps: true)
+        shown.makeKeyAndOrderFront(nil)
+    }
+
+    private func makeWindow() -> NSWindow {
+        let content = NSHostingController(rootView: SettingsView(model: model, updater: updater))
+        content.sizingOptions = .preferredContentSize
+        let made = NSWindow(contentViewController: content)
+        made.title = "Lucarne"
+        made.styleMask = [.titled, .closable, .miniaturizable]
+        made.titleVisibility = .hidden
+        made.titlebarAppearsTransparent = true
+        made.isReleasedWhenClosed = false
+        made.delegate = self
+        made.layoutIfNeeded()
+        // La taille vient de la vue : la fixer avant de centrer, sinon la fenêtre
+        // grandissait ensuite vers le bas, sous le Dock.
+        made.setContentSize(content.view.fittingSize)
+        made.center()
+        return made
+    }
+
+    /// Si la fenêtre dépasse en bas de l'écran, elle remonte.
+    func windowDidResize(_ notification: Notification) {
+        guard let window = window, let visible = window.screen?.visibleFrame,
+              window.frame.minY < visible.minY else { return }
+        let lowest = min(visible.minY, visible.maxY - window.frame.height)
+        window.setFrameOrigin(NSPoint(x: window.frame.minX, y: lowest))
+    }
+
+    func windowDidBecomeKey(_ notification: Notification) { model.refreshSettings() }
+
+    @objc private func applyDockPolicy() {
+        NSApp.setActivationPolicy(model.showDock ? .regular : .accessory)
+        guard let window = window, window.isVisible else { return }
+        NSApp.activate(ignoringOtherApps: true)
+        window.makeKeyAndOrderFront(nil)
+    }
+
+    private func entry(_ title: String, _ action: Selector, _ key: String = "") -> NSMenuItem {
+        let made = NSMenuItem(title: title, action: action, keyEquivalent: key)
+        made.target = self
+        return made
+    }
+
+    /// Les menus en haut de l'écran, comme toute app.
+    private func buildMenu() {
+        let bar = NSMenu()
+        func add(_ title: String, _ entries: [NSMenuItem]) {
+            let menu = NSMenu(title: title)
+            entries.forEach { menu.addItem($0) }
+            let holder = NSMenuItem()
+            holder.submenu = menu
+            bar.addItem(holder)
+        }
+        add("Lucarne", [
+            entry("À propos de Lucarne", #selector(showAbout)),
+            entry("Mettre à jour…", #selector(update)),
+            .separator(),
+            entry("Réglages…", #selector(showWindow), ","),
+            .separator(),
+            NSMenuItem(title: "Masquer Lucarne", action: #selector(NSApplication.hide(_:)), keyEquivalent: "h"),
+            .separator(),
+            NSMenuItem(title: "Quitter Lucarne", action: #selector(NSApplication.terminate(_:)), keyEquivalent: "q"),
+        ])
+        add("Fenêtre", [
+            NSMenuItem(title: "Réduire", action: #selector(NSWindow.performMiniaturize(_:)), keyEquivalent: "m"),
+            NSMenuItem(title: "Fermer", action: #selector(NSWindow.performClose(_:)), keyEquivalent: "w"),
+        ])
+        NSApp.mainMenu = bar
+    }
+
+    @objc private func showAbout() {
+        NSApp.activate(ignoringOtherApps: true)
+        NSApp.orderFrontStandardAboutPanel(options: [
+            .credits: NSAttributedString(
+                string: "Musique, fichiers, agenda et miroir dans l'encoche. Avec Rebord : lumière et vidéo.",
+                attributes: [.font: NSFont.systemFont(ofSize: 11),
+                             .foregroundColor: NSColor.secondaryLabelColor])
+        ])
+    }
+
+    // MARK: Essai automatique (lancé par GitHub)
+
+    private func check(_ what: String, _ passed: Bool, _ detail: String = "") {
+        if !passed { failures += 1 }
+        print("SONDE \(passed ? "ok" : "ECHEC") : \(what) \(detail)")
+    }
+
+    private func post(_ name: Notification.Name, _ info: [String: Any]) {
+        DistributedNotificationCenter.default().postNotificationName(
+            name, object: nil, userInfo: info, deliverImmediately: true)
+    }
+
+    /// La fenêtre ne doit pas changer de taille ; seule la zone sensible suit la forme.
+    private func checkShape(_ what: String, _ state: NotchState) {
+        let frame = notch.frame, geometry = model.geometry
+        let hot = notch.hotRect
+        check(what, frame.size == geometry.windowSize && abs(frame.maxY - geometry.screen.maxY) < 1
+              && hot == geometry.hotRect(for: state, banner: model.banner != nil),
+              "(fenêtre \(Int(frame.width))×\(Int(frame.height)), zone \(Int(hot.width))×\(Int(hot.height)))")
+    }
+
+    /// Pour information : la fenêtre que macOS désigne sous un point (le vrai clic est essayé ailleurs).
+    private func under(_ x: CGFloat, _ y: CGFloat) -> String {
+        let point = CGPoint(x: notch.frame.minX + x, y: notch.frame.minY + y)
+        let number = NSWindow.windowNumber(at: point, belowWindowWithWindowNumber: 0)
+        return number == notch.windowNumber ? "l'encoche" : "autre chose"
+    }
+
+    /// Un clic dans l'encoche, comme avec la souris (point compté depuis le bas à gauche).
+    private func click(_ point: CGPoint) {
+        for type in [NSEvent.EventType.leftMouseDown, .leftMouseUp] {
+            guard let event = NSEvent.mouseEvent(
+                with: type, location: point, modifierFlags: [],
+                timestamp: ProcessInfo.processInfo.systemUptime,
+                windowNumber: notch.windowNumber, context: nil,
+                eventNumber: 0, clickCount: 1, pressure: type == .leftMouseDown ? 1 : 0) else { continue }
+            NSApp.postEvent(event, atStart: false)
+        }
+    }
+
+    /// Un morceau au titre et à l'album assez longs pour juger la place.
+    private var longSong: NowPlaying {
+        NowPlaying(title: "Instant Crush (feat. Julian Casablancas)", artist: "Daft Punk",
+                   album: "Random Access Memories", playing: true, source: "Musique")
+    }
+
+    private func extraSamples() -> [URL] {
+        ["lucarne-photo-de-vacances.txt", "lucarne-devis.txt"].map { name in
+            let file = FileManager.default.temporaryDirectory.appendingPathComponent(name)
+            try? "essai".write(to: file, atomically: true, encoding: .utf8)
+            return file
+        }
+    }
+
+    /// Des rendez-vous inventés : les Mac de GitHub n'ont pas d'agenda.
+    private func sampleEvents() -> [NextEvent] {
+        let now = Date()
+        func event(_ title: String, in minutes: Double) -> NextEvent {
+            let start = now.addingTimeInterval(minutes * 60)
+            return NextEvent(title: title, start: start, end: start.addingTimeInterval(3600))
+        }
+        return [event("Point avec l'équipe projet", in: 25), event("Appeler la mairie", in: 180),
+                event("Dentiste", in: 1500), event("Déjeuner avec Sam", in: 1800)]
+    }
+
+    /// Image de l'encoche ou de la fenêtre, pour la regarder depuis GitHub.
+    private func snapshot(_ view: NSView?, _ name: String, scale: Int = 1) {
+        guard let folder = ProcessInfo.processInfo.environment["LUCARNE_APERCUS"], let view = view,
+              var picture = view.bitmapImageRepForCachingDisplay(in: view.bounds) else { return }
+        if scale > 1, let larger = NSBitmapImageRep(
+            bitmapDataPlanes: nil, pixelsWide: Int(view.bounds.width) * scale,
+            pixelsHigh: Int(view.bounds.height) * scale, bitsPerSample: 8, samplesPerPixel: 4,
+            hasAlpha: true, isPlanar: false, colorSpaceName: .deviceRGB, bytesPerRow: 0, bitsPerPixel: 0) {
+            larger.size = view.bounds.size
+            picture = larger
+        }
+        view.cacheDisplay(in: view.bounds, to: picture)
+        guard let data = picture.representation(using: .png, properties: [:]) else { return }
+        try? data.write(to: URL(fileURLWithPath: folder).appendingPathComponent(name + ".png"))
+    }
+
+    /// Une vraie photo du haut de l'écran : le dessin hors écran ne rend pas toutes les couleurs.
+    private func photograph(_ name: String, size: CGSize = CGSize(width: 320, height: 48)) {
+        guard let folder = ProcessInfo.processInfo.environment["LUCARNE_APERCUS"] else { return }
+        let camera = Process()
+        camera.executableURL = URL(fileURLWithPath: "/usr/sbin/screencapture")
+        let left = Int(model.geometry.screen.midX - size.width / 2)
+        camera.arguments = ["-x", "-R", "\(left),0,\(Int(size.width)),\(Int(size.height))",
+                            folder + "/" + name + ".png"]
+        if (try? camera.run()) != nil { camera.waitUntilExit() }
+    }
+
+    /// Une pochette inventée pour l'essai : orange, un disque jaune.
+    private func testCover() -> NSImage {
+        NSImage(size: NSSize(width: 200, height: 200), flipped: false) { rect in
+            NSColor(srgbRed: 0.93, green: 0.36, blue: 0.12, alpha: 1).setFill()
+            rect.fill()
+            NSColor(srgbRed: 0.99, green: 0.78, blue: 0.2, alpha: 1).setFill()
+            NSBezierPath(ovalIn: rect.insetBy(dx: 55, dy: 55)).fill()
+            return true
+        }
+    }
+
+    /// La recherche chez Apple, avec un morceau connu. Pour information : elle dépend du réseau.
+    private func tryStore() {
+        let known = [("Get Lucky", "Daft Punk", "Random Access Memories"),
+                     ("Blinding Lights", "The Weeknd", "After Hours"),
+                     ("Yellow", "Coldplay", "Parachutes")]
+        for (title, artist, album) in known {
+            Task {
+                let track = NowPlaying(title: title, artist: artist, album: album, playing: true, source: "Musique")
+                guard let image = await ArtworkLoader.fromStore(track),
+                      let found = ArtworkLoader.Found(image),
+                      let picture = image.cgImage(forProposedRect: nil, context: nil, hints: nil) else {
+                    print("SONDE info pochette en ligne, \(title) : introuvable")
+                    return
+                }
+                let pixels = Palette.pixels(of: picture)
+                var vivid = 0
+                for start in stride(from: 0, to: pixels.count, by: 4) {
+                    let color = pixels[start..<start + 3].map { Double($0) / 255 }
+                    let high = color.max() ?? 0, low = color.min() ?? 0
+                    if high > 0.2 && (high - low) / high > 0.25 { vivid += 1 }
+                }
+                let tint = String(format: "%.2f %.2f %.2f", found.tint.r, found.tint.g, found.tint.b)
+                print("SONDE info pochette en ligne, \(title) : \(Int(found.image.size.width)) px, couleur \(tint), \(vivid * 400 / pixels.count) % de points colorés")
+            }
+        }
+    }
+
+    /// Joue un son de 8 secondes, pour vérifier ensuite que l'écoute se branche.
+    private func trySound() {
+        let url = FileManager.default.temporaryDirectory.appendingPathComponent("lucarne-son.wav")
+        do {
+            let format = AVAudioFormat(standardFormatWithSampleRate: 48_000, channels: 1)!
+            let frames = AVAudioFrameCount(48_000 * 8)
+            let buffer = AVAudioPCMBuffer(pcmFormat: format, frameCapacity: frames)!
+            buffer.frameLength = frames
+            for i in 0..<Int(frames) {
+                buffer.floatChannelData![0][i] = 0.3 * sin(2 * Float.pi * 440 * Float(i) / 48_000)
+            }
+            try AVAudioFile(forWriting: url, settings: format.settings).write(from: buffer)
+            let process = Process()
+            process.executableURL = URL(fileURLWithPath: "/usr/bin/afplay")
+            process.arguments = [url.path]
+            try process.run()
+            player = process
+        } catch {
+            print("SONDE info écoute : son impossible à jouer, \(error.localizedDescription)")
+        }
+    }
+
+    /// Pour information : sans autorisation (le Mac d'essai n'en donne pas), le son reste muet.
+    private func tapSound() {
+        guard #available(macOS 14.2, *), let player = player,
+              let object = MusicTap.process(pid: player.processIdentifier) else {
+            print("SONDE info écoute : le son d'essai n'apparaît pas côté audio")
+            return
+        }
+        let tap = MusicTap()
+        listener = tap
+        tap.start([object]) { ok in print("SONDE info écoute : branchement \(ok ? "réussi" : "refusé")") }
+    }
+
+    private func endSound() {
+        if #available(macOS 14.2, *), let tap = listener as? MusicTap {
+            let reading = tap.read()
+            print("SONDE info écoute : étape atteinte « \(tap.progress) »")
+            print("SONDE info écoute : \(tap.blocks) paquets, son entendu : \(reading.quiet.isFinite), barres \(reading.bars)")
+            tap.stop()
+        }
+        player?.terminate()
+    }
+
+    @objc private func selfTest() {
+        if testStep == 0 {
+            setvbuf(stdout, nil, _IONBF, 0)  // lisible même si l'essai bloque
+            testStarted = ProcessInfo.processInfo.systemUptime
+            watchMainThread()
+        }
+        testStep += 1
+        print("SONDE étape \(testStep) à \(String(format: "%.1f", ProcessInfo.processInfo.systemUptime - testStarted)) s")
+        let sample = FileManager.default.temporaryDirectory.appendingPathComponent("lucarne-essai.txt")
+        switch testStep {
+        case 1:
+            model.coverStyle = .turntable; model.spectrumStyle = .bars
+            model.showMusic = true; model.musicWings = true; model.showFiles = true
+            model.showLevels = true; model.showCover = true; model.followSound = true
+            model.quietInFullScreen = true
+            model.announceTracks = false       // essayée à part, plus loin
+            model.onlineCover = false          // pas de réseau pour le faux morceau
+            model.meter.volume = { 0.8 }       // quel que soit le volume du Mac d'essai
+            trySound()
+            tryStore()
+            model.clearShelf()
+            let screen = model.geometry
+            let kind = screen.real ? "réelle" : "simulée"
+            print("SONDE écran \(Int(screen.screen.width))×\(Int(screen.screen.height))")
+            print("SONDE encoche \(Int(screen.notch.width))×\(Int(screen.notch.height)) \(kind)")
+            print("SONDE batterie : \(BatteryWatcher.read().map { "\($0.percent) %" } ?? "aucune")")
+            let symbols = ["menubar.rectangle", "gearshape.fill", "gearshape", "music.note", "backward.fill",
+                           "play.fill", "pause.fill", "forward.fill", "lock.shield", "bolt.fill",
+                           "battery.100", "battery.75", "battery.50", "battery.25", "tray.and.arrow.down",
+                           "square.and.arrow.up", "trash", "doc.fill", "xmark.circle.fill", "camera.fill",
+                           "calendar", "speaker.slash.fill", "speaker.wave.1.fill", "speaker.wave.2.fill",
+                           "speaker.wave.3.fill", "sun.max.fill", "keyboard", "goforward", "gobackward",
+                           "arrow.clockwise", "doc.text"]
+            let missing = symbols.filter { NSImage(systemSymbolName: $0, accessibilityDescription: nil) == nil }
+            check("symboles", missing.isEmpty, missing.joined(separator: ", "))
+            if let main = NSScreen.screens.first, let id = FullScreenWatcher.displayID(main) {
+                check("bureaux lus par macOS", FullScreenWatcher.currentSpaceIsFullScreen(id) != nil)
+                check("le bureau d'essai n'est pas en plein écran", !FullScreenWatcher.isFullScreen(main))
+            }
+            check("fenêtre posée", notch.isVisible)
+            checkShape("encoche fermée", .closed)
+            print("SONDE info sous la marge : \(under(10, 10)) ; sous la forme : \(under(notch.frame.width / 2, notch.frame.height - 6))")
+            // Une faute dans un ordre à Musique ne se verrait qu'au clic : on les compile tous.
+            var orders = [Player.music.positionScript, Player.music.script(Player.music.seekOrder(42.4))]
+            for key in [MediaKey.playPause, .next, .previous] {
+                orders.append(Player.music.script(Player.music.order(key)))
+            }
+            var problem: NSDictionary?
+            let readable = orders.allSatisfy { NSAppleScript(source: $0)?.compileAndReturnError(&problem) == true }
+            check("ordres à Musique compilables", readable, "\(problem?[NSAppleScript.errorMessage] ?? "")")
+            model.setOpen(true)
+        case 2:
+            checkShape("encoche ouverte", .open)
+            try? "essai".write(to: sample, atomically: true, encoding: .utf8)
+            model.add([sample, sample])
+            check("fichier posé une seule fois", model.shelf.count == 1
+                  && model.shelf.first?.lastPathComponent == "lucarne-essai.txt")
+            let invented = NowPlaying(title: "Morceau d'essai", artist: "Lucarne", album: "Essais",
+                                      playing: true, source: "Musique")
+            let cover = ArtworkLoader.Found(testCover())
+            check("pochette d'essai lisible", cover != nil)
+            if let cover = cover { model.rememberCover(cover, for: invented) }
+            post(NowPlaying.musicNotice, ["Player State": "Playing", "Name": "Morceau d'essai",
+                                          "Artist": "Lucarne", "Album": "Essais"])
+        case 3:
+            check("titre reçu", model.track?.title == "Morceau d'essai", model.track?.title ?? "rien")
+            tapSound()
+        case 4:
+            check("pochette affichée avec le morceau", model.cover != nil)
+            check("couleur tirée de la pochette", model.tint.r > model.tint.b, "\(model.tint)")
+            check("barres en mouvement", (model.meter.bars.max() ?? 0) > 0.05, "\(model.meter.bars)")
+            snapshot(notch.content, "1-ouverte")
+            // Le bouton « Vider », repéré dans la forme ouverte (la fenêtre a une marge autour).
+            let shape = model.geometry.openedSize
+            click(CGPoint(x: (notch.frame.width - shape.width) / 2 + 395,
+                          y: notch.frame.height - shape.height + 36))
+        case 5:
+            check("le bouton « Vider » répond au clic", model.shelf.isEmpty, "(\(model.shelf.count) fichier)")
+            model.setOpen(false)
+        case 6:
+            endSound()
+            checkShape("encoche avec musique", .activity)
+            check("musique à côté de l'encoche", model.activity == .music)
+            snapshot(notch.content, "2-musique")
+            model.fullScreen = true
+            check("en plein écran, plus de musique à côté de l'encoche",
+                  model.activity == nil && model.state == .closed)
+            model.showLevel(LevelNotice(kind: .volume, value: 0.7))
+            check("en plein écran, pas d'affichage du volume", model.activity == nil)
+            model.fullScreen = false
+            post(LevelNotice.name, ["kind": "keyboard", "value": 0.4])
+        case 7:
+            check("liaison Rebord", model.activity == .level(LevelNotice(kind: .keyboard, value: 0.4)))
+            snapshot(notch.content, "3-reglage")
+        case 8, 9:
+            break  // le réglage s'efface au bout de 1,6 s
+        case 10:
+            check("retour à la musique", model.activity == .music)
+            post(NowPlaying.musicNotice, ["Player State": "Stopped"])
+        case 11:
+            check("lecture arrêtée", model.activity == nil && model.track == nil)
+            check("barres à plat et pochette retirée",
+                  model.meter.bars.allSatisfy { $0 == 0 } && model.cover == nil)
+            _ = applicationShouldHandleReopen(NSApp, hasVisibleWindows: false)  // comme un clic dans le Dock
+        case 12:
+            checkShape("encoche refermée", .closed)
+            let size = window?.frame.size ?? .zero
+            check("réglages affichés", window?.isVisible == true, "(\(Int(size.width))×\(Int(size.height)))")
+            if let window = window, let visible = window.screen?.visibleFrame {
+                check("réglages entiers à l'écran", visible.contains(window.frame),
+                      "(\(window.frame) dans \(visible))")
+            }
+            check("icône dans le Dock", NSApp.activationPolicy() == .regular)
+            snapshot(window?.contentView, "4-reglages")
+            window?.performClose(nil)
+            model.showDock = false
+        case 13:
+            check("sans icône dans le Dock", NSApp.activationPolicy() == .accessory)
+            check("réglages fermés", window?.isVisible == false)
+            model.showDock = true
+            // La souris tout en haut de l'écran, sur l'encoche : le cas le plus courant.
+            CGWarpMouseCursorPosition(CGPoint(x: model.geometry.screen.midX, y: 0))
+        case 14:
+            let mouse = NSEvent.mouseLocation
+            print("SONDE souris à \(Int(mouse.x)), \(Int(mouse.y)) ; ouverte d'elle-même : \(model.isOpen)")
+            notch.followsPointer = true
+            if !model.isOpen { notch.hover() }
+        case 15:
+            check("s'ouvre quand la souris est sur l'encoche", model.isOpen && model.state == .open)
+            CGWarpMouseCursorPosition(CGPoint(x: model.geometry.screen.midX, y: model.geometry.screen.height / 2))
+        case 16:
+            break  // le temps de constater que la souris est partie
+        case 17:
+            check("se referme quand la souris s'éloigne", !model.isOpen && model.state == .closed)
+            checkShape("encoche refermée après le survol", .closed)
+            notch.followsPointer = false
+        // Les styles de pochette et de spectre, pour les regarder depuis GitHub.
+        case 18:
+            model.add([sample])
+            let cover = ArtworkLoader.Found(testCover())
+            let invented = NowPlaying(title: "Morceau d'essai", artist: "Lucarne", album: "Essais",
+                                      playing: true, source: "Musique")
+            if let cover = cover { model.rememberCover(cover, for: invented) }
+            post(NowPlaying.musicNotice, ["Player State": "Playing", "Name": "Morceau d'essai",
+                                          "Artist": "Lucarne", "Album": "Essais"])
+            model.coverStyle = .turntable
+            model.spectrumStyle = .wave
+            model.setOpen(true)
+        case 19: break
+        case 20:
+            check("le disque tourne pendant la lecture", model.discTurning)
+            snapshot(notch.content, "5-platine-onde")
+            model.coverStyle = .vinyl
+            model.spectrumStyle = .pulse
+        case 21: break
+        case 22:
+            snapshot(notch.content, "6-vinyle-pulsation")
+            model.coverStyle = .square
+            model.spectrumStyle = .dots
+        case 23: break
+        case 24:
+            snapshot(notch.content, "7-pochette-points")
+            model.coverStyle = .turntable
+            model.spectrumStyle = .bars
+            post(NowPlaying.musicNotice, ["Player State": "Paused", "Name": "Morceau d'essai",
+                                          "Artist": "Lucarne", "Album": "Essais"])
+        case 25, 26, 27, 28: break  // le disque s'arrête de lui-même
+        case 29:
+            check("le disque s'arrête en pause", !model.discTurning && !model.platter.spinning)
+            snapshot(notch.content, "8-pause")
+            post(NowPlaying.musicNotice, ["Player State": "Playing", "Name": "Morceau d'essai",
+                                          "Artist": "Lucarne", "Album": "Essais"])
+            model.setOpen(false)
+        case 30: break
+        case 31:
+            snapshot(notch.content, "9-ailes-platine")
+            post(NowPlaying.musicNotice, ["Player State": "Stopped"])
+        // La vidéo annoncée par Rebord, le titre qui descend et la barre d'avancement.
+        case 32:
+            post(VideoNotice.name, ["jumps": 3, "current": 65.0, "duration": 600.0])
+        case 33:
+            check("vidéo de Rebord dans l'encoche",
+                  model.activity == .video(VideoNotice(jumps: 3, current: 65, duration: 600)),
+                  "\(String(describing: model.activity))")
+            check("position dans la bande", model.banner == .video(current: 65, duration: 600))
+            checkShape("encoche avec la bande", .activity)
+            snapshot(notch.content, "10-video")
+        case 34, 35: break  // la vidéo s'efface au bout de 1,6 s
+        case 36:
+            check("la vidéo s'efface", model.activity == nil && model.banner == nil)
+            checkShape("bande repliée", .closed)
+            model.announceTracks = true
+            let fresh = NowPlaying(title: "Un nouveau morceau", artist: "Lucarne", album: "Essais",
+                                   playing: true, source: "Musique")
+            if let cover = ArtworkLoader.Found(testCover()) { model.rememberCover(cover, for: fresh) }
+            post(NowPlaying.musicNotice, ["Player State": "Playing", "Name": "Un nouveau morceau",
+                                          "Artist": "Lucarne", "Album": "Essais"])
+        case 37:
+            check("titre annoncé sous l'encoche",
+                  model.banner == .song(title: "Un nouveau morceau", artist: "Lucarne"),
+                  "\(String(describing: model.banner))")
+            snapshot(notch.content, "11-titre")
+        case 38, 39, 40, 41: break  // l'annonce dure 2,8 s
+        case 42:
+            check("le titre se replie", model.banner == nil && model.activity == .music)
+            model.setOpen(true)
+            model.showPlayback(Playback(position: 42, duration: 215,
+                                        read: Date().timeIntervalSinceReferenceDate, playing: true))
+        case 43: break
+        case 44:
+            snapshot(notch.content, "12-avancement")
+            check("encoche ouverte : Rebord garde sa bulle", !UserDefaults.standard.bool(forKey: "showsRebord"))
+            model.setOpen(false)
+        case 45:
+            check("encoche fermée : Rebord peut s'y afficher", UserDefaults.standard.bool(forKey: "showsRebord"))
+            model.fullScreen = true
+            check("en plein écran : Rebord garde sa bulle", !UserDefaults.standard.bool(forKey: "showsRebord"))
+            model.fullScreen = false
+            post(NowPlaying.musicNotice, ["Player State": "Stopped"])
+        // La batterie : les Mac d'essai n'en ont pas, on fait semblant qu'elle change.
+        case 46: break  // le temps que la musique se replie
+        case 47:
+            model.showBattery = true
+            model.rehearseBattery(from: 21, to: 20)
+        case 48: break
+        case 49:
+            check("alerte à 20 %",
+                  model.activity == .charge(BatteryState(percent: 20, charging: false, plugged: false)),
+                  "\(String(describing: model.activity))")
+            snapshot(notch.content, "13-batterie-20")
+            photograph("17-ecran-20")
+            model.rehearseBattery(from: 11, to: 10)
+        case 50: break
+        case 51:
+            check("alerte à 10 %",
+                  model.activity == .charge(BatteryState(percent: 10, charging: false, plugged: false)),
+                  "\(String(describing: model.activity))")
+            snapshot(notch.content, "14-batterie-10")
+            photograph("18-ecran-10")
+            model.rehearseBattery(from: 64, to: 64, plugged: true)
+        case 52: break
+        case 53:
+            check("chargeur branché",
+                  model.activity == .charge(BatteryState(percent: 64, charging: true, plugged: true)),
+                  "\(String(describing: model.activity))")
+            snapshot(notch.content, "15-chargeur")
+            photograph("19-ecran-chargeur")
+            model.rehearseBattery(from: 64, to: 64, wasPlugged: true)
+        case 54: break
+        case 55:
+            check("chargeur débranché",
+                  model.activity == .charge(BatteryState(percent: 64, charging: false, plugged: false)),
+                  "\(String(describing: model.activity))")
+            photograph("20-ecran-debranche")
+            model.setOpen(true)
+        case 56: break
+        case 57:
+            snapshot(notch.content, "16-panneau-batterie")
+            model.setOpen(false)
+        // Les cartes se partagent le panneau, selon celles qu'on garde.
+        case 58:
+            model.clearShelf()
+            model.add([sample] + extraSamples())
+            model.coverStyle = .turntable; model.spectrumStyle = .bars
+            if let cover = ArtworkLoader.Found(testCover()) { model.rememberCover(cover, for: longSong) }
+            post(NowPlaying.musicNotice, ["Player State": "Playing", "Name": longSong.title,
+                                          "Artist": longSong.artist, "Album": longSong.album])
+            model.showFiles = false; model.showAgenda = false; model.showMirror = false
+            model.setOpen(true)
+        case 59:
+            model.showPlayback(Playback(position: 42, duration: 215,
+                                        read: Date().timeIntervalSinceReferenceDate, playing: true))
+        case 60: break
+        case 61:
+            snapshot(notch.content, "21-musique-seule", scale: 2)
+            // Une vraie photo : le dessin hors écran ne floute pas la lumière de la pochette.
+            photograph("31-ecran-musique-seule", size: model.geometry.openedSize)
+            model.showAgenda = true; model.showMirror = true
+            model.rehearseAgenda(sampleEvents())
+        case 62: break
+        case 63:
+            snapshot(notch.content, "22-musique-agenda", scale: 2)
+            model.mirrorOn = true
+        case 64: break
+        case 65:
+            snapshot(notch.content, "23-musique-miroir-ouvert", scale: 2)
+            model.mirrorOn = false
+            model.showMusic = false
+        case 66: break
+        case 67:
+            snapshot(notch.content, "24-agenda-miroir", scale: 2)
+            model.showMirror = false
+        case 68: break
+        case 69:
+            snapshot(notch.content, "25-agenda-seul", scale: 2)
+            model.showAgenda = false; model.showFiles = true
+        case 70: break
+        case 71:
+            snapshot(notch.content, "26-fichiers-seuls", scale: 2)
+            model.showAgenda = true; model.rehearseAgenda(sampleEvents())
+        case 72: break
+        case 73:
+            snapshot(notch.content, "27-fichiers-agenda", scale: 2)
+            model.showFiles = false; model.showAgenda = false; model.showMirror = true
+        case 74: break
+        case 75:
+            snapshot(notch.content, "28-miroir-seul", scale: 2)
+            model.showMirror = false
+        case 76: break
+        case 77:
+            snapshot(notch.content, "29-rien", scale: 2)
+            model.showMusic = true; model.showFiles = true
+        case 78: break
+        case 79:
+            snapshot(notch.content, "30-musique-fichiers", scale: 2)
+            model.showAgenda = true; model.showMirror = true
+            model.rehearseAgenda(nil)
+            model.setOpen(false)
+            post(NowPlaying.musicNotice, ["Player State": "Stopped"])
+        // Le grand lecteur quand rien ne joue.
+        case 80: break
+        case 81:
+            model.showFiles = false; model.showAgenda = false; model.showMirror = false
+            model.setOpen(true)
+        case 82: break
+        case 83:
+            snapshot(notch.content, "32-musique-seule-a-l-arret", scale: 2)
+            model.showFiles = true; model.showAgenda = true; model.showMirror = true
+            model.setOpen(false)
+        default:
+            model.clearShelf()
+            try? FileManager.default.removeItem(at: sample)
+            print("SONDE fin, \(failures) échec(s)")
+            if failures > 0 { exit(1) }
+            NSApp.terminate(nil)
+            return
+        }
+        perform(#selector(selfTest), with: nil, afterDelay: 0.7)
+    }
+}
+
+/// Essai : quand le fil principal ne répond plus, dit où il attend.
+/// Hors de la classe, pour tourner sur son propre fil.
+private func watchMainThread() {
+    let file = FileManager.default.temporaryDirectory.appendingPathComponent("lucarne-blocage.txt")
+    Thread.detachNewThread {
+        var reports = 0
+        while reports < 3 {
+            Thread.sleep(forTimeInterval: 0.25)
+            let answered = DispatchSemaphore(value: 0)
+            let asked = ProcessInfo.processInfo.systemUptime
+            DispatchQueue.main.async { answered.signal() }
+            if answered.wait(timeout: .now() + 1.5) == .success { continue }
+            reports += 1
+            let tool = Process()
+            tool.executableURL = URL(fileURLWithPath: "/usr/bin/sample")
+            tool.arguments = [String(getpid()), "1", "-file", file.path]
+            tool.standardOutput = FileHandle.nullDevice
+            tool.standardError = FileHandle.nullDevice
+            if (try? tool.run()) != nil { tool.waitUntilExit() }
+            let lines = ((try? String(contentsOf: file, encoding: .utf8)) ?? "").components(separatedBy: "\n")
+            if let from = lines.firstIndex(where: { $0.contains("com.apple.main-thread") }) {
+                for (offset, line) in lines[from...].prefix(45).enumerated() {
+                    if offset > 0 && line.contains("Thread_") { break }
+                    print("SONDE info pile \(line.prefix(150))")
+                }
+            }
+            answered.wait()
+            let waited = ProcessInfo.processInfo.systemUptime - asked
+            print("SONDE info blocage : le fil principal n'a pas répondu pendant \(String(format: "%.1f", waited)) s")
+        }
+    }
+}

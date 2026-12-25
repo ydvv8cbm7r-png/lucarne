@@ -1,0 +1,429 @@
+import CoreGraphics
+import Foundation
+
+/// Place de l'encoche sur un écran, et taille de la fenêtre selon son état.
+struct NotchGeometry: Equatable {
+    /// Écran entier, en coordonnées globales (origine en bas à gauche).
+    let screen: CGRect
+    /// Taille de l'encoche, réelle ou simulée.
+    let notch: CGSize
+    /// Vrai si l'écran a une vraie encoche.
+    let real: Bool
+
+    static let virtualWidth: CGFloat = 190
+    static let wing: CGFloat = 46                            // débord d'une activité, de chaque côté
+    static let bannerHeight: CGFloat = 26                    // la bande qui descend sous l'encoche
+    static let openArea = CGSize(width: 600, height: 176)    // panneau ouvert, sous l'encoche
+    static let shadowRoom = CGSize(width: 48, height: 32)    // marge du panneau ouvert, pour son ombre
+    static let peek = CGSize(width: 8, height: 3)            // l'encoche grossit sous la souris
+
+    static func make(screen: CGRect, safeTop: CGFloat, leftArea: CGFloat?, rightArea: CGFloat?,
+                     menuBar: CGFloat) -> NotchGeometry {
+        if safeTop > 0, let left = leftArea, let right = rightArea, screen.width > left + right {
+            let size = CGSize(width: screen.width - left - right, height: safeTop)
+            return NotchGeometry(screen: screen, notch: size, real: true)
+        }
+        let size = CGSize(width: virtualWidth, height: max(24, menuBar))
+        return NotchGeometry(screen: screen, notch: size, real: false)
+    }
+
+    /// Cadre d'une fenêtre de cette taille, collée en haut au centre de l'écran.
+    func frame(_ size: CGSize) -> CGRect {
+        CGRect(x: (screen.midX - size.width / 2).rounded(), y: screen.maxY - size.height,
+               width: size.width, height: size.height)
+    }
+
+    var closedSize: CGSize { notch }
+    var activitySize: CGSize { CGSize(width: notch.width + 2 * Self.wing, height: notch.height) }
+    var openedSize: CGSize {
+        CGSize(width: max(Self.openArea.width, notch.width + 2 * Self.wing),
+               height: notch.height + Self.openArea.height)
+    }
+}
+
+/// Les trois formes de l'encoche.
+enum NotchState: Equatable { case closed, activity, open }
+
+extension NotchGeometry {
+    /// `banner` : la bande est descendue sous l'encoche fermée.
+    func size(for state: NotchState, banner: Bool = false) -> CGSize {
+        switch state {
+        case .closed: return closedSize
+        case .activity:
+            guard banner else { return activitySize }
+            return CGSize(width: activitySize.width, height: activitySize.height + Self.bannerHeight)
+        case .open: return openedSize
+        }
+    }
+
+    /// La fenêtre garde toujours cette taille : la redimensionner pendant une animation la
+    /// faisait sauter. Elle a la place du panneau ouvert, de son élan et de son ombre ;
+    /// sa partie transparente laisse passer les clics.
+    var windowSize: CGSize {
+        CGSize(width: openedSize.width + Self.shadowRoom.width, height: openedSize.height + Self.shadowRoom.height)
+    }
+
+    /// Place de la forme dans la fenêtre (origine en bas à gauche) : la zone qui réagit à la souris.
+    func hotRect(for state: NotchState, banner: Bool = false) -> CGRect {
+        let shape = size(for: state, banner: banner)
+        return CGRect(x: (windowSize.width - shape.width) / 2, y: windowSize.height - shape.height,
+                      width: shape.width, height: shape.height + 2)
+    }
+}
+
+struct BatteryState: Equatable {
+    var percent: Int
+    var charging: Bool
+    var plugged: Bool
+}
+
+/// Ce qui s'affiche de chaque côté de l'encoche fermée.
+enum Activity: Equatable {
+    case level(LevelNotice)
+    case video(VideoNotice)
+    case charge(BatteryState)
+    case music
+}
+
+/// La bande qui descend sous l'encoche fermée, le temps de dire quelque chose.
+enum Banner: Equatable {
+    case song(title: String, artist: String)
+    case video(current: Double, duration: Double)
+}
+
+enum NotchRules {
+    /// Du plus urgent au moins urgent : un réglage ou la vidéo, le chargeur, la musique.
+    static func activity(level: LevelNotice?, video: VideoNotice? = nil, charge: BatteryState?,
+                         musicPlaying: Bool, hushed: Bool = false) -> Activity? {
+        // En plein écran, rien ne dépasse de l'encoche.
+        if hushed { return nil }
+        if let level = level { return .level(level) }
+        if let video = video { return .video(video) }
+        if let charge = charge { return .charge(charge) }
+        return musicPlaying ? .music : nil
+    }
+
+    /// La bande accompagne ce qui est à côté de l'encoche : la position dans la vidéo,
+    /// ou le titre qui vient de changer.
+    static func banner(for activity: Activity?, song: NowPlaying?) -> Banner? {
+        switch activity {
+        case .video(let video)?:
+            guard let current = video.current, let duration = video.duration, duration > 1 else { return nil }
+            return .video(current: current, duration: duration)
+        case .music?:
+            return song.map { .song(title: $0.title, artist: $0.artist) }
+        default:
+            return nil
+        }
+    }
+
+    /// La batterie vient de passer sous un seuil d'alerte (chargeur débranché).
+    static func lowCrossed(from old: BatteryState?, to new: BatteryState) -> Bool {
+        guard let old = old, !new.plugged else { return false }
+        return [20, 10].contains { old.percent > $0 && new.percent <= $0 }
+    }
+
+    static func state(open: Bool, activity: Activity?) -> NotchState {
+        if open { return .open }
+        return activity == nil ? .closed : .activity
+    }
+
+    /// Le chargeur vient d'être branché ou débranché (pas à la première lecture).
+    static func plugChanged(from old: BatteryState?, to new: BatteryState) -> Bool {
+        guard let old = old else { return false }
+        return old.plugged != new.plugged
+    }
+}
+
+/// Plein écran : ce que macOS dit des bureaux, et des fenêtres qui couvrent tout.
+enum FullScreenRule {
+    /// Type d'un bureau réservé à une app en plein écran (ou à deux, côte à côte).
+    static let fullScreenSpace = 4
+
+    /// nil quand la liste ne permet pas de savoir.
+    static func spaceIsFullScreen(_ displays: [[String: Any]], display: String?) -> Bool? {
+        let named = { (name: String?) in
+            displays.first { ($0["Display Identifier"] as? String) == name && name != nil }
+        }
+        // « Main » : réglage « les écrans ont des bureaux distincts » désactivé.
+        let mine = named(display) ?? named("Main") ?? (displays.count == 1 ? displays.first : nil)
+        guard let current = mine?["Current Space"] as? [String: Any],
+              let type = current["type"] as? Int else { return nil }
+        return type == fullScreenSpace
+    }
+
+    /// La fenêtre couvre tout l'écran, bande de l'encoche comprise : un plein écran
+    /// « maison » (certains lecteurs, jeux). Une fenêtre agrandie reste sous la barre des menus.
+    static func covers(_ window: CGRect, screen: CGRect) -> Bool {
+        window.minX <= screen.minX + 1 && window.minY <= screen.minY + 1
+            && window.maxX >= screen.maxX - 1 && window.maxY >= screen.maxY - 1
+    }
+}
+
+/// Un nombre d'une annonce, qu'il arrive en entier, à virgule ou en texte.
+private func plainNumber(_ value: Any?) -> Double? {
+    let found: Double?
+    switch value {
+    case let exact as Double: found = exact
+    case let whole as Int: found = Double(whole)
+    case let text as String: found = Double(text)
+    default: found = nil
+    }
+    guard let number = found, number.isFinite else { return nil }
+    return number
+}
+
+/// Ce que Musique ou Spotify annoncent quand la lecture change.
+struct NowPlaying: Equatable {
+    var title: String
+    var artist: String
+    var album: String = ""
+    var playing: Bool
+    var source: String
+    /// Durée en secondes, quand l'annonce la donne (Musique et Spotify comptent en millisecondes).
+    var length: Double? = nil
+
+    static let musicNotice = Notification.Name("com.apple.Music.playerInfo")
+    static let spotifyNotice = Notification.Name("com.spotify.client.PlaybackStateChanged")
+
+    /// nil quand la lecture est arrêtée ou que l'annonce est illisible.
+    static func parse(_ info: [AnyHashable: Any], source: String) -> NowPlaying? {
+        guard let state = info["Player State"] as? String, state != "Stopped",
+              let title = info["Name"] as? String else { return nil }
+        let milliseconds = plainNumber(info["Total Time"]) ?? plainNumber(info["Duration"])
+        return NowPlaying(title: title, artist: info["Artist"] as? String ?? "",
+                          album: info["Album"] as? String ?? "",
+                          playing: state == "Playing", source: source,
+                          length: milliseconds.flatMap { $0 > 0 ? $0 / 1000 : nil })
+    }
+
+    /// Avec deux lecteurs ouverts : celui qui joue l'emporte, et un lecteur
+    /// à l'arrêt n'efface pas le morceau de l'autre.
+    static func merge(current: NowPlaying?, new: NowPlaying?, source: String) -> NowPlaying? {
+        guard let new = new else { return current?.source == source ? nil : current }
+        if new.playing || current == nil || current?.source == source { return new }
+        return current
+    }
+}
+
+/// Réglage annoncé par une autre app : c'est la prise prévue pour Rebord.
+struct LevelNotice: Equatable {
+    enum Kind: String { case volume, brightness, keyboard }
+    let kind: Kind
+    let value: Double
+
+    static let name = Notification.Name("local.rebord.level")
+
+    static func parse(_ info: [AnyHashable: Any]?) -> LevelNotice? {
+        guard let info = info, let raw = info["kind"] as? String, let kind = Kind(rawValue: raw),
+              let value = (info["value"] as? Double) ?? (info["value"] as? String).flatMap({ Double($0) }),
+              value.isFinite else { return nil }
+        return LevelNotice(kind: kind, value: min(1, max(0, value)))
+    }
+
+    /// Symbole système (SF Symbols) du réglage.
+    var symbol: String {
+        switch kind {
+        case .volume:
+            if value <= 0 { return "speaker.slash.fill" }
+            if value < 0.34 { return "speaker.wave.1.fill" }
+            if value < 0.67 { return "speaker.wave.2.fill" }
+            return "speaker.wave.3.fill"
+        case .brightness: return "sun.max.fill"
+        case .keyboard: return "keyboard"
+        }
+    }
+}
+
+/// Avance ou recul dans une vidéo, annoncé par Rebord.
+struct VideoNotice: Equatable {
+    let jumps: Int          // négatif : recul
+    let current: Double?    // en secondes, quand Rebord a pu lire la barre de lecture
+    let duration: Double?
+
+    static let name = Notification.Name("local.rebord.video")
+
+    static func parse(_ info: [AnyHashable: Any]?) -> VideoNotice? {
+        guard let info = info, let jumps = plainNumber(info["jumps"]), abs(jumps) >= 1, abs(jumps) < 10_000
+        else { return nil }
+        let current = plainNumber(info["current"]), duration = plainNumber(info["duration"])
+        let known = current != nil && (duration ?? 0) > 1
+        return VideoNotice(jumps: Int(jumps), current: known ? min(duration!, max(0, current!)) : nil,
+                           duration: known ? duration : nil)
+    }
+
+    var forward: Bool { jumps > 0 }
+    var symbol: String { forward ? "goforward" : "gobackward" }
+    /// « +15 s » quand la position est connue (YouTube : 5 s par saut), sinon le nombre de sauts.
+    var amount: String {
+        let sign = forward ? "+" : "−"
+        return current == nil ? "\(sign)\(abs(jumps))" : "\(sign)\(abs(jumps) * 5) s"
+    }
+}
+
+/// Où en est le morceau : la position lue une fois, puis avancée avec le temps.
+struct Playback: Equatable {
+    var position: Double
+    var duration: Double
+    var read: Double        // instant de la lecture de la position
+    var playing: Bool
+
+    func position(at time: Double) -> Double {
+        min(duration, max(0, position + (playing ? max(0, time - read) : 0)))
+    }
+
+    /// Même position, à un autre instant : pour geler à la pause ou repartir.
+    func moved(to time: Double, playing now: Bool) -> Playback {
+        Playback(position: position(at: time), duration: duration, read: time, playing: now)
+    }
+}
+
+/// « 1:05 » ou « 1:02:03 ».
+func playClock(_ seconds: Double) -> String {
+    let total = Int(max(0, seconds.isFinite ? seconds : 0))
+    let hours = total / 3600, minutes = total / 60 % 60, rest = total % 60
+    let tail = String(format: "%02d", rest)
+    return hours > 0 ? "\(hours):\(String(format: "%02d", minutes)):\(tail)" : "\(minutes):\(tail)"
+}
+
+/// Les fichiers posés dans l'encoche (leurs emplacements, pas des copies).
+enum Shelf {
+    static let limit = 12
+
+    /// Ajoute en tête, sans doublon (comparaison sur le chemin).
+    static func adding(_ new: [URL], to current: [URL]) -> [URL] {
+        var seen = Set<String>()
+        var result: [URL] = []
+        for url in new + current where seen.insert(url.standardizedFileURL.path).inserted {
+            result.append(url)
+        }
+        return Array(result.prefix(limit))
+    }
+}
+
+/// Les façons de montrer la pochette.
+enum CoverStyle: String, CaseIterable, Identifiable {
+    case turntable, vinyl, square
+
+    var id: String { rawValue }
+    var name: String {
+        switch self {
+        case .turntable: return "Tourne-disque"
+        case .vinyl: return "Vinyle"
+        case .square: return "Pochette"
+        }
+    }
+    /// Le style d'après, pour changer d'un clic.
+    var next: CoverStyle { Self.allCases[(Self.allCases.firstIndex(of: self)! + 1) % Self.allCases.count] }
+}
+
+/// Les façons de dessiner le spectre du son.
+enum SpectrumStyle: String, CaseIterable, Identifiable {
+    case bars, pulse, wave, dots
+
+    var id: String { rawValue }
+    var name: String {
+        switch self {
+        case .bars: return "Barres"
+        case .pulse: return "Pulsation"
+        case .wave: return "Onde"
+        case .dots: return "Points"
+        }
+    }
+    var next: SpectrumStyle { Self.allCases[(Self.allCases.firstIndex(of: self)! + 1) % Self.allCases.count] }
+}
+
+/// La rotation du disque : 33 tours, avec l'élan d'une vraie platine au départ et à l'arrêt.
+struct Platter: Equatable {
+    static let speed = 200.0       // degrés par seconde : 33 tours un tiers par minute
+    static let inertia = 0.4       // constante de temps de l'élan, en secondes
+
+    private(set) var spinning = false
+    private var changed = 0.0      // instant du dernier départ ou arrêt
+    private var startAngle = 0.0   // angle à cet instant
+    private var startSpeed = 0.0   // vitesse à cet instant
+
+    private var goal: Double { spinning ? Self.speed : 0 }
+
+    func speed(at time: Double) -> Double {
+        goal + (startSpeed - goal) * exp(-max(0, time - changed) / Self.inertia)
+    }
+
+    func angle(at time: Double) -> Double {
+        let elapsed = max(0, time - changed)
+        return startAngle + goal * elapsed
+            + (startSpeed - goal) * Self.inertia * (1 - exp(-elapsed / Self.inertia))
+    }
+
+    mutating func set(spinning on: Bool, at time: Double) {
+        guard on != spinning else { return }
+        startAngle = angle(at: time).truncatingRemainder(dividingBy: 360)
+        startSpeed = speed(at: time)
+        changed = time
+        spinning = on
+    }
+}
+
+/// Ce que dit le journal du script de mise à jour (`maj.sh`).
+enum UpdateLog {
+    enum Step: Equatable { case working(String), upToDate, failed(String) }
+
+    static func read(_ text: String) -> Step? {
+        var step: Step?
+        for line in text.split(separator: "\n") {
+            if line.hasPrefix("ETAPE ") { step = .working(String(line.dropFirst(6))) }
+            else if line == "AJOUR" { step = .upToDate }
+            else if line.hasPrefix("ECHEC ") { return .failed(String(line.dropFirst(6))) }
+        }
+        return step
+    }
+}
+
+// MARK: La place des cartes
+
+/// Les cartes du panneau ouvert se partagent toute sa largeur, selon celles qu'on garde.
+/// Une largeur nulle : pas de carte.
+struct PanelLayout: Equatable {
+    var music: CGFloat = 0
+    var middle: CGFloat = 0     // les fichiers, ou le miroir quand il est ouvert
+    var side: CGFloat = 0       // l'agenda et le bouton du miroir
+
+    static let gap: CGFloat = 10
+    static let compactMusic: CGFloat = 216
+    static let narrowSide: CGFloat = 132
+
+    var isEmpty: Bool { music == 0 && middle == 0 && side == 0 }
+
+    static func make(width: CGFloat, music: Bool, middle: Bool, agenda: Bool, mirror: Bool) -> PanelLayout {
+        var plan = PanelLayout()
+        if agenda || mirror {
+            if !music && !middle {
+                plan.side = width                           // tout est pour elle
+            } else {
+                // Sans musique, l'agenda récupère la place qu'elle prenait.
+                plan.side = !music && agenda ? compactMusic : narrowSide
+            }
+        }
+        let rest = max(0, width - (plan.side > 0 ? plan.side + gap : 0))
+        if music { plan.music = middle ? compactMusic : rest }
+        if middle { plan.middle = music ? rest - plan.music - gap : rest }
+        return plan
+    }
+}
+
+/// Dans combien de temps commence un rendez-vous.
+enum AgendaText {
+    static func soon(start: Date, end: Date, now: Date, calendar: Calendar = .current) -> String {
+        if start <= now && now < end { return "En cours" }
+        let minutes = max(1, Int((start.timeIntervalSince(now) / 60).rounded(.up)))
+        if minutes < 60 { return "Dans \(minutes) min" }
+        if calendar.isDate(start, inSameDayAs: now) {
+            let rest = minutes % 60
+            let spare = rest == 0 ? "" : String(format: " %02d", rest)
+            return "Dans \(minutes / 60) h" + spare
+        }
+        if let tomorrow = calendar.date(byAdding: .day, value: 1, to: now),
+           calendar.isDate(start, inSameDayAs: tomorrow) { return "Demain" }
+        return "Après-demain"
+    }
+}

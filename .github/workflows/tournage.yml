@@ -1,19 +1,50 @@
-name: Tournage
+name: tournage
 on:
   push:
     branches: [pub-temporaire]
 permissions:
   contents: read
 jobs:
-  essai:
-    runs-on: ubuntu-latest
-    timeout-minutes: 3
+  filmer:
+    runs-on: macos-26-intel
+    timeout-minutes: 45
     steps:
-      - run: |
-          head -c 200000 /dev/urandom > essai.bin
-          sha256sum essai.bin
-      - uses: actions/upload-artifact@v4
-        with:
-          name: essai
-          path: essai.bin
-          retention-days: 1
+      - uses: actions/checkout@v4
+      - name: Outils
+        run: |
+          pip3 install --break-system-packages -q imageio-ffmpeg || pip3 install -q imageio-ffmpeg
+          python3 -c "import imageio_ffmpeg; print(imageio_ffmpeg.get_ffmpeg_exe())"
+      - name: Compiler
+        run: |
+          ./lucarne-film/build.sh
+          ./rebord-film/build.sh
+      - name: Filmer
+        timeout-minutes: 25
+        env:
+          TZ: Europe/Paris
+        run: |
+          export FILM_FFMPEG=$(python3 -c "import imageio_ffmpeg; print(imageio_ffmpeg.get_ffmpeg_exe())")
+          export FILM_ASSETS=$PWD/film
+          export FILM_OUT=$PWD/sortie
+          export FILM_FRAMES=$(cat film/choix.txt)
+          mkdir -p sortie
+          echo "Choix : $FILM_FRAMES"
+          time FILM_SCRIPT=$PWD/film/lucarne.json ./lucarne-film/build/Lucarne.app/Contents/MacOS/Lucarne
+          time FILM_SCRIPT=$PWD/film/rebord.json ./rebord-film/build/Rebord.app/Contents/MacOS/Rebord
+      - name: Envoyer dans le journal
+        if: always()
+        run: |
+          cd sortie
+          ffmpeg=$(python3 -c "import imageio_ffmpeg; print(imageio_ffmpeg.get_ffmpeg_exe())")
+          ls -l
+          for f in *.mp4 *.png; do
+            [ -f "$f" ] || continue
+            size=$(wc -c < "$f")
+            if [ "${f##*.}" = mp4 ] && [ "$size" -gt 22000000 ]; then
+              "$ffmpeg" -y -loglevel error -i "$f" -c:v libx264 -pix_fmt yuv444p -crf 20 "petit-$f" && mv "petit-$f" "$f"
+            fi
+            echo "SHA $f $(shasum -a 256 "$f" | cut -d' ' -f1) $(wc -c < "$f")"
+            echo "DEBUT-FICHIER $f"
+            base64 -i "$f" | fold -w 1000
+            echo "FIN-FICHIER $f"
+          done
