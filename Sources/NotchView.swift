@@ -530,6 +530,8 @@ struct MusicCard: View {
         }
         .animation(.easeOut(duration: 0.25), value: model.playback == nil)
         .card(tint: model.track == nil ? nil : model.tint)
+        // La lumière de la pochette ne déborde pas sur le noir du panneau.
+        .clipShape(RoundedRectangle(cornerRadius: 14, style: .continuous))
     }
 
     private var large: some View {
@@ -732,9 +734,9 @@ private struct BigCover: View {
         }
         // Ronde sous le vinyle, pour que la lumière suive la forme du disque.
         .clipShape(RoundedRectangle(cornerRadius: model.coverStyle == .vinyl ? 31 * grown : 12 * grown))
-        .blur(radius: 15 * grown)
+        .blur(radius: 7 + 8 * grown)
         .saturation(1.4)
-        .offset(y: 7 * grown)
+        .offset(y: 3 + 4 * grown)
         .animation(.easeInOut(duration: 0.6), value: model.cover.map { ObjectIdentifier($0) })
     }
 }
@@ -757,7 +759,7 @@ struct FilesCard: View {
             } else {
                 // Une zone de défilement suit mal les animations : seulement quand ça déborde.
                 ViewThatFits(in: .horizontal) {
-                    tiles.frame(maxWidth: .infinity, alignment: .leading)
+                    tiles.frame(maxWidth: .infinity, alignment: roomy ? .center : .leading)
                     ScrollView(.horizontal, showsIndicators: false) { tiles }
                 }
                 .frame(maxHeight: .infinity)
@@ -799,7 +801,8 @@ struct FilesCard: View {
             }
             .frame(width: roomy ? 64 : 46, height: roomy ? 64 : 46)
             Text(file.lastPathComponent)
-                .font(.system(size: roomy ? 10 : 9)).lineLimit(1).truncationMode(.middle)
+                .font(.system(size: roomy ? 10 : 9)).lineLimit(roomy ? 2 : 1).truncationMode(.middle)
+                .multilineTextAlignment(.center)
                 .frame(width: roomy ? 80 : 58)
         }
         .overlay(alignment: .topTrailing) {
@@ -921,7 +924,7 @@ struct AgendaCard: View {
     private var narrow: some View {
         VStack(alignment: .leading, spacing: 3) {
             if let event = model.events.first {
-                Text(event.start, format: .dateTime.weekday(.abbreviated).hour().minute())
+                Text(event.start, format: startFormat(event.start))
                     .font(.system(size: 11, weight: .bold)).foregroundStyle(agendaRed)
                 Text(event.title).font(.system(size: 11, weight: .medium)).lineLimit(3)
             } else {
@@ -957,13 +960,13 @@ struct AgendaCard: View {
             Text(AgendaText.soon(start: event.start, end: event.end, now: Date()))
                 .font(.system(size: 12, weight: .bold)).foregroundStyle(agendaRed)
             Text(event.title).font(.system(size: 17, weight: .semibold)).lineLimit(3)
-            Spacer(minLength: 0)
             HStack(spacing: 4) {
                 Text(event.start, format: startFormat(event.start))
                 Text(verbatim: "–")
                 Text(event.end, format: .dateTime.hour().minute())
             }
             .font(.system(size: 12).monospacedDigit()).foregroundStyle(secondary)
+            Spacer(minLength: 0)
         }
         .padding(.vertical, 4)
     }

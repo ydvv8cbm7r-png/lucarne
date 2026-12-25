@@ -272,11 +272,12 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMe
     }
 
     /// Une vraie photo du haut de l'écran : le dessin hors écran ne rend pas toutes les couleurs.
-    private func photograph(_ name: String) {
+    private func photograph(_ name: String, size: CGSize = CGSize(width: 320, height: 48)) {
         guard let folder = ProcessInfo.processInfo.environment["LUCARNE_APERCUS"] else { return }
         let camera = Process()
         camera.executableURL = URL(fileURLWithPath: "/usr/sbin/screencapture")
-        camera.arguments = ["-x", "-R", "\(Int(model.geometry.screen.midX) - 160),0,320,48",
+        let left = Int(model.geometry.screen.midX - size.width / 2)
+        camera.arguments = ["-x", "-R", "\(left),0,\(Int(size.width)),\(Int(size.height))",
                             folder + "/" + name + ".png"]
         if (try? camera.run()) != nil { camera.waitUntilExit() }
     }
@@ -637,6 +638,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMe
         case 60: break
         case 61:
             snapshot(notch.content, "21-musique-seule", scale: 2)
+            // Une vraie photo : le dessin hors écran ne floute pas la lumière de la pochette.
+            photograph("31-ecran-musique-seule", size: model.geometry.openedSize)
             model.showAgenda = true; model.showMirror = true
             model.rehearseAgenda(sampleEvents())
         case 62: break
