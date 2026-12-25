@@ -5,7 +5,7 @@ cd "$(dirname "$0")"
 APP=build/Lucarne.app
 rm -rf "$APP"
 mkdir -p "$APP/Contents/MacOS" "$APP/Contents/Resources"
-xcrun swiftc -O -swift-version 5 -target "$(uname -m)-apple-macos14.0" \
+xcrun swiftc -O -swift-version 5 -Xfrontend -warn-long-expression-type-checking=500 -target "$(uname -m)-apple-macos14.0" \
   Sources/*.swift -o "$APP/Contents/MacOS/Lucarne"
 cp Info.plist "$APP/Contents/Info.plist"
 # macOS 26 et plus découpe lui-même l'icône ; avant, la forme arrondie est dans l'image.
