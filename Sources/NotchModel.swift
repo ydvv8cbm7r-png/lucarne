@@ -414,7 +414,7 @@ final class NotchModel: ObservableObject {
                 guard let self = self, !Task.isCancelled else { return }
                 self.automationRefused = status == Player.refused
                 guard status == noErr else { return }
-                if !self.seeking, let found = player.readPosition() {
+                if !self.seeking, let found = player.readPosition(length: self.track?.length) {
                     self.playback = Playback(position: found.position, duration: found.duration,
                                              read: Self.time, playing: self.track?.playing == true)
                 }

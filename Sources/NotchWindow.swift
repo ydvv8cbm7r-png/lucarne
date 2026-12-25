@@ -195,6 +195,13 @@ final class NotchController: NSObject {
         model.geometry.frame(model.shapeSize).insetBy(dx: -4, dy: -4).contains(NSEvent.mouseLocation)
     }
 
+    /// Sur l'encoche elle-même, pas sur la bande qui annonce : là seulement, le survol ouvre.
+    /// La souris qui passe dans la barre d'un navigateur n'ouvre pas le panneau.
+    private var pointerOnNotch: Bool {
+        model.geometry.frame(model.geometry.size(for: model.state)).insetBy(dx: -4, dy: -4)
+            .contains(NSEvent.mouseLocation)
+    }
+
     private func pointerEntered() {
         closeTask?.cancel()
         guard !model.isOpen else { return }
@@ -208,7 +215,11 @@ final class NotchController: NSObject {
         openTask = Task { [weak self] in
             // Un court délai : on ne s'ouvre pas pour une souris qui ne fait que passer.
             try? await Task.sleep(nanoseconds: delay)
-            guard !Task.isCancelled, let self = self, self.pointerInside else { return }
+            // Arrivée par la bande : on attend qu'elle monte jusqu'à l'encoche.
+            while !Task.isCancelled, self?.pointerInside == true, self?.pointerOnNotch == false {
+                try? await Task.sleep(nanoseconds: 80_000_000)
+            }
+            guard !Task.isCancelled, let self = self, self.pointerOnNotch else { return }
             // Un petit déclic sous le doigt au moment où ça s'ouvre.
             NSHapticFeedbackManager.defaultPerformer.perform(.alignment, performanceTime: .now)
             self.model.setOpen(true)

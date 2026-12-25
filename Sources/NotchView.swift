@@ -425,14 +425,15 @@ struct MusicCard: View {
         VStack(spacing: 0) {
             HStack(alignment: .top, spacing: 10) {
                 BigCover(model: model, meter: model.meter)
-                VStack(alignment: .leading, spacing: 2) {
+                VStack(alignment: .leading, spacing: 1) {
                     Text(model.track?.title ?? "Aucun morceau")
                         .font(.system(size: 12, weight: .semibold)).lineLimit(2)
+                        .layoutPriority(1)     // un long titre garde sa deuxième ligne
                         .contentTransition(.opacity)
                     Text(subtitle)
                         .font(.system(size: 10)).foregroundStyle(secondary).lineLimit(1)
                         .contentTransition(.opacity)
-                    Spacer(minLength: 2)
+                    Spacer(minLength: 0)
                     if model.track != nil {
                         Equalizer(meter: model.meter, style: model.spectrumStyle, tint: model.tint,
                                   moving: model.track?.playing == true, height: 20, large: true)

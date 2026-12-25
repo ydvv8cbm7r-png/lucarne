@@ -19,7 +19,7 @@ struct SettingsView: View {
                 }
                 VStack(alignment: .leading, spacing: 2) {
                     Text("Lucarne").font(.system(size: 20, weight: .bold))
-                    Text("Version \(Self.version) · passe la souris sur l'encoche")
+                    Text("Version \(Self.version) · survole l'encoche")
                         .font(.system(size: 11)).foregroundStyle(.secondary)
                 }
                 Spacer()

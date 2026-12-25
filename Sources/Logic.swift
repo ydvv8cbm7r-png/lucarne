@@ -160,6 +160,19 @@ enum FullScreenRule {
     }
 }
 
+/// Un nombre d'une annonce, qu'il arrive en entier, à virgule ou en texte.
+private func plainNumber(_ value: Any?) -> Double? {
+    let found: Double?
+    switch value {
+    case let exact as Double: found = exact
+    case let whole as Int: found = Double(whole)
+    case let text as String: found = Double(text)
+    default: found = nil
+    }
+    guard let number = found, number.isFinite else { return nil }
+    return number
+}
+
 /// Ce que Musique ou Spotify annoncent quand la lecture change.
 struct NowPlaying: Equatable {
     var title: String
@@ -167,6 +180,8 @@ struct NowPlaying: Equatable {
     var album: String = ""
     var playing: Bool
     var source: String
+    /// Durée en secondes, quand l'annonce la donne (Musique et Spotify comptent en millisecondes).
+    var length: Double? = nil
 
     static let musicNotice = Notification.Name("com.apple.Music.playerInfo")
     static let spotifyNotice = Notification.Name("com.spotify.client.PlaybackStateChanged")
@@ -175,9 +190,11 @@ struct NowPlaying: Equatable {
     static func parse(_ info: [AnyHashable: Any], source: String) -> NowPlaying? {
         guard let state = info["Player State"] as? String, state != "Stopped",
               let title = info["Name"] as? String else { return nil }
+        let milliseconds = plainNumber(info["Total Time"]) ?? plainNumber(info["Duration"])
         return NowPlaying(title: title, artist: info["Artist"] as? String ?? "",
                           album: info["Album"] as? String ?? "",
-                          playing: state == "Playing", source: source)
+                          playing: state == "Playing", source: source,
+                          length: milliseconds.flatMap { $0 > 0 ? $0 / 1000 : nil })
     }
 
     /// Avec deux lecteurs ouverts : celui qui joue l'emporte, et un lecteur
@@ -227,24 +244,12 @@ struct VideoNotice: Equatable {
     static let name = Notification.Name("local.rebord.video")
 
     static func parse(_ info: [AnyHashable: Any]?) -> VideoNotice? {
-        guard let info = info, let jumps = number(info["jumps"]), abs(jumps) >= 1, abs(jumps) < 10_000
+        guard let info = info, let jumps = plainNumber(info["jumps"]), abs(jumps) >= 1, abs(jumps) < 10_000
         else { return nil }
-        let current = number(info["current"]), duration = number(info["duration"])
+        let current = plainNumber(info["current"]), duration = plainNumber(info["duration"])
         let known = current != nil && (duration ?? 0) > 1
         return VideoNotice(jumps: Int(jumps), current: known ? min(duration!, max(0, current!)) : nil,
                            duration: known ? duration : nil)
-    }
-
-    private static func number(_ value: Any?) -> Double? {
-        let found: Double?
-        switch value {
-        case let exact as Double: found = exact
-        case let whole as Int: found = Double(whole)
-        case let text as String: found = Double(text)
-        default: found = nil
-        }
-        guard let number = found, number.isFinite else { return nil }
-        return number
     }
 
     var forward: Bool { jumps > 0 }

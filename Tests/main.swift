@@ -231,6 +231,12 @@ check("une seule fois par seuil", !NotchRules.lowCrossed(from: charge(20), to: c
 check("pas en charge", !NotchRules.lowCrossed(from: charge(21, plugged: true), to: charge(20, plugged: true)))
 check("pas à la première lecture, batterie", !NotchRules.lowCrossed(from: nil, to: charge(5)))
 
+// Durée annoncée, en millisecondes.
+check("durée de Musique", NowPlaying.parse(["Player State": "Playing", "Name": "T", "Total Time": 215_000],
+                                          source: "Musique")?.length == 215)
+check("durée de Spotify", NowPlaying.parse(["Player State": "Playing", "Name": "T", "Duration": 185_000],
+                                           source: "Spotify")?.length == 185)
+
 // Avancement du morceau.
 let playback = Playback(position: 10, duration: 100, read: 50, playing: true)
 check("la position avance avec le temps", playback.position(at: 55) == 15)

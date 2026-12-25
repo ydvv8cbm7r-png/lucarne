@@ -49,7 +49,18 @@ enum Player: String {
         """
     }
 
-    var positionScript: String { script("return {player position, duration of current track}") }
+    /// Position et durée, chacune à part : pour un morceau en streaming, Musique ne
+    /// donne pas toujours le morceau en cours, mais la position reste lisible.
+    var positionScript: String {
+        script("""
+            set here to player position
+            set total to 0
+            try
+                set total to duration of current track
+            end try
+            return {here, total}
+            """)
+    }
 
     func order(_ key: MediaKey) -> String {
         switch key {
@@ -63,14 +74,15 @@ enum Player: String {
     /// Position en secondes entières : la virgule décimale dépend de la langue du Mac.
     func seekOrder(_ seconds: Double) -> String { "set player position to \(Int(max(0, seconds).rounded()))" }
 
-    /// Position et durée du morceau, en secondes.
+    /// Position et durée du morceau, en secondes. `known` : la durée annoncée.
     @MainActor
-    func readPosition() -> (position: Double, duration: Double)? {
+    func readPosition(length known: Double?) -> (position: Double, duration: Double)? {
         guard running, let answer = Self.run(positionScript), answer.numberOfItems == 2,
-              let position = answer.atIndex(1)?.doubleValue,
-              let length = answer.atIndex(2)?.doubleValue else { return nil }
+              let position = answer.atIndex(1)?.doubleValue else { return nil }
         // Spotify compte la durée en millisecondes.
-        let duration = self == .spotify ? length / 1000 : length
+        let read = answer.atIndex(2)?.doubleValue ?? 0
+        let measured = self == .spotify ? read / 1000 : read
+        let duration = measured > 0 ? measured : known ?? 0
         guard position.isFinite, duration.isFinite, duration > 0 else { return nil }
         return (position, duration)
     }

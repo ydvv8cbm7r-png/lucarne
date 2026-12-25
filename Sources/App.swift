@@ -111,8 +111,19 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMe
         made.isReleasedWhenClosed = false
         made.delegate = self
         made.layoutIfNeeded()
+        // La taille vient de la vue : la fixer avant de centrer, sinon la fenêtre
+        // grandissait ensuite vers le bas, sous le Dock.
+        made.setContentSize(content.view.fittingSize)
         made.center()
         return made
+    }
+
+    /// Si la fenêtre dépasse en bas de l'écran, elle remonte.
+    func windowDidResize(_ notification: Notification) {
+        guard let window = window, let visible = window.screen?.visibleFrame,
+              window.frame.minY < visible.minY else { return }
+        let lowest = min(visible.minY, visible.maxY - window.frame.height)
+        window.setFrameOrigin(NSPoint(x: window.frame.minX, y: lowest))
     }
 
     func windowDidBecomeKey(_ notification: Notification) { model.refreshSettings() }
@@ -405,6 +416,10 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMe
             checkShape("encoche refermée", .closed)
             let size = window?.frame.size ?? .zero
             check("réglages affichés", window?.isVisible == true, "(\(Int(size.width))×\(Int(size.height)))")
+            if let window = window, let visible = window.screen?.visibleFrame {
+                check("réglages entiers à l'écran", visible.contains(window.frame),
+                      "(\(window.frame) dans \(visible))")
+            }
             check("icône dans le Dock", NSApp.activationPolicy() == .regular)
             snapshot(window?.contentView, "4-reglages")
             window?.performClose(nil)
