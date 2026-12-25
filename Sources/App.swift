@@ -557,17 +557,24 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMe
                   "\(String(describing: model.activity))")
             snapshot(notch.content, "14-batterie-10")
             photograph("18-ecran-10")
-            model.rehearseBattery(from: 10, to: 10, plugged: true)
+            model.rehearseBattery(from: 64, to: 64, plugged: true)
         case 52: break
         case 53:
             check("chargeur branché",
-                  model.activity == .charge(BatteryState(percent: 10, charging: true, plugged: true)),
+                  model.activity == .charge(BatteryState(percent: 64, charging: true, plugged: true)),
                   "\(String(describing: model.activity))")
             snapshot(notch.content, "15-chargeur")
             photograph("19-ecran-chargeur")
-            model.setOpen(true)
+            model.rehearseBattery(from: 64, to: 64, wasPlugged: true)
         case 54: break
         case 55:
+            check("chargeur débranché",
+                  model.activity == .charge(BatteryState(percent: 64, charging: false, plugged: false)),
+                  "\(String(describing: model.activity))")
+            photograph("20-ecran-debranche")
+            model.setOpen(true)
+        case 56: break
+        case 57:
             snapshot(notch.content, "16-panneau-batterie")
             model.setOpen(false)
         default:

@@ -4,6 +4,8 @@ import SwiftUI
 struct NotchShape: Shape {
     var top: CGFloat
     var bottom: CGFloat
+    /// Faux pour un contour : le bord du haut n'est pas tracé.
+    var closed = true
 
     var animatableData: AnimatablePair<CGFloat, CGFloat> {
         get { AnimatablePair(top, bottom) }
@@ -24,12 +26,19 @@ struct NotchShape: Shape {
         path.addLine(to: CGPoint(x: rect.maxX - top, y: rect.minY + top))
         path.addQuadCurve(to: CGPoint(x: rect.maxX, y: rect.minY),
                           control: CGPoint(x: rect.maxX - top, y: rect.minY))
-        path.closeSubpath()
+        if closed { path.closeSubpath() }
         return path
     }
 }
 
 private let secondary = Color.white.opacity(0.6)
+
+/// Vert au chargeur ; orange puis rouge quand il faut le brancher.
+private func chargeColor(_ battery: BatteryState) -> Color {
+    if battery.plugged { return Color.green }
+    if battery.percent <= 10 { return Color.red }
+    return battery.percent <= 20 ? Color.orange : Color.white
+}
 
 struct NotchView: View {
     @ObservedObject var model: NotchModel
@@ -42,6 +51,12 @@ struct NotchView: View {
     private var shape: NotchShape {
         if expanded { return NotchShape(top: 10, bottom: 24) }
         return NotchShape(top: 6, bottom: model.banner == nil ? 10 : 16)
+    }
+
+    /// Une alerte de batterie est affichée à côté de l'encoche fermée.
+    private var alerting: Bool {
+        guard model.state == .activity, case .charge? = model.activity else { return false }
+        return true
     }
 
     /// La bande descend et remonte avec le même élan que les ailes.
@@ -63,6 +78,11 @@ struct NotchView: View {
     var body: some View {
         let size = model.shapeSize
         ZStack(alignment: .top) {
+            // Sous la forme noire : seul le bord extérieur du contour dépasse, et il
+            // passe donc aussi sous la vraie encoche.
+            if let battery = model.battery {
+                BatteryOutline(battery: battery, shape: shape, shown: alerting)
+            }
             shape.fill(Color.black)
                 .shadow(color: Color.black.opacity(expanded ? 0.45 : 0), radius: 14, y: 8)
             // Un liseré à peine visible sous le panneau, pour le détacher d'un fond sombre.
@@ -214,11 +234,28 @@ struct ActivityStrip: View {
         return battery.percent <= 20 ? "battery.25" : "battery.50"
     }
 
-    /// Vert au chargeur ; orange puis rouge quand il faut le brancher.
-    private func chargeColor(_ battery: BatteryState) -> Color {
-        if battery.plugged { return Color.green }
-        if battery.percent <= 10 { return Color.red }
-        return battery.percent <= 20 ? Color.orange : Color.white
+}
+
+// MARK: Autour de l'encoche
+
+/// Pendant une alerte de batterie : un fin contour, dont la partie vive suit le niveau.
+struct BatteryOutline: View {
+    let battery: BatteryState
+    let shape: NotchShape
+    let shown: Bool
+
+    var body: some View {
+        let edge = NotchShape(top: shape.top, bottom: shape.bottom, closed: false)
+        let color = chargeColor(battery)
+        let style = StrokeStyle(lineWidth: 3, lineCap: .round)    // la moitié reste sous le noir
+        let level = CGFloat(min(max(battery.percent, 0), 100)) / 100
+        ZStack {
+            edge.stroke(color.opacity(0.35), style: style)
+            edge.trim(from: 0, to: level).stroke(color, style: style)
+        }
+        .animation(.easeOut(duration: shown ? 0.3 : 0.14)) { $0.opacity(shown ? 1 : 0) }
+        .allowsHitTesting(false)
+        .accessibilityHidden(true)
     }
 }
 
