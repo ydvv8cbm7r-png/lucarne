@@ -6,11 +6,16 @@ Une petite app pour exploiter l'encoche du MacBook. Elle a sa place dans le Dock
 
 - **Musique** : la pochette de l'album **sur une platine** (le disque tourne, le bras se pose et se relève), en **vinyle** ou carrée ; des couleurs qui s'accordent avec elle ; le spectre du son en **barres, pulsation, onde ou points** ; l'**avancement** du morceau, où cliquer (ou glisser) pour sauter ; et précédent, lecture ou pause, suivant (Musique ou Spotify). Un clic sur la pochette ou sur le spectre change de style, ou passe par les réglages ;
 - **Fichiers** : glisse-les sur l'encoche pour les garder sous la main, ressors-les d'un glissement, ou envoie-les par **AirDrop** ;
-- **Agenda** : ton prochain rendez-vous dans les 48 heures (les suivants aussi quand il a de la place) ;
+- **Agenda** : ton prochain rendez-vous dans les 48 heures (les suivants aussi quand il a de la place), et un bouton **Rejoindre** quand il contient une réunion en ligne (Zoom, Meet, Teams, Webex, Whereby, FaceTime, Jitsi) ;
 - **Miroir** : la caméra, pour te voir avant une visio ;
+- **Minuteur** : l'icône à côté de la batterie ouvre quatre durées (5, 15, 25 ou 50 minutes), avec pause et « + 1 min » ;
 - la date et la **batterie**, et la roue dentée pour les réglages.
 
-**Fermée**, elle affiche de chaque côté, selon le moment : le **volume** quand tu le changes, le **chargeur** quand tu le branches ou le débranches (et une alerte à 20 % puis 10 % de batterie), avec un fin contour de la couleur de l'alerte, qui fait le tour de l'encoche puis redescend au niveau de la batterie, la **pochette** (ou son disque qui tourne) à gauche et le **spectre** à droite quand la musique joue. Quand le morceau change, son **titre** descend un instant sous l'encoche.
+**Fermée**, elle affiche de chaque côté, selon le moment : le **volume** quand tu le changes, le **chargeur** quand tu le branches ou le débranches (et une alerte à 20 % puis 10 % de batterie), avec un fin contour de la couleur de l'alerte, qui fait le tour de l'encoche puis redescend au niveau de la batterie, la **pochette** (ou son disque qui tourne) à gauche et le **spectre** à droite quand la musique joue. Quand le morceau change, son **titre** descend un instant sous l'encoche. Le **minuteur** y fait défiler le temps qui reste, puis l'encoche s'allume et le Mac sonne. **Cinq minutes avant un rendez-vous**, elle te prévient. Pendant la musique, un **halo** aux couleurs de la pochette bat autour d'elle avec les graves.
+
+**Balaye l'encoche à deux doigts** : à gauche ou à droite pour changer de morceau, vers le bas pour l'ouvrir, vers le haut pour la fermer.
+
+**Animations** : elles suivent chaque image de l'écran, soit 60 par seconde sur un MacBook Air et 120 sur un écran ProMotion (hors mode économie d'énergie, que macOS limite à 60). Un réglage permet de rester à 60 pour ménager la batterie.
 
 Avec **Rebord** ouvert, la **luminosité**, le **clavier** et la **vidéo** (avec la position et la durée) s'y affichent aussi, à la place de sa bulle.
 
@@ -38,14 +43,14 @@ Lucarne ne demande rien au démarrage.
 |---|---|---|
 | Au premier morceau | Automatisation (Musique ou Spotify) | pochette, avancement, et les boutons quand tu cliques |
 | Au premier morceau | Enregistrement du son système | faire bouger les barres au rythme (le son n'est pas enregistré) |
-| Mon agenda | Calendriers | lire le prochain rendez-vous |
+| Mon agenda | Calendriers | lire le prochain rendez-vous et prévenir avant |
 | Miroir | Caméra | afficher l'image, seulement tant que l'encoche est ouverte |
 
 Après une mise à jour, macOS les redemande : le script d'installation efface les anciennes, qui ne valent plus.
 
 ## Vie privée
 
-Aucune mesure d'audience. Deux appels réseau seulement : quand Musique ne donne pas la pochette (souvent le cas d'un morceau en streaming hors bibliothèque), Lucarne envoie le titre et l'artiste à la recherche d'Apple (iTunes), ce qui se coupe dans les réglages ; et quand tu cliques sur « Mettre à jour », elle télécharge la dernière version depuis GitHub. Le son de la musique est analysé à la volée, jamais enregistré ni envoyé. L'image de la caméra n'est ni enregistrée ni envoyée. Sont enregistrés sur le Mac, et seulement là : les réglages, les emplacements des fichiers posés, et deux journaux dans `~/Library/Logs` (la dernière mise à jour, et les démarrages et arrêts de la caméra, sans image).
+Aucune mesure d'audience. Deux appels réseau seulement : quand Musique ne donne pas la pochette (souvent le cas d'un morceau en streaming hors bibliothèque), Lucarne envoie le titre et l'artiste à la recherche d'Apple (iTunes), ce qui se coupe dans les réglages ; et quand tu cliques sur « Mettre à jour », elle télécharge la dernière version depuis GitHub. Le son de la musique est analysé à la volée, jamais enregistré ni envoyé. L'image de la caméra n'est ni enregistrée ni envoyée. Le lien d'une réunion est cherché sur ton Mac, et ouvert seulement quand tu cliques sur « Rejoindre ». Sont enregistrés sur le Mac, et seulement là : les réglages, le minuteur en cours, les emplacements des fichiers posés, et deux journaux dans `~/Library/Logs` (la dernière mise à jour, et les démarrages et arrêts de la caméra, sans image).
 
 ## Limites de cette première version
 
