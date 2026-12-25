@@ -45,6 +45,8 @@ struct Cover: View {
     let tint: RGB
     let size: CGFloat
     var round = false
+    /// Sur un disque, le trou central mangerait la note.
+    var note = true
 
     var body: some View {
         ZStack {
@@ -59,7 +61,7 @@ struct Cover: View {
             } else {
                 LinearGradient(colors: [Color(tint.lighter(0.25)), Color(tint)],
                                startPoint: .topLeading, endPoint: .bottomTrailing)
-                Image(systemName: "music.note").font(.system(size: size * 0.45, weight: .bold))
+                if note { Image(systemName: "music.note").font(.system(size: size * 0.45, weight: .bold)) }
             }
         }
         .frame(width: size, height: size)
@@ -97,14 +99,14 @@ private struct RecordFace: View {
     var body: some View {
         ZStack {
             if picture {
-                Cover(image: image, tint: tint, size: size, round: true)
+                Cover(image: image, tint: tint, size: size, round: true, note: false)
                 Circle().strokeBorder(Color.black.opacity(0.75), lineWidth: max(1, size * 0.045))
                 grooves([0.84, 0.7, 0.56], Color.black.opacity(0.24))
                 Circle().fill(Color.black.opacity(0.5)).frame(width: size * 0.2, height: size * 0.2)
             } else {
                 Circle().fill(Color(white: 0.06))
                 grooves([0.92, 0.83, 0.74, 0.66], Color.white.opacity(0.12))
-                Cover(image: image, tint: tint, size: size * 0.58, round: true)
+                Cover(image: image, tint: tint, size: size * 0.58, round: true, note: false)
                 Circle().strokeBorder(Color.white.opacity(0.22), lineWidth: 0.5)
             }
             Circle().fill(Color.black)
