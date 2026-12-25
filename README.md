@@ -6,7 +6,7 @@ Une petite app pour exploiter l'encoche du MacBook. Elle a sa place dans le Dock
 
 - **Musique** : la pochette de l'album **sur une platine** (le disque tourne, le bras se pose et se relève), en **vinyle** ou carrée ; des couleurs qui s'accordent avec elle ; le spectre du son en **barres, pulsation, onde ou points** ; l'**avancement** du morceau, où cliquer (ou glisser) pour sauter ; et précédent, lecture ou pause, suivant (Musique ou Spotify). Un clic sur la pochette ou sur le spectre change de style, ou passe par les réglages ;
 - **Fichiers** : glisse-les sur l'encoche pour les garder sous la main, ressors-les d'un glissement, ou envoie-les par **AirDrop** ;
-- **Agenda** : ton prochain rendez-vous dans les 48 heures ;
+- **Agenda** : ton prochain rendez-vous dans les 48 heures (les suivants aussi quand il a de la place) ;
 - **Miroir** : la caméra, pour te voir avant une visio ;
 - la date et la **batterie**, et la roue dentée pour les réglages.
 
@@ -16,7 +16,7 @@ Avec **Rebord** ouvert, la **luminosité**, le **clavier** et la **vidéo** (ave
 
 En **plein écran** (vidéo, jeu, présentation), rien ne s'affiche autour de l'encoche : ni volume, ni pochette, ni barres. Passer la souris dessus l'ouvre toujours, après une petite attente.
 
-Chaque élément se coupe dans les réglages.
+Chaque élément se coupe dans les réglages, et le panneau se réorganise : les cartes gardées se partagent toute la largeur (la musique seule passe en grand lecteur).
 
 ## Installer
 

@@ -378,3 +378,52 @@ enum UpdateLog {
         return step
     }
 }
+
+// MARK: La place des cartes
+
+/// Les cartes du panneau ouvert se partagent toute sa largeur, selon celles qu'on garde.
+/// Une largeur nulle : pas de carte.
+struct PanelLayout: Equatable {
+    var music: CGFloat = 0
+    var middle: CGFloat = 0     // les fichiers, ou le miroir quand il est ouvert
+    var side: CGFloat = 0       // l'agenda et le bouton du miroir
+
+    static let gap: CGFloat = 10
+    static let compactMusic: CGFloat = 216
+    static let narrowSide: CGFloat = 132
+
+    var isEmpty: Bool { music == 0 && middle == 0 && side == 0 }
+
+    static func make(width: CGFloat, music: Bool, middle: Bool, agenda: Bool, mirror: Bool) -> PanelLayout {
+        var plan = PanelLayout()
+        if agenda || mirror {
+            if !music && !middle {
+                plan.side = width                           // tout est pour elle
+            } else {
+                // Sans musique, l'agenda récupère la place qu'elle prenait.
+                plan.side = !music && agenda ? compactMusic : narrowSide
+            }
+        }
+        let rest = max(0, width - (plan.side > 0 ? plan.side + gap : 0))
+        if music { plan.music = middle ? compactMusic : rest }
+        if middle { plan.middle = music ? rest - plan.music - gap : rest }
+        return plan
+    }
+}
+
+/// Dans combien de temps commence un rendez-vous.
+enum AgendaText {
+    static func soon(start: Date, end: Date, now: Date, calendar: Calendar = .current) -> String {
+        if start <= now && now < end { return "En cours" }
+        let minutes = max(1, Int((start.timeIntervalSince(now) / 60).rounded(.up)))
+        if minutes < 60 { return "Dans \(minutes) min" }
+        if calendar.isDate(start, inSameDayAs: now) {
+            let rest = minutes % 60
+            let spare = rest == 0 ? "" : String(format: " %02d", rest)
+            return "Dans \(minutes / 60) h" + spare
+        }
+        if let tomorrow = calendar.date(byAdding: .day, value: 1, to: now),
+           calendar.isDate(start, inSameDayAs: tomorrow) { return "Demain" }
+        return "Après-demain"
+    }
+}

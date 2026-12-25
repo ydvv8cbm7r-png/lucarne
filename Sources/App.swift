@@ -230,10 +230,42 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMe
         }
     }
 
+    /// Un morceau au titre et à l'album assez longs pour juger la place.
+    private var longSong: NowPlaying {
+        NowPlaying(title: "Instant Crush (feat. Julian Casablancas)", artist: "Daft Punk",
+                   album: "Random Access Memories", playing: true, source: "Musique")
+    }
+
+    private func extraSamples() -> [URL] {
+        ["lucarne-photo-de-vacances.txt", "lucarne-devis.txt"].map { name in
+            let file = FileManager.default.temporaryDirectory.appendingPathComponent(name)
+            try? "essai".write(to: file, atomically: true, encoding: .utf8)
+            return file
+        }
+    }
+
+    /// Des rendez-vous inventés : les Mac de GitHub n'ont pas d'agenda.
+    private func sampleEvents() -> [NextEvent] {
+        let now = Date()
+        func event(_ title: String, in minutes: Double) -> NextEvent {
+            let start = now.addingTimeInterval(minutes * 60)
+            return NextEvent(title: title, start: start, end: start.addingTimeInterval(3600))
+        }
+        return [event("Point avec l'équipe projet", in: 25), event("Appeler la mairie", in: 180),
+                event("Dentiste", in: 1500), event("Déjeuner avec Sam", in: 1800)]
+    }
+
     /// Image de l'encoche ou de la fenêtre, pour la regarder depuis GitHub.
-    private func snapshot(_ view: NSView?, _ name: String) {
+    private func snapshot(_ view: NSView?, _ name: String, scale: Int = 1) {
         guard let folder = ProcessInfo.processInfo.environment["LUCARNE_APERCUS"], let view = view,
-              let picture = view.bitmapImageRepForCachingDisplay(in: view.bounds) else { return }
+              var picture = view.bitmapImageRepForCachingDisplay(in: view.bounds) else { return }
+        if scale > 1, let larger = NSBitmapImageRep(
+            bitmapDataPlanes: nil, pixelsWide: Int(view.bounds.width) * scale,
+            pixelsHigh: Int(view.bounds.height) * scale, bitsPerSample: 8, samplesPerPixel: 4,
+            hasAlpha: true, isPlanar: false, colorSpaceName: .deviceRGB, bytesPerRow: 0, bitsPerPixel: 0) {
+            larger.size = view.bounds.size
+            picture = larger
+        }
         view.cacheDisplay(in: view.bounds, to: picture)
         guard let data = picture.representation(using: .png, properties: [:]) else { return }
         try? data.write(to: URL(fileURLWithPath: folder).appendingPathComponent(name + ".png"))
@@ -589,6 +621,64 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMe
         case 57:
             snapshot(notch.content, "16-panneau-batterie")
             model.setOpen(false)
+        // Les cartes se partagent le panneau, selon celles qu'on garde.
+        case 58:
+            model.clearShelf()
+            model.add([sample] + extraSamples())
+            model.coverStyle = .turntable; model.spectrumStyle = .bars
+            if let cover = ArtworkLoader.Found(testCover()) { model.rememberCover(cover, for: longSong) }
+            post(NowPlaying.musicNotice, ["Player State": "Playing", "Name": longSong.title,
+                                          "Artist": longSong.artist, "Album": longSong.album])
+            model.showFiles = false; model.showAgenda = false; model.showMirror = false
+            model.setOpen(true)
+        case 59:
+            model.showPlayback(Playback(position: 42, duration: 215,
+                                        read: Date().timeIntervalSinceReferenceDate, playing: true))
+        case 60: break
+        case 61:
+            snapshot(notch.content, "21-musique-seule", scale: 2)
+            model.showAgenda = true; model.showMirror = true
+            model.rehearseAgenda(sampleEvents())
+        case 62: break
+        case 63:
+            snapshot(notch.content, "22-musique-agenda", scale: 2)
+            model.mirrorOn = true
+        case 64: break
+        case 65:
+            snapshot(notch.content, "23-musique-miroir-ouvert", scale: 2)
+            model.mirrorOn = false
+            model.showMusic = false
+        case 66: break
+        case 67:
+            snapshot(notch.content, "24-agenda-miroir", scale: 2)
+            model.showMirror = false
+        case 68: break
+        case 69:
+            snapshot(notch.content, "25-agenda-seul", scale: 2)
+            model.showAgenda = false; model.showFiles = true
+        case 70: break
+        case 71:
+            snapshot(notch.content, "26-fichiers-seuls", scale: 2)
+            model.showAgenda = true; model.rehearseAgenda(sampleEvents())
+        case 72: break
+        case 73:
+            snapshot(notch.content, "27-fichiers-agenda", scale: 2)
+            model.showFiles = false; model.showAgenda = false; model.showMirror = true
+        case 74: break
+        case 75:
+            snapshot(notch.content, "28-miroir-seul", scale: 2)
+            model.showMirror = false
+        case 76: break
+        case 77:
+            snapshot(notch.content, "29-rien", scale: 2)
+            model.showMusic = true; model.showFiles = true
+        case 78: break
+        case 79:
+            snapshot(notch.content, "30-musique-fichiers", scale: 2)
+            model.showAgenda = true; model.showMirror = true
+            model.rehearseAgenda(nil)
+            model.setOpen(false)
+            post(NowPlaying.musicNotice, ["Player State": "Stopped"])
         default:
             model.clearShelf()
             try? FileManager.default.removeItem(at: sample)

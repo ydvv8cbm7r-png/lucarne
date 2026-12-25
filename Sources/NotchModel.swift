@@ -95,7 +95,7 @@ final class NotchModel: ObservableObject {
     @Published private(set) var musicRefused = false
     @Published private(set) var battery: BatteryState? = nil
     @Published private(set) var shelf: [URL] = []
-    @Published private(set) var event: NextEvent? = nil
+    @Published private(set) var events: [NextEvent] = []
     @Published private(set) var agendaAccess = AgendaAccess.unknown
     /// Accès Accessibilité accordé : un second moyen d'appuyer sur lecture et piste.
     @Published private(set) var canPressKeys = false
@@ -133,6 +133,8 @@ final class NotchModel: ObservableObject {
     private let volume = VolumeWatcher()
     private let power = BatteryWatcher()
     private let agenda = Agenda()
+    /// Essai : les Mac de GitHub n'ont pas d'agenda, on leur en prête un.
+    private var rehearsedEvents: [NextEvent]? = nil
     private let artwork = ArtworkLoader()
     private var coverKey: String?
     private var coverTask: Task<Void, Never>?
@@ -539,8 +541,18 @@ final class NotchModel: ObservableObject {
     // MARK: Agenda
 
     func refreshAgenda() {
+        if let rehearsed = rehearsedEvents {
+            agendaAccess = .granted
+            events = showAgenda ? rehearsed : []
+            return
+        }
         agendaAccess = agenda.authorized ? .granted : (agenda.refused ? .refused : .unknown)
-        event = showAgenda ? agenda.next() : nil
+        events = showAgenda ? agenda.upcoming() : []
+    }
+
+    func rehearseAgenda(_ found: [NextEvent]?) {
+        rehearsedEvents = found
+        refreshAgenda()
     }
 
     func askAgenda() {

@@ -353,31 +353,58 @@ struct ProgressLine: View {
 struct OpenPanel: View {
     @ObservedObject var model: NotchModel
 
+    private static let margin: CGFloat = 22
+
+    /// Qui prend quelle largeur : les cartes gardées se partagent tout le panneau.
+    private var plan: PanelLayout {
+        PanelLayout.make(width: model.geometry.openedSize.width - 2 * Self.margin,
+                         music: model.showMusic, middle: model.mirrorOn || model.showFiles,
+                         agenda: model.showAgenda, mirror: model.showMirror)
+    }
+
     var body: some View {
+        let plan = self.plan
         VStack(spacing: 8) {
             header.modifier(Reveal(order: 0))
-            HStack(spacing: 10) {
+            HStack(spacing: PanelLayout.gap) {
                 if model.showMusic {
-                    MusicCard(model: model).frame(width: 216).modifier(Reveal(order: 1))
+                    MusicCard(model: model, wide: plan.music > PanelLayout.compactMusic)
+                        .frame(width: plan.music).modifier(Reveal(order: 1))
                 }
                 if model.mirrorOn {
                     MirrorCard(camera: model.camera, model: model)
+                        .frame(width: plan.middle)
                         .modifier(Reveal(order: 2))
                         .transition(.opacity.combined(with: .scale(scale: 0.94)))
                 } else if model.showFiles {
-                    FilesCard(model: model, thumbnails: model.thumbnails)
+                    FilesCard(model: model, thumbnails: model.thumbnails, roomy: plan.middle >= 400)
+                        .frame(width: plan.middle)
                         .modifier(Reveal(order: 2))
                         .transition(.opacity.combined(with: .scale(scale: 0.94)))
                 }
-                if model.showAgenda || model.showMirror {
-                    SideColumn(model: model).frame(width: 132).modifier(Reveal(order: 3))
+                if plan.side > 0 {
+                    SideColumn(model: model, width: plan.side)
+                        .frame(width: plan.side).modifier(Reveal(order: 3))
+                }
+                if plan.isEmpty {
+                    emptyCard.modifier(Reveal(order: 1))
                 }
             }
             .frame(height: NotchGeometry.openArea.height - 22)
             .animation(Springs.content, value: model.mirrorOn)
         }
-        .padding(.horizontal, 22)
+        .padding(.horizontal, Self.margin)
         .padding(.bottom, 14)
+    }
+
+    /// Tout est désactivé : autant le dire, et mener aux réglages.
+    private var emptyCard: some View {
+        VStack(spacing: 8) {
+            Text("Aucune carte n'est activée").font(.system(size: 12, weight: .medium))
+                .foregroundStyle(secondary)
+            PillButton(title: "Choisir les cartes", symbol: "gearshape") { model.openSettings() }
+        }
+        .card(edge: false)
     }
 
     private var header: some View {
@@ -494,8 +521,58 @@ private struct PillButton: View {
 
 struct MusicCard: View {
     @ObservedObject var model: NotchModel
+    /// Elle a plus que sa place habituelle : la pochette prend toute la hauteur.
+    var wide = false
 
     var body: some View {
+        Group {
+            if wide { large } else { compact }
+        }
+        .animation(.easeOut(duration: 0.25), value: model.playback == nil)
+        .card(tint: model.track == nil ? nil : model.tint)
+    }
+
+    private var large: some View {
+        HStack(spacing: 14) {
+            BigCover(model: model, meter: model.meter, size: 134)
+            VStack(alignment: .leading, spacing: 0) {
+                VStack(alignment: .leading, spacing: 2) {
+                    Text(model.track?.title ?? "Aucun morceau")
+                        .font(.system(size: 16, weight: .semibold)).lineLimit(2)
+                        .contentTransition(.opacity)
+                    Text(details)
+                        .font(.system(size: 12)).foregroundStyle(secondary).lineLimit(1)
+                        .contentTransition(.opacity)
+                }
+                .layoutPriority(1)
+                .animation(.easeInOut(duration: 0.3), value: model.track?.title)
+                Spacer(minLength: 4)
+                if let playback = model.playback, model.track != nil {
+                    SeekBar(model: model, playback: playback).transition(.opacity)
+                    Spacer(minLength: 4)
+                }
+                HStack(spacing: 12) {
+                    VStack(alignment: .leading, spacing: 2) { controls }
+                    Spacer(minLength: 0)
+                    if model.track != nil && model.controlsAllowed {
+                        spectrum(height: 24).frame(width: 72, alignment: .trailing)
+                    }
+                }
+                .frame(minHeight: 36)
+            }
+            .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .leading)
+        }
+    }
+
+    private func spectrum(height: CGFloat) -> some View {
+        Equalizer(meter: model.meter, style: model.spectrumStyle, tint: model.tint,
+                  moving: model.track?.playing == true, height: height, large: true)
+            .contentShape(Rectangle())
+            .onTapGesture { model.spectrumStyle = model.spectrumStyle.next }
+            .help("\(model.spectrumStyle.name) : clique pour changer de style")
+    }
+
+    private var compact: some View {
         VStack(spacing: 0) {
             HStack(alignment: .top, spacing: 10) {
                 BigCover(model: model, meter: model.meter)
@@ -508,13 +585,7 @@ struct MusicCard: View {
                         .font(.system(size: 10)).foregroundStyle(secondary).lineLimit(1)
                         .contentTransition(.opacity)
                     Spacer(minLength: 0)
-                    if model.track != nil {
-                        Equalizer(meter: model.meter, style: model.spectrumStyle, tint: model.tint,
-                                  moving: model.track?.playing == true, height: 20, large: true)
-                            .contentShape(Rectangle())
-                            .onTapGesture { model.spectrumStyle = model.spectrumStyle.next }
-                            .help("\(model.spectrumStyle.name) : clique pour changer de style")
-                    }
+                    if model.track != nil { spectrum(height: 20) }
                 }
                 .frame(height: 68, alignment: .top)
                 .animation(.easeInOut(duration: 0.3), value: model.track?.title)
@@ -527,8 +598,6 @@ struct MusicCard: View {
             }
             controls
         }
-        .animation(.easeOut(duration: 0.25), value: model.playback == nil)
-        .card(tint: model.track == nil ? nil : model.tint)
     }
 
     @ViewBuilder private var controls: some View {
@@ -555,6 +624,12 @@ struct MusicCard: View {
     private var subtitle: String {
         guard let track = model.track else { return "Musique ou Spotify" }
         return track.artist.isEmpty ? track.source : track.artist
+    }
+
+    /// En grand, l'album tient à côté de l'artiste.
+    private var details: String {
+        guard let track = model.track, !track.album.isEmpty, track.album != track.title else { return subtitle }
+        return "\(subtitle) · \(track.album)"
     }
 }
 
@@ -616,15 +691,17 @@ private struct SeekBar: View {
 private struct BigCover: View {
     @ObservedObject var model: NotchModel
     @ObservedObject var meter: LevelMeter
+    var size: CGFloat = 68
 
     var body: some View {
-        let bass = CGFloat(meter.bars.first ?? 0)
+        // Une grande pochette respire moins fort, sinon elle sautille.
+        let bass = CGFloat(meter.bars.first ?? 0) * (size > 100 ? 0.6 : 1)
         let known = model.track != nil
         let playing = model.track?.playing == true
         let light: Double = !known ? 0 : playing ? 0.35 + 0.45 * Double(bass) : 0.18
         let scale: CGFloat = model.coverStyle != .square ? 1 + 0.012 * bass
             : !known || playing ? 1 + 0.045 * bass : 0.86
-        return CoverArt(model: model, size: 68)
+        return CoverArt(model: model, size: size)
             .scaleEffect(scale)
             .background(
                 glow
@@ -640,23 +717,24 @@ private struct BigCover: View {
 
     /// La pochette elle-même, très floutée, un peu plus bas : une lumière, pas un halo.
     private var glow: some View {
-        ZStack {
+        let grown = size / 68
+        return ZStack {
             if let image = model.cover {
                 Image(nsImage: image).resizable().scaledToFill()
-                    .frame(width: 62, height: 62)
+                    .frame(width: 62 * grown, height: 62 * grown)
                     .clipped()
                     .id(ObjectIdentifier(image))
                     .transition(.opacity)
             } else {
-                Color(model.tint).frame(width: 56, height: 56)
+                Color(model.tint).frame(width: 56 * grown, height: 56 * grown)
                     .transition(.opacity)
             }
         }
         // Ronde sous le vinyle, pour que la lumière suive la forme du disque.
-        .clipShape(RoundedRectangle(cornerRadius: model.coverStyle == .vinyl ? 31 : 12))
-        .blur(radius: 15)
+        .clipShape(RoundedRectangle(cornerRadius: model.coverStyle == .vinyl ? 31 * grown : 12 * grown))
+        .blur(radius: 15 * grown)
         .saturation(1.4)
-        .offset(y: 7)
+        .offset(y: 7 * grown)
         .animation(.easeInOut(duration: 0.6), value: model.cover.map { ObjectIdentifier($0) })
     }
 }
@@ -664,6 +742,8 @@ private struct BigCover: View {
 struct FilesCard: View {
     @ObservedObject var model: NotchModel
     @ObservedObject var thumbnails: Thumbnails
+    /// La carte est très large : les aperçus grandissent.
+    var roomy = false
 
     var body: some View {
         VStack(spacing: 6) {
@@ -714,13 +794,13 @@ struct FilesCard: View {
                 if let image = thumbnails.image(file) {
                     Image(nsImage: image).resizable().scaledToFit()
                 } else {
-                    Image(systemName: "doc.fill").font(.system(size: 26))
+                    Image(systemName: "doc.fill").font(.system(size: roomy ? 36 : 26))
                 }
             }
-            .frame(width: 46, height: 46)
+            .frame(width: roomy ? 64 : 46, height: roomy ? 64 : 46)
             Text(file.lastPathComponent)
-                .font(.system(size: 9)).lineLimit(1).truncationMode(.middle)
-                .frame(width: 58)
+                .font(.system(size: roomy ? 10 : 9)).lineLimit(1).truncationMode(.middle)
+                .frame(width: roomy ? 80 : 58)
         }
         .overlay(alignment: .topTrailing) {
             Button { model.remove(file) } label: {
@@ -738,51 +818,171 @@ struct FilesCard: View {
     }
 }
 
+/// L'agenda et le bouton du miroir : empilés, ou côte à côte quand le panneau est à eux.
 struct SideColumn: View {
     @ObservedObject var model: NotchModel
+    let width: CGFloat
+
+    private var alone: Bool { width > 300 }
 
     var body: some View {
-        VStack(spacing: 8) {
-            if model.showAgenda {
-                agenda.card()
-            }
-            if model.showMirror {
-                Button { model.mirrorOn.toggle() } label: {
-                    Label(model.mirrorOn ? "Fermer" : "Miroir", systemImage: "camera.fill")
-                        .font(.system(size: 11, weight: .semibold))
-                        .frame(maxWidth: .infinity, maxHeight: .infinity)
-                        .background(RoundedRectangle(cornerRadius: 14, style: .continuous)
-                            .fill(Color.white.opacity(model.mirrorOn ? 0.22 : 0.09)))
-                        .contentShape(Rectangle())
+        if alone {
+            HStack(spacing: PanelLayout.gap) {
+                if model.showAgenda {
+                    AgendaCard(model: model,
+                               width: width - (model.showMirror ? PanelLayout.narrowSide + PanelLayout.gap : 0))
                 }
-                .buttonStyle(LivelyButtonStyle(grow: 1.03))
-                .frame(height: model.showAgenda ? 46 : nil)
+                if model.showMirror {
+                    mirrorButton(tall: true)
+                        .frame(width: model.showAgenda ? PanelLayout.narrowSide : nil)
+                }
+            }
+        } else {
+            VStack(spacing: 8) {
+                if model.showAgenda {
+                    AgendaCard(model: model, width: width, rows: model.showMirror ? 2 : 3)
+                }
+                if model.showMirror {
+                    mirrorButton(tall: !model.showAgenda)
+                        .frame(height: model.showAgenda ? 46 : nil)
+                }
             }
         }
     }
 
-    @ViewBuilder private var agenda: some View {
+    private func mirrorButton(tall: Bool) -> some View {
+        let title = model.mirrorOn ? "Fermer" : "Miroir"
+        return Button { model.mirrorOn.toggle() } label: {
+            Group {
+                if tall {
+                    VStack(spacing: 7) {
+                        Image(systemName: "camera.fill").font(.system(size: 22))
+                        Text(title).font(.system(size: 13, weight: .semibold))
+                        if alone && !model.showAgenda {
+                            Text("Clique pour te voir").font(.system(size: 11)).foregroundStyle(secondary)
+                        }
+                    }
+                } else {
+                    Label(title, systemImage: "camera.fill").font(.system(size: 11, weight: .semibold))
+                }
+            }
+            .frame(maxWidth: .infinity, maxHeight: .infinity)
+            .background(RoundedRectangle(cornerRadius: 14, style: .continuous)
+                .fill(Color.white.opacity(model.mirrorOn ? 0.22 : 0.09)))
+            .contentShape(Rectangle())
+        }
+        .buttonStyle(LivelyButtonStyle(grow: 1.03))
+    }
+}
+
+private let agendaRed = Color(red: 1, green: 0.45, blue: 0.4)
+
+/// L'heure seule aujourd'hui ; avec le jour sinon.
+private func startFormat(_ date: Date) -> Date.FormatStyle {
+    if Calendar.current.isDateInToday(date) { return Date.FormatStyle.dateTime.hour().minute() }
+    return Date.FormatStyle.dateTime.weekday(.abbreviated).hour().minute()
+}
+
+/// Le prochain rendez-vous ; avec plus de place, les suivants aussi.
+struct AgendaCard: View {
+    @ObservedObject var model: NotchModel
+    let width: CGFloat
+    var rows = 3
+
+    var body: some View {
+        content.card()
+    }
+
+    @ViewBuilder private var content: some View {
         switch model.agendaAccess {
         case .unknown:
-            PillButton(title: "Mon agenda", symbol: "calendar") { model.askAgenda() }
+            VStack(spacing: 8) {
+                if width > 300 {
+                    Text("Tes prochains rendez-vous ici").font(.system(size: 12)).foregroundStyle(secondary)
+                }
+                PillButton(title: "Mon agenda", symbol: "calendar") { model.askAgenda() }
+            }
         case .refused:
             VStack(spacing: 5) {
                 Text("Agenda non autorisé").font(.system(size: 10)).foregroundStyle(secondary)
                 PillButton(title: "Réglages", symbol: "gearshape") { model.openPrivacySettings("Calendars") }
             }
         case .granted:
-            VStack(alignment: .leading, spacing: 3) {
-                if let event = model.event {
-                    Text(event.start, format: .dateTime.weekday(.abbreviated).hour().minute())
-                        .font(.system(size: 11, weight: .bold)).foregroundStyle(Color(red: 1, green: 0.45, blue: 0.4))
-                    Text(event.title).font(.system(size: 11, weight: .medium)).lineLimit(3)
-                } else {
-                    Text("Rien dans les 48 heures").font(.system(size: 11)).foregroundStyle(secondary)
-                }
-                Spacer(minLength: 0)
+            if width > 300 {
+                wide
+            } else if width > PanelLayout.narrowSide {
+                list(Array(model.events.prefix(rows)))
+            } else {
+                narrow
             }
-            .frame(maxWidth: .infinity, alignment: .leading)
         }
+    }
+
+    private var narrow: some View {
+        VStack(alignment: .leading, spacing: 3) {
+            if let event = model.events.first {
+                Text(event.start, format: .dateTime.weekday(.abbreviated).hour().minute())
+                    .font(.system(size: 11, weight: .bold)).foregroundStyle(agendaRed)
+                Text(event.title).font(.system(size: 11, weight: .medium)).lineLimit(3)
+            } else {
+                Text("Rien dans les 48 heures").font(.system(size: 11)).foregroundStyle(secondary)
+            }
+            Spacer(minLength: 0)
+        }
+        .frame(maxWidth: .infinity, alignment: .leading)
+    }
+
+    @ViewBuilder private var wide: some View {
+        if let next = model.events.first {
+            let later = Array(model.events.dropFirst().prefix(3))
+            HStack(alignment: .top, spacing: 16) {
+                hero(next).frame(maxWidth: .infinity, alignment: .leading)
+                if !later.isEmpty {
+                    list(later).frame(width: min(220, width * 0.42))
+                }
+            }
+            .padding(.horizontal, 4)
+        } else {
+            VStack(spacing: 6) {
+                Image(systemName: "calendar").font(.system(size: 22))
+                Text("Rien dans les 48 heures").font(.system(size: 12, weight: .medium))
+            }
+            .foregroundStyle(secondary)
+        }
+    }
+
+    /// Le prochain, en grand : dans combien de temps, quoi, et jusqu'à quand.
+    private func hero(_ event: NextEvent) -> some View {
+        VStack(alignment: .leading, spacing: 5) {
+            Text(AgendaText.soon(start: event.start, end: event.end, now: Date()))
+                .font(.system(size: 12, weight: .bold)).foregroundStyle(agendaRed)
+            Text(event.title).font(.system(size: 17, weight: .semibold)).lineLimit(3)
+            Spacer(minLength: 0)
+            HStack(spacing: 4) {
+                Text(event.start, format: startFormat(event.start))
+                Text(verbatim: "–")
+                Text(event.end, format: .dateTime.hour().minute())
+            }
+            .font(.system(size: 12).monospacedDigit()).foregroundStyle(secondary)
+        }
+        .padding(.vertical, 4)
+    }
+
+    private func list(_ events: [NextEvent]) -> some View {
+        VStack(alignment: .leading, spacing: 8) {
+            if events.isEmpty {
+                Text("Rien dans les 48 heures").font(.system(size: 11)).foregroundStyle(secondary)
+            }
+            ForEach(events.indices, id: \.self) { index in
+                VStack(alignment: .leading, spacing: 1) {
+                    Text(events[index].start, format: startFormat(events[index].start))
+                        .font(.system(size: 10, weight: .bold)).foregroundStyle(agendaRed)
+                    Text(events[index].title).font(.system(size: 11, weight: .medium)).lineLimit(1)
+                }
+            }
+            Spacer(minLength: 0)
+        }
+        .frame(maxWidth: .infinity, alignment: .leading)
     }
 }
 

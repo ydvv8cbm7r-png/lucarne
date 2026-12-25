@@ -244,4 +244,41 @@ check("elle s'arrête à la fin", playback.position(at: 500) == 100)
 check("en pause, elle ne bouge pas", playback.moved(to: 60, playing: false).position(at: 90) == 20)
 check("horloge", playClock(65) == "1:05" && playClock(3723) == "1:02:03" && playClock(-2) == "0:00")
 
+// La place des cartes : toujours toute la largeur, quelles que soient celles qu'on garde.
+var filled = true
+for choice in 0..<16 {
+    let middle = choice & 2 != 0, agenda = choice & 4 != 0, mirror = choice & 8 != 0
+    let plan = PanelLayout.make(width: 556, music: choice & 1 != 0, middle: middle,
+                                agenda: agenda, mirror: mirror)
+    let shown = [plan.music, plan.middle, plan.side].filter { $0 > 0 }
+    if shown.isEmpty { filled = filled && choice == 0; continue }
+    let used = shown.reduce(0, +) + PanelLayout.gap * CGFloat(shown.count - 1)
+    filled = filled && used == 556 && shown.allSatisfy { $0 >= PanelLayout.narrowSide }
+}
+check("les cartes gardées occupent toute la largeur", filled)
+check("tout activé : comme avant",
+      PanelLayout.make(width: 556, music: true, middle: true, agenda: true, mirror: true)
+      == PanelLayout(music: 216, middle: 188, side: 132))
+check("musique seule : tout le panneau",
+      PanelLayout.make(width: 556, music: true, middle: false, agenda: false, mirror: false)
+      == PanelLayout(music: 556, middle: 0, side: 0))
+check("sans musique, l'agenda prend sa place",
+      PanelLayout.make(width: 556, music: false, middle: true, agenda: true, mirror: true)
+      == PanelLayout(music: 0, middle: 330, side: 216))
+check("rien d'activé : aucune carte",
+      PanelLayout.make(width: 556, music: false, middle: false, agenda: false, mirror: false).isEmpty)
+
+// Dans combien de temps commence un rendez-vous.
+var paris = Calendar(identifier: .gregorian)
+paris.timeZone = TimeZone(identifier: "Europe/Paris")!
+let noon = paris.date(from: DateComponents(year: 2026, month: 12, day: 25, hour: 12))!
+func soon(_ minutes: Double) -> String {
+    let start = noon.addingTimeInterval(minutes * 60)
+    return AgendaText.soon(start: start, end: start.addingTimeInterval(3600), now: noon, calendar: paris)
+}
+check("rendez-vous en cours", soon(-10) == "En cours")
+check("dans quelques minutes", soon(25) == "Dans 25 min")
+check("plus tard dans la journée", soon(120) == "Dans 2 h" && soon(185) == "Dans 3 h 05")
+check("le lendemain et après", soon(24 * 60) == "Demain" && soon(47 * 60) == "Après-demain")
+
 if failures > 0 { fatalError("\(failures) test(s) en échec") }

@@ -63,7 +63,7 @@ struct Cover: View {
             }
         }
         .frame(width: size, height: size)
-        .clipShape(RoundedRectangle(cornerRadius: round ? size / 2 : size * 0.22,
+        .clipShape(RoundedRectangle(cornerRadius: round ? size / 2 : min(size * 0.22, 16),
                                     style: round ? .circular : .continuous))
         .animation(.easeInOut(duration: 0.4), value: image.map { ObjectIdentifier($0) })
     }
