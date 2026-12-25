@@ -220,7 +220,7 @@ struct Equalizer: View {
             case .pulse:
                 // Les graves au milieu, les aigus vers les bords.
                 bars(Array(meter.bars.reversed()) + Array(meter.bars.dropFirst()),
-                     width: large ? 3.5 : 2, spacing: large ? 2.5 : 1.5)
+                     width: large ? 3.5 : 1.75, spacing: large ? 2.5 : 1)
             case .wave:
                 TimelineView(.animation(paused: !moving)) { timeline in
                     wave(timeline.date.timeIntervalSinceReferenceDate)

@@ -129,6 +129,9 @@ struct ActivityStrip: View {
     @ObservedObject var model: NotchModel
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
+    /// Le même écart au bord noir des deux côtés : chaque contenu est calé vers l'extérieur.
+    static let inset: CGFloat = 16
+
     /// L'activité en cours, ou celle qui est en train de rentrer dans l'encoche.
     private var shown: Activity? { model.activity ?? model.lastActivity }
 
@@ -146,13 +149,13 @@ struct ActivityStrip: View {
     var body: some View {
         let swap = Materialize.appear(delay: 0.05, reduced: reduceMotion)
         HStack(spacing: 0) {
-            ZStack { leading.id(kind).transition(swap) }
-                .frame(width: NotchGeometry.wing - 8, alignment: .center)
-                .padding(.leading, 8)
+            ZStack(alignment: .leading) { leading.id(kind).transition(swap) }
+                .frame(width: NotchGeometry.wing - Self.inset, alignment: .leading)
+                .padding(.leading, Self.inset)
             Spacer(minLength: 0)
-            ZStack { trailing.id(kind).transition(swap) }
-                .frame(width: NotchGeometry.wing - 8, alignment: .center)
-                .padding(.trailing, 8)
+            ZStack(alignment: .trailing) { trailing.id(kind).transition(swap) }
+                .frame(width: NotchGeometry.wing - Self.inset, alignment: .trailing)
+                .padding(.trailing, Self.inset)
         }
         .frame(height: model.geometry.notch.height)
         .animation(Springs.content, value: kind)
@@ -181,14 +184,14 @@ struct ActivityStrip: View {
         switch shown {
         case .level(let notice)?:
             Capsule().fill(Color.white.opacity(0.22))
-                .frame(width: 32, height: 5)
+                .frame(width: 28, height: 5)
                 .overlay(alignment: .leading) {
-                    Capsule().fill(Color.white).frame(width: max(5, 32 * CGFloat(notice.value)))
+                    Capsule().fill(Color.white).frame(width: max(5, 28 * CGFloat(notice.value)))
                 }
                 .animation(.spring(response: 0.22, dampingFraction: 0.9), value: notice.value)
         case .video(let video)?:
             Text(verbatim: video.amount)
-                .font(.system(size: 11, weight: .semibold)).monospacedDigit()
+                .font(.system(size: 10.5, weight: .semibold)).monospacedDigit()
                 .contentTransition(.numericText())
                 .animation(.snappy(duration: 0.2), value: video.amount)
                 .lineLimit(1).minimumScaleFactor(0.8)
@@ -197,7 +200,7 @@ struct ActivityStrip: View {
                 .font(.system(size: 11, weight: .semibold)).monospacedDigit()
                 .foregroundStyle(battery.plugged ? Color.white : chargeColor(battery))
                 .contentTransition(.numericText())
-                .fixedSize()
+                .lineLimit(1).minimumScaleFactor(0.8)
         case .music?:
             Equalizer(meter: model.meter, style: model.spectrumStyle, tint: model.tint,
                       moving: model.state == .activity && model.track?.playing == true)
@@ -234,7 +237,7 @@ struct BannerStrip: View {
                 video(current, duration).transition(.opacity)
             }
         }
-        .padding(.horizontal, 20)
+        .padding(.horizontal, ActivityStrip.inset)   // aligné avec ce qui est au-dessus
         .padding(.bottom, 4)
         .animation(.easeInOut(duration: 0.25), value: banner)
     }
