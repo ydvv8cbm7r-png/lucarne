@@ -395,7 +395,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMe
                            "battery.100", "battery.75", "battery.50", "battery.25", "tray.and.arrow.down",
                            "square.and.arrow.up", "trash", "doc.fill", "xmark.circle.fill", "camera.fill",
                            "calendar", "speaker.slash.fill", "speaker.wave.1.fill", "speaker.wave.2.fill",
-                           "speaker.wave.3.fill", "sun.max.fill", "keyboard", "goforward", "gobackward"]
+                           "speaker.wave.3.fill", "sun.max.fill", "keyboard", "goforward", "gobackward",
+                           "arrow.clockwise", "doc.text"]
             let missing = symbols.filter { NSImage(systemSymbolName: $0, accessibilityDescription: nil) == nil }
             check("symboles", missing.isEmpty, missing.joined(separator: ", "))
             if let main = NSScreen.screens.first, let id = FullScreenWatcher.displayID(main) {

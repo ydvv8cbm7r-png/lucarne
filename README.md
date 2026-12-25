@@ -45,7 +45,7 @@ Après une mise à jour, macOS les redemande : le script d'installation efface l
 
 ## Vie privée
 
-Aucune mesure d'audience. Deux appels réseau seulement : quand Musique ne donne pas la pochette (souvent le cas d'un morceau en streaming hors bibliothèque), Lucarne envoie le titre et l'artiste à la recherche d'Apple (iTunes), ce qui se coupe dans les réglages ; et quand tu cliques sur « Mettre à jour », elle télécharge la dernière version depuis GitHub. Le son de la musique est analysé à la volée, jamais enregistré ni envoyé. L'image de la caméra n'est ni enregistrée ni envoyée. Seuls les réglages et les emplacements des fichiers posés sont enregistrés sur le Mac.
+Aucune mesure d'audience. Deux appels réseau seulement : quand Musique ne donne pas la pochette (souvent le cas d'un morceau en streaming hors bibliothèque), Lucarne envoie le titre et l'artiste à la recherche d'Apple (iTunes), ce qui se coupe dans les réglages ; et quand tu cliques sur « Mettre à jour », elle télécharge la dernière version depuis GitHub. Le son de la musique est analysé à la volée, jamais enregistré ni envoyé. L'image de la caméra n'est ni enregistrée ni envoyée. Sont enregistrés sur le Mac, et seulement là : les réglages, les emplacements des fichiers posés, et deux journaux dans `~/Library/Logs` (la dernière mise à jour, et les démarrages et arrêts de la caméra, sans image).
 
 ## Limites de cette première version
 

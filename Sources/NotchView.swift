@@ -997,8 +997,11 @@ struct MirrorCard: View {
         Group {
             switch camera.state {
             case .running:
-                CameraPreview(session: camera.session)
-                    .clipShape(RoundedRectangle(cornerRadius: 14, style: .continuous))
+                if let picture = camera.picture {
+                    CameraPreview(picture: picture)
+                        .id(ObjectIdentifier(picture))
+                        .clipShape(RoundedRectangle(cornerRadius: 14, style: .continuous))
+                }
             case .denied:
                 VStack(spacing: 6) {
                     Text("Caméra non autorisée").font(.system(size: 11))
@@ -1007,7 +1010,16 @@ struct MirrorCard: View {
                 .card()
             case .missing:
                 Text("Aucune caméra trouvée").font(.system(size: 11)).card()
-            case .off:
+            case .failed:
+                VStack(spacing: 6) {
+                    Text("La caméra ne répond pas").font(.system(size: 11))
+                    PillButton(title: "Réessayer", symbol: "arrow.clockwise") { camera.retry() }
+                    PillButton(title: "Voir le détail", symbol: "doc.text") {
+                        NSWorkspace.shared.open(MirrorLog.file)
+                    }
+                }
+                .card()
+            case .off, .starting:
                 Text("Caméra en préparation…").font(.system(size: 11)).foregroundStyle(secondary).card()
             }
         }
