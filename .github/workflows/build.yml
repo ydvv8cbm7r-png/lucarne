@@ -95,9 +95,25 @@ jobs:
           attendre_journal "plein écran : non"
           echo "::notice::Lecteur couvrant tout l'écran : repéré, puis quitté."
 
+          kill $pid || true; sleep 1
+
+          # 3. Les réglages par-dessus une app en plein écran : l'icône, puis la roue dentée.
+          : > "$journal"
+          LUCARNE_REGLAGES=1 LUCARNE_JOURNAL="$journal" /Applications/Lucarne.app/Contents/MacOS/Lucarne > app.log 2>&1 & pid=$!
+          attendre_journal "suivi du plein écran démarré"
+          open -n Couvrir.app --args natif 40
+          for _ in $(seq 1 80); do grep -q "par l'icône" "$journal" && break; sleep 0.5; done
+          screencapture -x "$RUNNER_TEMP/apercus/8-reglages-icone.png"
+          for _ in $(seq 1 40); do grep -q "par l'encoche" "$journal" && break; sleep 0.5; done
+          screencapture -x "$RUNNER_TEMP/apercus/9-reglages-encoche.png"
+          echo "Bureau : $(./outils etat)"
           kill $pid || true
-          sips -Z 960 "$RUNNER_TEMP"/apercus/[567]-*.png > /dev/null
+          sips -Z 960 "$RUNNER_TEMP"/apercus/[5679]-*.png "$RUNNER_TEMP"/apercus/8-reglages-icone.png > /dev/null
           cat "$journal"
+          for voie in "par l'icône" "par l'encoche"; do
+            grep -q "réglages $voie : visibles" "$journal" || { echo "::error::Réglages $voie invisibles en plein écran."; exit 1; }
+          done
+          echo "::notice::Réglages visibles par-dessus une app en plein écran, par l'icône et par l'encoche."
       - name: Aperçus
         if: always()
         shell: bash

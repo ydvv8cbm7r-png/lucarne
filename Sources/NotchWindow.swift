@@ -143,7 +143,7 @@ final class NotchController: NSObject {
     }
 
     /// Pour les essais : suit le plein écran et les annonces dans un fichier, quand on le demande.
-    private static func journal(_ line: String) {
+    static func journal(_ line: String) {
         guard let path = ProcessInfo.processInfo.environment["LUCARNE_JOURNAL"] else { return }
         let url = URL(fileURLWithPath: path)
         let old = (try? String(contentsOf: url, encoding: .utf8)) ?? ""
@@ -329,6 +329,13 @@ final class NotchController: NSObject {
             model.setOpen(false)
         }
         NSHapticFeedbackManager.defaultPerformer.perform(.alignment, performanceTime: .now)
+    }
+
+    /// Referme sans que la souris, encore dessus, ne rouvre aussitôt.
+    func dismiss() {
+        openTask?.cancel()
+        restUntil = ProcessInfo.processInfo.systemUptime + 0.8
+        model.setOpen(false)
     }
 
     // MARK: Fichiers glissés

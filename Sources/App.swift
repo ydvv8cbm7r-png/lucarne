@@ -20,6 +20,10 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMe
     private var notch: NotchController!
     private var item: NSStatusItem!
     private var window: NSWindow?      // les réglages, créés à la première ouverture
+    private lazy var state = SettingsState()
+    private lazy var previewMeter = LevelMeter()   // fait bouger l'aperçu des réglages
+    private lazy var drop = DropPanel(size: SettingsView.size, SettingsView(
+        model: model, updater: updater, state: state, meter: previewMeter))
     private var testStep = 0
     private var testStarted = 0.0
     private var failures = 0
@@ -38,16 +42,17 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMe
         item = NSStatusBar.system.statusItem(withLength: NSStatusItem.squareLength)
         item.button?.image = NSImage(systemSymbolName: "menubar.rectangle",
                                      accessibilityDescription: "Lucarne")
-        let menu = NSMenu()
-        menu.addItem(entry("Réglages…", #selector(showWindow)))
-        menu.addItem(entry("Mettre à jour…", #selector(update)))
-        menu.addItem(.separator())
-        menu.addItem(NSMenuItem(title: "Quitter Lucarne",
-                                action: #selector(NSApplication.terminate(_:)), keyEquivalent: "q"))
-        item.menu = menu
+        item.button?.target = self
+        item.button?.action = #selector(iconClicked)
+        item.button?.sendAction(on: [.leftMouseUp, .rightMouseUp])
 
         notch = NotchController(model: model)
-        model.openSettings = { [weak self] in self?.showWindow() }
+        model.openSettings = { [weak self] in
+            self?.notch.dismiss()
+            self?.showWindow()
+        }
+        previewMeter.screen = { NotchController.screen() }
+        drop.changed = { [weak self] in self?.updatePreview() }
         model.dockChanged = { [weak self] in
             self?.perform(#selector(AppDelegate.applyDockPolicy), with: nil, afterDelay: 0, inModes: [.common])
         }
@@ -63,10 +68,29 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMe
         if (model.showDock || updater.status == .installed) && !launchedAtLogin {
             showWindow()  // ouverte à la main ; au démarrage du Mac, elle reste discrète
         }
+        if ProcessInfo.processInfo.environment["LUCARNE_REGLAGES"] != nil { rehearseFullScreen() }
         // Pour l'essai de la mise à jour : comme un clic sur « Mettre à jour ».
         if ProcessInfo.processInfo.environment["LUCARNE_MAJ"] != nil { update() }
         // Pour le film : les Mac de GitHub n'ont pas de batterie.
         if ProcessInfo.processInfo.environment["LUCARNE_BATTERIE"] != nil { rehearseAlerts() }
+    }
+
+    /// Essai : dès qu'une app est en plein écran, un clic sur l'icône, puis sur la roue dentée.
+    private func rehearseFullScreen() {
+        Task { [weak self] in
+            for _ in 0..<240 where self?.model.fullScreen == false { try? await Task.sleep(nanoseconds: 250_000_000) }
+            try? await Task.sleep(nanoseconds: 2_500_000_000)
+            guard let self = self else { return }
+            self.toggleDrop()
+            try? await Task.sleep(nanoseconds: 1_500_000_000)
+            NotchController.journal("réglages par l'icône : \(self.drop.isOnScreen ? "visibles" : "invisibles")")
+            try? await Task.sleep(nanoseconds: 2_500_000_000)
+            self.drop.close()
+            try? await Task.sleep(nanoseconds: 700_000_000)
+            self.model.openSettings()
+            try? await Task.sleep(nanoseconds: 1_500_000_000)
+            NotchController.journal("réglages par l'encoche : \(self.drop.isOnScreen ? "visibles" : "invisibles")")
+        }
     }
 
     /// Essai filmé : le chargeur est branché, puis vient l'alerte à 20 %.
@@ -104,7 +128,51 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMe
         return false
     }
 
+    /// Un clic sur l'icône déroule les réglages ; un clic droit propose le petit menu.
+    @objc private func iconClicked() {
+        let event = NSApp.currentEvent
+        guard event?.type == .rightMouseUp || event?.modifierFlags.contains(.control) == true else {
+            toggleDrop()
+            return
+        }
+        drop.close()
+        let menu = NSMenu()
+        menu.addItem(entry("Réglages…", #selector(showWindow)))
+        menu.addItem(entry("Mettre à jour…", #selector(update)))
+        menu.addItem(.separator())
+        menu.addItem(NSMenuItem(title: "Quitter Lucarne",
+                                action: #selector(NSApplication.terminate(_:)), keyEquivalent: "q"))
+        item.menu = menu
+        item.button?.performClick(nil)
+        item.menu = nil
+    }
+
+    private func toggleDrop() {
+        if drop.isShown { drop.close(); return }
+        guard let button = item.button, let host = button.window else { return }
+        let anchor = host.convertToScreen(button.convert(button.bounds, to: nil))
+        guard let screen = host.screen ?? NotchController.screen() else { return }
+        model.refreshSettings()
+        drop.show(under: anchor, on: screen, from: host)
+    }
+
+    /// L'aperçu ne s'anime que s'il est visible, pour ménager la batterie.
+    private func updatePreview() {
+        let seen = drop.isShown || (window?.isVisible == true && window?.occlusionState.contains(.visible) == true)
+        previewMeter.run(seen ? "aperçu" : nil, listen: false)
+    }
+
+    func windowDidChangeOcclusionState(_ notification: Notification) { updatePreview() }
+
+    /// La fenêtre des réglages. Par-dessus une app en plein écran, macOS ne la montrerait pas :
+    /// le panneau se déroule alors sous l'encoche.
     @objc private func showWindow() {
+        if let screen = NotchController.screen(), FullScreenWatcher.isFullScreen(screen) {
+            model.refreshSettings()
+            drop.show(under: model.geometry.frame(model.geometry.notch), on: screen)
+            return
+        }
+        drop.close()
         let shown = window ?? makeWindow()
         window = shown
         if shown.isMiniaturized { shown.deminiaturize(nil) }
@@ -114,11 +182,16 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMe
     }
 
     private func makeWindow() -> NSWindow {
-        let content = NSHostingController(rootView: SettingsView(model: model, updater: updater))
+        let content = NSHostingController(rootView: SettingsView(
+            model: model, updater: updater, state: state, meter: previewMeter, inWindow: true)
+            .frame(height: min(SettingsView.size.height + 14, (NSScreen.main?.visibleFrame.height ?? 800) - 40))
+            .ignoresSafeArea())
         content.sizingOptions = .preferredContentSize
         let made = NSWindow(contentViewController: content)
         made.title = "Lucarne"
-        made.styleMask = [.titled, .closable, .miniaturizable]
+        made.styleMask = [.titled, .closable, .miniaturizable, .fullSizeContentView]
+        made.isMovableByWindowBackground = true
+        made.collectionBehavior = [.moveToActiveSpace]     // elle vient à toi, pas l'inverse
         made.titleVisibility = .hidden
         made.titlebarAppearsTransparent = true
         made.isReleasedWhenClosed = false
@@ -283,6 +356,11 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMe
         if (try? camera.run()) != nil { camera.waitUntilExit() }
     }
 
+    /// Tout l'écran, pour voir le panneau à sa place.
+    private func photographAll(_ name: String) {
+        photograph(name, size: model.geometry.screen.size)
+    }
+
     /// Une pochette inventée pour l'essai : orange, un disque jaune.
     private func testCover() -> NSImage {
         NSImage(size: NSSize(width: 200, height: 200), flipped: false) { rect in
@@ -397,7 +475,12 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMe
                            "square.and.arrow.up", "trash", "doc.fill", "xmark.circle.fill", "camera.fill",
                            "calendar", "speaker.slash.fill", "speaker.wave.1.fill", "speaker.wave.2.fill",
                            "speaker.wave.3.fill", "sun.max.fill", "keyboard", "goforward", "gobackward",
-                           "arrow.clockwise", "doc.text", "timer", "bell.fill", "plus", "xmark", "video.fill"]
+                           "arrow.clockwise", "doc.text", "timer", "bell.fill", "plus", "xmark", "video.fill",
+                           "sparkles", "briefcase.fill", "moon.fill", "tray.and.arrow.down.fill", "waveform",
+                           "textformat", "metronome.fill", "photo.fill", "magnifyingglass", "lock.shield.fill",
+                           "play.rectangle.fill", "cursorarrow.rays", "cursorarrow", "hand.draw.fill",
+                           "cup.and.saucer", "cup.and.saucer.fill", "speedometer", "dock.rectangle", "power",
+                           "arrow.down.circle", "doc.richtext.fill", "doc.text.fill", "person.crop.circle.fill"]
             let missing = symbols.filter { NSImage(systemSymbolName: $0, accessibilityDescription: nil) == nil }
             check("symboles", missing.isEmpty, missing.joined(separator: ", "))
             if let main = NSScreen.screens.first, let id = FullScreenWatcher.displayID(main) {
@@ -478,7 +561,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMe
                       "(\(window.frame) dans \(visible))")
             }
             check("icône dans le Dock", NSApp.activationPolicy() == .regular)
-            snapshot(window?.contentView, "4-reglages")
+            snapshot(window?.contentView, "4-reglages", scale: 2)
             window?.performClose(nil)
             model.showDock = false
         case 13:
@@ -773,6 +856,40 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMe
             snapshot(notch.content, "40-rejoindre", scale: 2)
             model.rehearseAgenda(nil)
             model.setOpen(false)
+        // Les réglages, onglet par onglet, dans le panneau qui se déroule de l'icône.
+        case 104:
+            model.choice = Mood.all.choice
+            check("ambiance « Tout »", model.choice == Mood.all.choice && model.showTimer && model.halo)
+            state.page = .essential
+            toggleDrop()
+        case 105: break
+        case 106:
+            check("panneau des réglages déroulé", drop.isShown && drop.isOnScreen)
+            check("l'aperçu bouge", previewMeter.clock.running)
+            photographAll("41-reglages-essentiel")
+            state.page = .music
+        case 107: break
+        case 108:
+            photographAll("42-reglages-musique")
+            state.page = .alerts
+        case 109: break
+        case 110:
+            photographAll("43-reglages-alertes")
+            state.page = .general
+            model.awake = true
+        case 111: break
+        case 112:
+            photographAll("44-reglages-general")
+            model.awake = false
+            for mood in Mood.allCases {
+                model.choice = mood.choice
+                check("ambiance « \(mood.name) » reconnue", model.choice == mood.choice)
+            }
+            model.choice = Mood.all.choice
+            toggleDrop()
+        case 113: break
+        case 114:
+            check("panneau refermé, aperçu arrêté", !drop.isShown && !drop.isOnScreen && !previewMeter.clock.running)
         default:
             model.clearShelf()
             try? FileManager.default.removeItem(at: sample)

@@ -75,7 +75,39 @@ final class NotchModel: ObservableObject {
             meter.retime()
         }
     }
+    /// Pause café : le Mac reste éveillé. Pas gardé d'un lancement à l'autre, pour ne pas vider la batterie.
+    @Published var awake = false {
+        didSet {
+            guard awake != oldValue else { return }
+            if let running = vigil { ProcessInfo.processInfo.endActivity(running) }
+            vigil = awake ? ProcessInfo.processInfo.beginActivity(
+                options: [.idleDisplaySleepDisabled, .idleSystemSleepDisabled], reason: "Pause café") : nil
+        }
+    }
+    private var vigil: NSObjectProtocol?
     @Published private(set) var openAtLogin = false
+
+    /// Les réglages tout prêts changent tout cela d'un coup.
+    var choice: Choice {
+        get {
+            Choice(music: showMusic, wings: showMusic && musicWings, halo: showMusic && musicWings && halo,
+                   titles: showMusic && musicWings && announceTracks,
+                   files: showFiles, agenda: showAgenda, mirror: showMirror, timer: showTimer)
+        }
+        set {
+            showMusic = newValue.music
+            // Sans musique, on garde ses préférences pour le jour où elle revient.
+            if newValue.music {
+                musicWings = newValue.wings
+                if newValue.wings { halo = newValue.halo; announceTracks = newValue.titles }
+            }
+            showFiles = newValue.files
+            showAgenda = newValue.agenda
+            showMirror = newValue.mirror
+            showTimer = newValue.timer
+            refreshAgenda()
+        }
+    }
 
     // MARK: État affiché
 
@@ -398,6 +430,7 @@ final class NotchModel: ObservableObject {
         let plugged = NotchRules.plugChanged(from: battery, to: found)
         let low = NotchRules.lowCrossed(from: battery, to: found)
         battery = found
+        if low { awake = false }     // la pause café ne vide pas la batterie
         guard plugged || low, showBattery else { return }
         charge = found
         chargeTimer?.cancel()

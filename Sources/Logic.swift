@@ -589,3 +589,48 @@ struct SwipeReader {
         return nil
     }
 }
+
+/// Ce que montre l'encoche, d'un seul coup d'œil.
+struct Choice: Equatable {
+    var music = true, wings = true, halo = true, titles = true
+    var files = true, agenda = true, mirror = true, timer = true
+}
+
+/// Des réglages tout prêts.
+enum Mood: String, CaseIterable, Identifiable {
+    case all, music, work, quiet
+
+    var id: String { rawValue }
+    var name: String {
+        switch self {
+        case .all: return "Tout"
+        case .music: return "Musique"
+        case .work: return "Travail"
+        case .quiet: return "Discret"
+        }
+    }
+    var symbol: String {
+        switch self {
+        case .all: return "sparkles"
+        case .music: return "music.note"
+        case .work: return "briefcase.fill"
+        case .quiet: return "moon.fill"
+        }
+    }
+    var note: String {
+        switch self {
+        case .all: return "Toutes les cartes et toutes les animations"
+        case .music: return "Le grand lecteur, le halo et le spectre, rien d'autre"
+        case .work: return "Fichiers, rendez-vous, miroir et minuteur"
+        case .quiet: return "Tout reste dans l'encoche ouverte, rien autour"
+        }
+    }
+    var choice: Choice {
+        switch self {
+        case .all: return Choice()
+        case .music: return Choice(files: false, agenda: false, mirror: false, timer: false)
+        case .work: return Choice(music: false, wings: false, halo: false, titles: false)
+        case .quiet: return Choice(wings: false, halo: false, titles: false)
+        }
+    }
+}

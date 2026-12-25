@@ -12,10 +12,12 @@ struct CoverArt: View {
     let size: CGFloat
     /// Faux quand elle n'est pas à l'écran : le disque n'a pas besoin de tourner.
     var visible = true
+    /// Un style précis, pour le montrer dans les réglages.
+    var style: CoverStyle? = nil
 
     var body: some View {
         ZStack {
-            switch model.coverStyle {
+            switch style ?? model.coverStyle {
             case .square:
                 Cover(image: model.cover, tint: model.tint, size: size)
                     .transition(.scale(scale: 0.8).combined(with: .opacity))
@@ -35,7 +37,7 @@ struct CoverArt: View {
             }
         }
         .frame(width: size, height: size)
-        .animation(Springs.content, value: model.coverStyle)
+        .animation(Springs.content, value: style ?? model.coverStyle)
     }
 }
 

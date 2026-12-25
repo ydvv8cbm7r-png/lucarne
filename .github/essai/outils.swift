@@ -135,6 +135,23 @@ case "couvrir":
     }
     app.run()
 
+case "natif":
+    // natif SECONDES : une fenêtre qui passe dans le vrai plein écran de macOS, comme Safari.
+    let app = NSApplication.shared
+    app.setActivationPolicy(.regular)
+    let seconds = arguments.count > 1 ? Double(arguments[1]) ?? 20 : 20
+    DispatchQueue.main.async {
+        let window = NSWindow(contentRect: NSRect(x: 200, y: 200, width: 900, height: 600),
+                              styleMask: [.titled, .resizable, .closable], backing: .buffered, defer: false)
+        window.backgroundColor = .systemTeal
+        window.collectionBehavior = [.fullScreenPrimary]
+        window.makeKeyAndOrderFront(nil)
+        app.activate(ignoringOtherApps: true)
+        DispatchQueue.main.asyncAfter(deadline: .now() + 1.5) { window.toggleFullScreen(nil) }
+        DispatchQueue.main.asyncAfter(deadline: .now() + seconds) { exit(0) }
+    }
+    app.run()
+
 case "souris":
     // souris X Y : déplace la souris (origine en haut à gauche de l'écran).
     let point = CGPoint(x: Double(arguments[1]) ?? 0, y: Double(arguments[2]) ?? 0)

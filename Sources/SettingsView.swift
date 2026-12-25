@@ -1,154 +1,268 @@
 import SwiftUI
 
-/// La fenêtre de l'app : ce que montre l'encoche, et comment elle s'ouvre.
+enum SettingsPage: Hashable { case essential, music, alerts, general }
+
+/// L'onglet affiché, partagé entre le panneau et la fenêtre.
+@MainActor
+final class SettingsState: ObservableObject {
+    @Published var page = SettingsPage.essential
+}
+
+/// Les réglages : un aperçu en haut, quatre onglets, et une phrase claire par réglage.
 struct SettingsView: View {
     @ObservedObject var model: NotchModel
     @ObservedObject var updater: Updater
+    @ObservedObject var state: SettingsState
+    let meter: LevelMeter
+    /// Dans une vraie fenêtre, on laisse la place des boutons rouge et jaune.
+    var inWindow = false
+    @LocalState private var demo = Demo.style
 
+    static let size = CGSize(width: 392, height: 640)
     private static let icon: NSImage? = Bundle.main.url(forResource: "AppIcon", withExtension: "icns")
         .flatMap { NSImage(contentsOf: $0) }
     private static let version =
         Bundle.main.object(forInfoDictionaryKey: "CFBundleShortVersionString") as? String ?? ""
 
     var body: some View {
-        VStack(spacing: 0) {
-            HStack(spacing: 12) {
-                if let icon = Self.icon {
-                    Image(nsImage: icon).resizable().frame(width: 44, height: 44)
-                        .clipShape(RoundedRectangle(cornerRadius: 10, style: .continuous))
-                }
-                VStack(alignment: .leading, spacing: 2) {
-                    Text("Lucarne").font(.system(size: 20, weight: .bold))
-                    Text("Version \(Self.version) · survole l'encoche")
-                        .font(.system(size: 11)).foregroundStyle(.secondary)
-                }
-                Spacer()
-                Button("Mettre à jour") { updater.start() }
-                    .disabled(updater.busy)
-                    .help("Installe la dernière version publiée sur GitHub")
+        VStack(spacing: 12) {
+            header
+            PreviewStage(model: model, meter: meter, demo: demo)
+            TabStrip(items: [
+                .init(tab: .essential, title: "Essentiel", symbol: "sparkles"),
+                .init(tab: .music, title: "Musique", symbol: "music.note"),
+                .init(tab: .alerts, title: "Alertes", symbol: "bell.fill"),
+                .init(tab: .general, title: "Général", symbol: "gearshape.fill"),
+            ], selection: $state.page)
+            ScrollView(showsIndicators: false) {
+                VStack(spacing: 16) { page }
+                    .padding(.bottom, 16)
+                    .modifier(PageChange(page: state.page))
             }
-            .padding(.horizontal, 20)
-            .padding(.top, 14)
-            updateStatus
+        }
+        .padding(.horizontal, 16)
+        .padding(.top, inWindow ? 30 : 16)
+        .frame(width: Self.size.width)
+        .frame(maxHeight: .infinity, alignment: .top)
+        .onChange(of: state.page) { _, page in demo = Self.first(page) }
+        .environment(\.locale, Locale(identifier: "fr_FR"))
+    }
 
-            Form {
-                Section("Style") {
-                    Picker("Pochette", selection: $model.coverStyle) {
-                        ForEach(CoverStyle.allCases) { Text($0.name).tag($0) }
+    private static func first(_ page: SettingsPage) -> Demo {
+        switch page {
+        case .essential: return .style
+        case .music: return .wings
+        case .alerts: return .battery
+        case .general: return .hover
+        }
+    }
+
+    @ViewBuilder private var page: some View {
+        switch state.page {
+        case .essential: essential
+        case .music: music
+        case .alerts: alerts
+        case .general: general
+        }
+    }
+
+    // MARK: En-tête
+
+    private var header: some View {
+        HStack(spacing: 11) {
+            if let icon = Self.icon {
+                Image(nsImage: icon).resizable().interpolation(.high).frame(width: 40, height: 40)
+                    .clipShape(RoundedRectangle(cornerRadius: 9.5, style: .continuous))
+            }
+            VStack(alignment: .leading, spacing: 1) {
+                Text("Lucarne").font(.system(size: 18, weight: .bold))
+                status.font(.system(size: 11)).foregroundColor(.secondary)
+            }
+            Spacer(minLength: 6)
+            if case .failed = updater.status {
+                HeaderButton(symbol: "doc.text", help: "Voir le détail de l'échec") { NSWorkspace.shared.open(updater.log) }
+            }
+            HeaderButton(symbol: "arrow.down.circle", help: "Mettre à jour Lucarne") { updater.start() }
+                .disabled(updater.busy)
+            HeaderButton(symbol: "power", help: "Quitter Lucarne") { NSApp.terminate(nil) }
+        }
+    }
+
+    @ViewBuilder private var status: some View {
+        switch updater.status {
+        case .idle: Text("Version \(Self.version)")
+        case .working(let step):
+            HStack(spacing: 6) { ProgressView().controlSize(.mini); Text(step) }
+        case .upToDate: Text("Version \(Self.version), la plus récente")
+        case .installed: Text("Version \(Self.version) installée")
+        case .failed(let why): Text(why).foregroundColor(.orange).lineLimit(3)
+        }
+    }
+
+    // MARK: Essentiel
+
+    @ViewBuilder private var essential: some View {
+        RowGroup("Ambiance") {
+            HStack(spacing: 8) {
+                ForEach(Mood.allCases) { mood in moodCard(mood) }
+            }
+            .padding(10)
+        }
+        RowGroup("Dans l'encoche ouverte") {
+            row("music.note", .pink, "Musique", "Pochette, boutons et avancement", $model.showMusic, .style)
+            row("tray.and.arrow.down.fill", .blue, "Fichiers", "À garder sous la main ou à envoyer par AirDrop", $model.showFiles, .files)
+            row("calendar", .red, "Rendez-vous", "Le prochain dans les 48 heures", $model.showAgenda, .agenda)
+            row("camera.fill", .green, "Miroir", "La caméra, avant une visio", $model.showMirror, .mirror)
+            row("timer", .orange, "Minuteur", "De 5 à 50 minutes", $model.showTimer, .timer)
+        }
+    }
+
+    private func moodCard(_ mood: Mood) -> some View {
+        let chosen = model.choice == mood.choice
+        return Button {
+            withAnimation(.spring(response: 0.34, dampingFraction: 0.8)) { model.choice = mood.choice }
+            demo = mood.choice.halo ? .halo : mood.choice.wings ? .wings : mood == .work ? .agenda : .dock
+        } label: {
+            VStack(spacing: 5) {
+                Image(systemName: mood.symbol).font(.system(size: 18, weight: .semibold)).frame(height: 22)
+                Text(mood.name).font(.system(size: 11.5, weight: .semibold))
+            }
+            .foregroundColor(chosen ? .white : .primary)
+            .frame(maxWidth: .infinity)
+            .frame(height: 62)
+            .background(RoundedRectangle(cornerRadius: 12, style: .continuous)
+                .fill(chosen ? Color.accentColor : Color.primary.opacity(0.07)))
+            .contentShape(Rectangle())
+        }
+        .buttonStyle(LivelyButtonStyle(grow: 1.03))
+        .help(mood.note)
+        .accessibilityAddTraits(chosen ? [.isSelected] : [])
+    }
+
+    // MARK: Musique
+
+    @ViewBuilder private var music: some View {
+        if model.showMusic {
+            RowGroup("Pochette") {
+                HStack(spacing: 8) {
+                    ForEach(CoverStyle.allCases) { style in
+                        styleCard(style.name, chosen: model.coverStyle == style) {
+                            CoverArt(model: model, size: 46, style: style)
+                        } action: { model.coverStyle = style }
                     }
-                    .pickerStyle(.segmented)
-                    Picker("Spectre du son", selection: $model.spectrumStyle) {
-                        ForEach(SpectrumStyle.allCases) { Text($0.name).tag($0) }
-                    }
-                    .pickerStyle(.segmented)
-                    Text("Dans l'encoche ouverte, un clic sur la pochette ou sur le spectre change aussi de style.")
-                        .font(.system(size: 11)).foregroundStyle(.secondary)
                 }
-                .disabled(!model.showMusic)
-                Section("Musique") {
-                    Toggle("Musique", isOn: $model.showMusic)
-                    Toggle("Animation autour de l'encoche pendant la musique", isOn: $model.musicWings)
-                        .disabled(!model.showMusic)
-                    Toggle("Pochette de l'album et ses couleurs", isOn: $model.showCover)
-                        .disabled(!model.showMusic)
-                    Toggle("Chercher la pochette chez Apple si Musique ne la donne pas", isOn: $model.onlineCover)
-                        .disabled(!model.showMusic || !model.showCover)
-                    Toggle("Barres au rythme du son", isOn: $model.followSound)
-                        .disabled(!model.showMusic)
-                    Toggle("Halo autour de l'encoche au rythme de la musique", isOn: $model.halo)
-                        .disabled(!model.showMusic || !model.musicWings)
-                    Toggle("Titre sous l'encoche quand le morceau change", isOn: $model.announceTracks)
-                        .disabled(!model.showMusic || !model.musicWings)
-                    LabeledContent("Pochette ou rythme absents ?") {
+                .padding(10)
+            }
+            RowGroup("Spectre du son") {
+                HStack(spacing: 8) {
+                    ForEach(SpectrumStyle.allCases) { style in
+                        styleCard(style.name, chosen: model.spectrumStyle == style) {
+                            Equalizer(meter: meter, style: style, tint: model.tint, moving: true, height: 26)
+                                .scaleEffect(1.25)
+                        } action: { model.spectrumStyle = style }
+                    }
+                }
+                .padding(10)
+            }
+            RowGroup("Autour de l'encoche fermée") {
+                row("waveform", .purple, "Pochette et spectre", "De chaque côté de l'encoche", $model.musicWings, .wings)
+                if model.musicWings {
+                    row("sun.max.fill", .orange, "Halo", "Une lumière qui bat avec les graves", $model.halo, .halo)
+                    row("textformat", .blue, "Titre du morceau", "Il descend un instant quand il change", $model.announceTracks, .title)
+                }
+            }
+            RowGroup("Son et couleurs") {
+                row("metronome.fill", .pink, "Suivre le vrai son", "Sinon, une simple animation", $model.followSound, .wings)
+                row("photo.fill", .teal, "Couleurs de la pochette", nil, $model.showCover, .style)
+                if model.showCover {
+                    row("magnifyingglass", .indigo, "Chercher la pochette chez Apple", "Si Musique ne la donne pas", $model.onlineCover, .style)
+                }
+                Row("lock.shield.fill", .gray, "Rien ne bouge ?",
+                    note: model.musicRefused ? "Lucarne n'est pas autorisée à lire Musique." : "Vérifie les deux autorisations") {
+                    VStack(spacing: 5) {
                         Button("Automatisation") { model.openPrivacySettings("Automation") }
                         Button("Son du système") { model.openPrivacySettings("ScreenCapture") }
                     }
-                    if model.musicRefused {
-                        Text("Lucarne n'est pas autorisée à lire Musique.")
-                            .font(.system(size: 11)).foregroundStyle(.orange)
-                    }
-                }
-                Section("Dans l'encoche") {
-                    Toggle("Fichiers et AirDrop", isOn: $model.showFiles)
-                    Toggle("Prochain rendez-vous", isOn: $model.showAgenda)
-                    Toggle("Prévenir 5 minutes avant un rendez-vous", isOn: $model.remind)
-                        .disabled(!model.showAgenda)
-                    Toggle("Minuteur", isOn: $model.showTimer)
-                    Toggle("Miroir (caméra)", isOn: $model.showMirror)
-                    Toggle("Batterie et chargeur", isOn: $model.showBattery)
-                    Toggle("Volume, lumière et vidéo", isOn: $model.showLevels)
-                    Text(rebordNote).font(.system(size: 11)).foregroundStyle(.secondary)
-                }
-                Section("Fonctionnement") {
-                    Toggle("S'ouvrir au survol (sinon au clic)", isOn: $model.openOnHover)
-                    Toggle("Balayer l'encoche à deux doigts", isOn: $model.swipes)
-                    Text("À gauche ou à droite : change de morceau. Vers le bas : ouvre. Vers le haut : ferme.")
-                        .font(.system(size: 11)).foregroundStyle(.secondary)
-                    Toggle("Animations à la vitesse maximale de l'écran", isOn: $model.fullRate)
-                    Text(rateNote).font(.system(size: 11)).foregroundStyle(.secondary)
-                    Toggle("Rien à côté de l'encoche en plein écran", isOn: $model.quietInFullScreen)
-                    Toggle("Icône dans le Dock", isOn: $model.showDock)
-                    Toggle("Ouvrir au démarrage du Mac", isOn: Binding(
-                        get: { model.openAtLogin }, set: { model.setOpenAtLogin($0) }))
+                    .controlSize(.small)
                 }
             }
-            .formStyle(.grouped)
-
-            HStack {
-                Button("Essayer l'affichage") {
-                    model.showLevel(LevelNotice(kind: .brightness, value: 0.65))
-                }
-                .disabled(!model.showLevels)
-                Spacer()
-                Button("Quitter Lucarne") { NSApp.terminate(nil) }
+        } else {
+            RowGroup {
+                row("music.note", .pink, "Musique", "Active-la pour choisir son style", $model.showMusic, .style)
             }
-            .padding(.horizontal, 20)
-            .padding(.bottom, 14)
         }
-        .frame(width: 440, height: height)
-        .environment(\.locale, Locale(identifier: "fr_FR"))
+    }
+
+    private func styleCard<Art: View>(_ name: String, chosen: Bool, @ViewBuilder art: () -> Art,
+                                      action: @escaping () -> Void) -> some View {
+        Button {
+            withAnimation(.spring(response: 0.3, dampingFraction: 0.8)) { action() }
+            demo = .style
+        } label: {
+            VStack(spacing: 6) {
+                ZStack {
+                    RoundedRectangle(cornerRadius: 12, style: .continuous).fill(Color.black)
+                    art().foregroundColor(.white)
+                }
+                .frame(height: 62)
+                .overlay(RoundedRectangle(cornerRadius: 12, style: .continuous)
+                    .strokeBorder(Color.accentColor, lineWidth: chosen ? 2.5 : 0))
+                Text(name).font(.system(size: 11, weight: chosen ? .semibold : .regular))
+                    .foregroundColor(chosen ? .primary : .secondary).lineLimit(1).minimumScaleFactor(0.8)
+            }
+            .frame(maxWidth: .infinity)
+            .contentShape(Rectangle())
+        }
+        .buttonStyle(LivelyButtonStyle(grow: 1.03))
+        .accessibilityAddTraits(chosen ? [.isSelected] : [])
+    }
+
+    // MARK: Alertes
+
+    @ViewBuilder private var alerts: some View {
+        RowGroup("L'encoche te prévient") {
+            row("battery.25", .green, "Batterie", "Chargeur, puis alertes à 20 et 10 %", $model.showBattery, .battery)
+            if model.showAgenda {
+                row("bell.fill", .red, "Avant un rendez-vous", "Cinq minutes avant le début", $model.remind, .reminder)
+            }
+            row("speaker.wave.2.fill", .blue, "Volume, lumière et vidéo",
+                model.rebordRunning ? "Avec les réglages de Rebord, qui est ouvert" : "La lumière et la vidéo demandent Rebord",
+                $model.showLevels, .levels)
+        }
+        RowGroup("Rester discret") {
+            row("play.rectangle.fill", .indigo, "Rien en plein écran", "Film, jeu ou présentation sans rien autour de l'encoche", $model.quietInFullScreen, .fullScreen)
+        }
+        Button("Essayer l'affichage dans l'encoche") {
+            model.showLevel(LevelNotice(kind: .brightness, value: 0.65))
+        }
+        .disabled(!model.showLevels)
+    }
+
+    // MARK: Général
+
+    @ViewBuilder private var general: some View {
+        RowGroup("Gestes") {
+            row("cursorarrow.rays", .blue, "Ouvrir au survol", "Sinon, d'un clic sur l'encoche", $model.openOnHover, .hover)
+            row("hand.draw.fill", .orange, "Balayer à deux doigts", "Côtés : change de morceau. Bas : ouvre. Haut : ferme.", $model.swipes, .swipe)
+        }
+        RowGroup("Le Mac") {
+            row("cup.and.saucer.fill", .brown, "Pause café", "L'écran ne s'éteint plus, jusqu'à ce que tu la coupes", $model.awake, .coffee)
+            row("speedometer", .pink, "Animations au maximum", rateNote, $model.fullRate, .halo)
+        }
+        RowGroup("L'app") {
+            row("dock.rectangle", .indigo, "Icône dans le Dock", nil, $model.showDock, .dock)
+            row("power", .green, "Ouvrir au démarrage du Mac", nil,
+                Binding(get: { model.openAtLogin }, set: { model.setOpenAtLogin($0) }), .dock)
+        }
     }
 
     private var rateNote: String {
         let best = FrameClock.best(NotchController.screen())
-        return best > 60
-            ? "Cet écran affiche jusqu'à \(best) images par seconde. Sans ce réglage, Lucarne en reste à 60."
-            : "Cet écran affiche \(best) images par seconde au plus : Lucarne les utilise toutes. Sur un écran 120 Hz, elle monte à 120."
+        return best > 60 ? "\(best) images par seconde, sinon 60" : "\(best) images par seconde, le maximum de cet écran"
     }
 
-    private var rebordNote: String {
-        model.rebordRunning
-            ? "Rebord est ouvert : sa luminosité, son clavier et la vidéo s'affichent ici, sans sa bulle."
-            : "Avec Rebord ouvert, sa luminosité, son clavier et la vidéo s'affichent aussi dans l'encoche."
-    }
-
-    /// Sur un écran réglé en grand, la fenêtre reste entière et la liste défile.
-    private var height: CGFloat { min(750, (NSScreen.main?.visibleFrame.height ?? 800) - 40) }
-
-    /// Où en est la mise à jour.
-    @ViewBuilder private var updateStatus: some View {
-        Group {
-            switch updater.status {
-            case .idle:
-                EmptyView()
-            case .working(let step):
-                HStack(spacing: 8) {
-                    ProgressView().controlSize(.small)
-                    Text(step)
-                }
-            case .upToDate:
-                Label("Tu as déjà la dernière version.", systemImage: "checkmark.circle.fill")
-            case .installed:
-                Label("Lucarne \(Self.version) vient d'être installée.", systemImage: "checkmark.circle.fill")
-            case .failed(let why):
-                VStack(spacing: 4) {
-                    Text(why).foregroundStyle(.orange).multilineTextAlignment(.center)
-                    Button("Voir le détail") { NSWorkspace.shared.open(updater.log) }
-                }
-            }
-        }
-        .font(.system(size: 12))
-        .padding(.horizontal, 20)
-        .padding(.top, 8)
+    private func row(_ symbol: String, _ color: Color, _ title: String, _ note: String?,
+                     _ isOn: Binding<Bool>, _ shows: Demo) -> some View {
+        SwitchRow(symbol: symbol, color: color, title: title, note: note, isOn: isOn) { demo = shows }
     }
 }

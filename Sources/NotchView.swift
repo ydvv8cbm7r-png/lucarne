@@ -278,7 +278,7 @@ struct ActivityStrip: View {
 // MARK: Autour de l'encoche
 
 /// La lumière de la pochette, qui bat autour de l'encoche avec les graves.
-private struct Halo: View {
+struct Halo: View {
     @ObservedObject var meter: LevelMeter
     let tint: RGB
     let shape: NotchShape
@@ -508,6 +508,14 @@ struct OpenPanel: View {
                     }
                     .font(.system(size: 12, weight: .medium))
                 }
+                Button { model.awake.toggle() } label: {
+                    Image(systemName: model.awake ? "cup.and.saucer.fill" : "cup.and.saucer")
+                        .font(.system(size: 12.5, weight: .semibold))
+                        .foregroundStyle(model.awake ? timerAmber : Color.white)
+                        .contentTransition(.symbolEffect(.replace))
+                }
+                .buttonStyle(LivelyButtonStyle(grow: 1.2))
+                .help(model.awake ? "Fin de la pause café : l'écran peut s'éteindre" : "Pause café : garder l'écran allumé")
                 if model.showTimer {
                     Button { model.timerOpen.toggle() } label: {
                         Image(systemName: "timer").font(.system(size: 13, weight: .semibold))

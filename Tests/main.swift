@@ -334,4 +334,10 @@ check("vers le bas", hand.add(4, 60) == .down)
 hand.begin()
 check("diagonale ignorée", hand.add(60, 55) == nil)
 
+// Ambiances : toutes différentes, pour que la bonne soit reconnue.
+check("ambiances distinctes", Mood.allCases.allSatisfy { one in
+    Mood.allCases.filter { $0.choice == one.choice }.count == 1
+})
+check("« Tout » active tout", Mood.all.choice == Choice())
+
 if failures > 0 { fatalError("\(failures) test(s) en échec") }
