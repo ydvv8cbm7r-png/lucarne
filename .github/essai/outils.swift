@@ -148,12 +148,10 @@ case "natif":
         window.collectionBehavior = [.fullScreenPrimary]
         window.makeKeyAndOrderFront(nil)
         app.activate(ignoringOtherApps: true)
-        // Le passage en plein écran échoue parfois sur ces machines : on insiste, sans jamais en sortir.
-        Timer.scheduledTimer(withTimeInterval: 3, repeats: true) { _ in
-            if !window.styleMask.contains(.fullScreen) {
-                NSApplication.shared.activate(ignoringOtherApps: true)
-                window.makeKeyAndOrderFront(nil)
-                window.toggleFullScreen(nil)
+        // Un second essai si le premier échoue ; pas plus tôt, sinon il annule la transition.
+        for moment in [3.0, 25.0] {
+            DispatchQueue.main.asyncAfter(deadline: .now() + moment) {
+                if !window.styleMask.contains(.fullScreen) { window.toggleFullScreen(nil) }
             }
         }
         DispatchQueue.main.asyncAfter(deadline: .now() + seconds) { exit(0) }

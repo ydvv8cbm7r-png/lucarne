@@ -21,6 +21,10 @@ Avec **Rebord** ouvert, la **luminosité**, le **clavier** et la **vidéo** (ave
 
 En **plein écran** (vidéo, jeu, présentation), rien ne s'affiche autour de l'encoche : ni volume, ni pochette, ni barres. Passer la souris dessus l'ouvre toujours, après une petite attente.
 
+**Les réglages** se déroulent d'un clic sur l'icône de la barre des menus, même par-dessus une app en plein écran (clic droit : le petit menu). Un aperçu animé montre ce que change chaque ligne, et quatre **ambiances** règlent tout d'un coup : Tout, Musique, Travail, Discret.
+
+**Pause café** : la tasse, à côté de la batterie, garde l'écran allumé jusqu'à ce que tu la coupes. Elle s'arrête aussi à l'alerte de batterie faible.
+
 Chaque élément se coupe dans les réglages, et le panneau se réorganise : les cartes gardées se partagent toute la largeur (la musique seule passe en grand lecteur).
 
 ## Installer
@@ -33,7 +37,7 @@ Dans le Terminal :
 
 ## Mettre à jour
 
-Clique sur l'icône de Lucarne dans la barre des menus, puis **Mettre à jour…** (ou le même bouton dans les réglages). L'app télécharge la dernière version de ce dépôt, la compile sur ton Mac, se remplace et redémarre ; compte une à deux minutes. En cas d'échec, l'ancienne version reste en place et le détail est dans `~/Library/Logs/Lucarne-maj.log`.
+Dans les réglages, clique sur la flèche en haut à droite (ou clic droit sur l'icône de la barre des menus, puis **Mettre à jour…**). L'app télécharge la dernière version de ce dépôt, la compile sur ton Mac, se remplace et redémarre ; compte une à deux minutes. En cas d'échec, l'ancienne version reste en place et le détail est dans `~/Library/Logs/Lucarne-maj.log`.
 
 ## Autorisations
 

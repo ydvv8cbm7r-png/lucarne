@@ -91,6 +91,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMe
                 steady = Self.trulyFull ? steady + 1 : 0
             }
             guard let self = self else { return }
+            self.drop.close()     // ouvert dès le lancement ; on repart de zéro
+            try? await Task.sleep(nanoseconds: 700_000_000)
             NotchController.journal("avant les réglages, plein écran de macOS : \(Self.trulyFull ? "oui" : "non")")
             self.toggleDrop()
             try? await Task.sleep(nanoseconds: 1_500_000_000)
