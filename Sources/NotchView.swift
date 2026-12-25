@@ -237,24 +237,59 @@ struct ActivityStrip: View {
 
 // MARK: Autour de l'encoche
 
-/// Pendant une alerte de batterie : un fin contour, dont la partie vive suit le niveau.
+/// Pendant une alerte de batterie : un fin contour autour de l'encoche. Sa partie vive fait
+/// d'abord le tour complet, puis redescend jusqu'au niveau de la batterie.
 struct BatteryOutline: View {
     let battery: BatteryState
     let shape: NotchShape
     let shown: Bool
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    /// La partie vive, de 0 (rien) à 1 (le tour complet).
+    @LocalState private var lit: CGFloat = 0
+
+    private var level: CGFloat { CGFloat(min(max(battery.percent, 0), 100)) / 100 }
+
+    /// Change à chaque nouvelle alerte, pour rejouer le tour : chargeur, 20 %, 10 %.
+    private var alert: Int {
+        guard shown else { return 0 }
+        if battery.plugged { return 1 }
+        if battery.percent <= 10 { return 2 }
+        return battery.percent <= 20 ? 3 : 4
+    }
 
     var body: some View {
         let edge = NotchShape(top: shape.top, bottom: shape.bottom, closed: false)
         let color = chargeColor(battery)
         let style = StrokeStyle(lineWidth: 3, lineCap: .round)    // la moitié reste sous le noir
-        let level = CGFloat(min(max(battery.percent, 0), 100)) / 100
         ZStack {
             edge.stroke(color.opacity(0.35), style: style)
-            edge.trim(from: 0, to: level).stroke(color, style: style)
+            edge.trim(from: 0, to: lit).stroke(color, style: style)
         }
         .animation(.easeOut(duration: shown ? 0.3 : 0.14)) { $0.opacity(shown ? 1 : 0) }
         .allowsHitTesting(false)
         .accessibilityHidden(true)
+        .task(id: alert) { await sweep() }
+    }
+
+    /// Le tour complet, un court temps d'arrêt, puis le niveau réel.
+    @MainActor private func sweep() async {
+        guard shown else {
+            // Il s'efface tel qu'il est, puis repart de zéro pour la fois suivante.
+            try? await Task.sleep(nanoseconds: 300_000_000)
+            if !Task.isCancelled { lit = 0 }
+            return
+        }
+        if reduceMotion {
+            lit = level
+            return
+        }
+        lit = 0
+        try? await Task.sleep(nanoseconds: 150_000_000)     // l'encoche finit de s'ouvrir
+        guard !Task.isCancelled else { return }
+        withAnimation(.easeInOut(duration: 0.65)) { lit = 1 }
+        try? await Task.sleep(nanoseconds: 900_000_000)
+        guard !Task.isCancelled else { return }
+        withAnimation(.easeInOut(duration: 0.6)) { lit = level }
     }
 }
 

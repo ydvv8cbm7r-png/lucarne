@@ -78,3 +78,17 @@ jobs:
           for image in planche referme-musique avant apres; do
             echo "IMAGE $image"; base64 -i "$RUNNER_TEMP/$image.png" | fold -w 200; echo "FIN"
           done
+      - name: Tournage de l'alerte de batterie
+        shell: bash
+        run: |
+          open -n Fond.app --args fond 40 "$RUNNER_TEMP/clics.txt"
+          sleep 2
+          # Le chargeur « branché » 8 s après le lancement, l'alerte à 20 % 6 s plus tard.
+          LUCARNE_BATTERIE=1 build/Lucarne.app/Contents/MacOS/Lucarne > alerte.log 2>&1 & pid=$!
+          ./outils souris 100 600
+          sleep 6
+          screencapture -v -V 13 -x "$RUNNER_TEMP/alerte.mov"
+          kill $pid || true
+          pkill -x Fond || true
+          ./outils bande "$RUNNER_TEMP/alerte.mov" "$RUNNER_TEMP/alerte.png"
+          echo "IMAGE alerte"; base64 -i "$RUNNER_TEMP/alerte.png" | fold -w 200; echo "FIN"

@@ -64,6 +64,18 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMe
         }
         // Pour l'essai de la mise à jour : comme un clic sur « Mettre à jour ».
         if ProcessInfo.processInfo.environment["LUCARNE_MAJ"] != nil { update() }
+        // Pour le film : les Mac de GitHub n'ont pas de batterie.
+        if ProcessInfo.processInfo.environment["LUCARNE_BATTERIE"] != nil { rehearseAlerts() }
+    }
+
+    /// Essai filmé : le chargeur est branché, puis vient l'alerte à 20 %.
+    private func rehearseAlerts() {
+        Task { [weak self] in
+            try? await Task.sleep(nanoseconds: 8_000_000_000)
+            self?.model.rehearseBattery(from: 64, to: 64, plugged: true)
+            try? await Task.sleep(nanoseconds: 6_000_000_000)
+            self?.model.rehearseBattery(from: 21, to: 20)
+        }
     }
 
     @objc private func update() {

@@ -10,7 +10,7 @@ Une petite app pour exploiter l'encoche du MacBook. Elle a sa place dans le Dock
 - **Miroir** : la caméra, pour te voir avant une visio ;
 - la date et la **batterie**, et la roue dentée pour les réglages.
 
-**Fermée**, elle affiche de chaque côté, selon le moment : le **volume** quand tu le changes, le **chargeur** quand tu le branches ou le débranches (et une alerte à 20 % puis 10 % de batterie), avec un fin contour de la couleur de l'alerte dont la partie vive suit le niveau, la **pochette** (ou son disque qui tourne) à gauche et le **spectre** à droite quand la musique joue. Quand le morceau change, son **titre** descend un instant sous l'encoche.
+**Fermée**, elle affiche de chaque côté, selon le moment : le **volume** quand tu le changes, le **chargeur** quand tu le branches ou le débranches (et une alerte à 20 % puis 10 % de batterie), avec un fin contour de la couleur de l'alerte, qui fait le tour de l'encoche puis redescend au niveau de la batterie, la **pochette** (ou son disque qui tourne) à gauche et le **spectre** à droite quand la musique joue. Quand le morceau change, son **titre** descend un instant sous l'encoche.
 
 Avec **Rebord** ouvert, la **luminosité**, le **clavier** et la **vidéo** (avec la position et la durée) s'y affichent aussi, à la place de sa bulle.
 

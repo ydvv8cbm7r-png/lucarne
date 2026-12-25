@@ -356,7 +356,7 @@ final class NotchModel: ObservableObject {
         chargeTimer?.cancel()
         chargeTimer = Task { [weak self] in
             // Une alerte reste un peu plus longtemps qu'un branchement.
-            try? await Task.sleep(nanoseconds: plugged ? 3_000_000_000 : 4_500_000_000)
+            try? await Task.sleep(nanoseconds: plugged ? 3_500_000_000 : 4_500_000_000)
             guard !Task.isCancelled else { return }
             self?.charge = nil
             self?.update()
