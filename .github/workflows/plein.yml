@@ -1,0 +1,29 @@
+name: Plein écran
+on: push
+permissions: {contents: read}
+jobs:
+  plein:
+    strategy: {fail-fast: false, matrix: {os: [macos-26-intel, macos-15-intel, xcode-27]}}
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 14
+    steps:
+      - uses: actions/checkout@v4
+      - shell: bash
+        run: |
+          for a in lucarne rebord; do git clone -q --depth 1 -b nuit https://github.com/ydvv8cbm7r-png/$a.git $a; bash $a/build.sh > $a.log 2>&1 || { tail $a.log; exit 1; }; done
+          xcrun swiftc -swift-version 5 lucarne/.github/essai/outils.swift -o outils 2>/dev/null
+          mkdir -p Natif.app/Contents/MacOS; xcrun swiftc -swift-version 5 natif.swift -o Natif.app/Contents/MacOS/Natif
+          printf '%s' '<?xml version="1.0" encoding="UTF-8"?><plist version="1.0"><dict><key>CFBundleExecutable</key><string>Natif</string><key>CFBundleIdentifier</key><string>local.essai.natif</string><key>CFBundleName</key><string>Natif</string><key>CFBundlePackageType</key><string>APPL</string></dict></plist>' > Natif.app/Contents/Info.plist
+          codesign --force --sign - Natif.app; mkdir -p ap
+          defaults write local.lucarne.app noSound -bool true
+          open -n --stderr "$PWD/natif.log" Natif.app
+          for n in 1 2 3 4 5 6 7 8 9 10 11 12 13 14 15; do sleep 2; ./outils etat | cut -c1-160; ./outils etat | grep -q "type 4" && break; done
+          cat natif.log; screencapture -x ap/0-plein.png
+          journal="$PWD/j.txt"; : > "$journal"
+          LUCARNE_REGLAGES=1 LUCARNE_JOURNAL="$journal" lucarne/build/Lucarne.app/Contents/MacOS/Lucarne > l.log 2>&1 & p=$!
+          for _ in $(seq 1 60); do grep -q "par l'icône" "$journal" && break; sleep 0.5; done; screencapture -x ap/1-lucarne-icone.png
+          for _ in $(seq 1 30); do grep -q "par l'encoche" "$journal" && break; sleep 0.5; done; screencapture -x ap/2-lucarne-encoche.png
+          cat "$journal"; ./outils etat | cut -c1-200; kill $p; sleep 1
+          (REBORD_PLEIN=1 REBORD_APERCUS="$PWD/ap" rebord/build/Rebord.app/Contents/MacOS/Rebord & r=$!; sleep 35; kill $r 2>/dev/null) || true
+          cat natif.log; sips -Z 1100 ap/*.png >/dev/null
+          for i in ap/*.png; do echo "IMAGE $(basename $i .png)"; base64 -i $i | fold -w 200; echo FIN; done
