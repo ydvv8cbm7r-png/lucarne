@@ -102,7 +102,7 @@ final class CameraMirror: ObservableObject {
         queue.async { [weak self] in
             session.stopRunning()
             MirrorLog.note("arrêtée")
-            Task { @MainActor in self?.retiring.removeFirst() }
+            Task { @MainActor in _ = self?.retiring.removeFirst() }
         }
     }
 }
