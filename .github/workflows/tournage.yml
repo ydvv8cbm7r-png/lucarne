@@ -16,8 +16,8 @@ jobs:
           python3 -c "import imageio_ffmpeg; print(imageio_ffmpeg.get_ffmpeg_exe())"
       - name: Compiler
         run: |
-          ./lucarne-film/build.sh
-          ./rebord-film/build.sh
+          bash lucarne-film/build.sh
+          bash rebord-film/build.sh
       - name: Filmer
         timeout-minutes: 25
         env:
