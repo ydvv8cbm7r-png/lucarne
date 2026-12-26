@@ -3,13 +3,10 @@ on: [push]
 permissions: {contents: read}
 jobs:
   sonde:
-    runs-on: macos-26-intel
+    runs-on: ubuntu-latest
     timeout-minutes: 15
     steps:
       - uses: actions/checkout@v4
       - shell: bash
         run: |
-          bash app/build.sh 2>&1 | grep -E "error|Compil"
-          mkdir -p out; swiftc probe.swift -o probe; ./probe; sips -g pixelWidth out/*.png | grep pixelWidth
-          LUCARNE_VIE="$PWD/out" app/build/Lucarne.app/Contents/MacOS/Lucarne
-          for f in out/*-000.jpg; do sips -Z 640 "$f" --out s.jpg >/dev/null; sips -c 560 860 "$f" --out c.jpg >/dev/null; for e in a b; do for k in s c; do echo "IMAGE $(basename $f .jpg)$k$e"; base64 -i $k.jpg | fold -w 200; echo FIN; done; done; done
+          python3 q.py
