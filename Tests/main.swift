@@ -364,11 +364,11 @@ check("sujet trop petit ou trop grand ignoré", !ClockDepth.useful(subject(CGRec
       && !ClockDepth.useful(subject(CGRect(x: 0, y: 0, width: 1, height: 1))) && ClockDepth.useful(subject(CGRect(x: 0.3, y: 0.3, width: 0.4, height: 0.7))))
 
 // Les pochettes vivantes.
-func life(_ labels: [String: Float], dark: Float = 0.5, subject: Float = 0, wide: Bool = false, people: Float = 0, warm: Float = 0) -> Life {
-    Life(labels: labels, facts: Life.Facts(dark: dark, subject: subject, wide: wide, people: people, warm: warm))
+func life(_ labels: [String: Float], dark: Float = 0.5, subject: Float = 0, people: Float = 0, warm: Float = 0) -> Life {
+    Life(labels: labels, facts: Life.Facts(dark: dark, subject: subject, people: people, warm: warm))
 }
-check("toute pochette a de la fumée, sans route ni feu", life([:]).smoke >= 0.5 && life([:]).drive == 0 && life([:]).fire == 0)
-check("des traînées de lumière pour une voiture", life(["car": 0.8]).drive == 1 && life(["car": 0.8], people: 0.9).drive == 0)
+check("toute pochette a de la fumée, sans feu", life([:]).smoke >= 0.5 && life([:]).fire == 0)
+check("davantage de fumée autour d'une voiture, pas d'un bateau", life(["car": 0.8]).smoke > 0.8 && life(["car": 0.8, "boat": 0.8]).smoke < 0.8)
 check("sans ciel ni fumée reconnus, le décor ne se déforme pas", life([:]).flow == 0 && life(["sky": 0.8]).flow == 1)
 check("de l'eau pour l'océan", life(["ocean": 0.6]).ripple == 1 && life(["ocean": 0.02]).ripple == 0)
 check("du feu seulement s'il y a des flammes", life(["fire": 0.7], warm: 0.2).fire > 0.9 && life(["fire": 0.7], warm: 0).fire == 0)
