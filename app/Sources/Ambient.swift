@@ -186,6 +186,11 @@ final class AmbientController: NSObject {
         let source = cover?.cgImage(forProposedRect: nil, context: nil, hints: nil)
         if once, let plain = AmbientArt.plain(tint) { backdrop?.show(plain, at: true) }
         preparing = Task { [weak self] in
+            if let source = source {
+                let first = await Task.detached(priority: .userInitiated) { AmbientArt(source, asleep: true) }.value
+                guard let self = self, !Task.isCancelled else { return }
+                if let first = first, self.backdrop?.film?.started != true { self.backdrop?.show(first) }
+            }
             let art = await Task.detached(priority: .userInitiated) { source.flatMap { AmbientArt($0) } ?? AmbientArt.plain(tint) }.value
             guard let self = self, !Task.isCancelled, let art = art else { return }
             // La vidéo de l'album est déjà à l'écran : la pochette ne la remplace pas.

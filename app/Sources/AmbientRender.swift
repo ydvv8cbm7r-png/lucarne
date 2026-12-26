@@ -22,7 +22,8 @@ struct AmbientArt: @unchecked Sendable {
     }
 
     /// Tout se passe sur le Mac : la pochette n'est envoyée nulle part.
-    init?(_ picture: CGImage) {
+    /// `asleep` : la pochette seule, tout de suite, le temps de l'analyser.
+    init?(_ picture: CGImage, asleep: Bool = false) {
         let side = Self.side
         guard let square = Self.draw(side, { context in
             // Remplit le carré, en coupant ce qui dépasse.
@@ -33,6 +34,7 @@ struct AmbientArt: @unchecked Sendable {
                                              width: size.width, height: size.height))
         }) else { return nil }
         pixels = square.pixels
+        guard !asleep else { mask = nil; return }
         let found = Self.subject(of: square.image)
         mask = found
         awaken(square.image)
@@ -579,6 +581,9 @@ final class BackdropView: NSView {
         // Deux copies décalées dans le temps se relaient : le courant avance sans jamais s'étirer.
         // Le signe est celui du mouvement : vers la droite, un peu vers le haut.
         float2 v = z.r * vie.a.y * (1.0 + 0.8 * vie.b.w) * (float2(0.16, -0.035) + 0.10 * courant(uv * 1.6 + 2.0, t * 0.4)) - feu * float2(0.0, 0.09);
+        // Vers les côtés flous, le courant s'éteint : sans cela, une cassure se voyait au bord de la pochette.
+        float franc = 1.0 - smoothstep(0.0, 0.0012, r);
+        v *= franc;
         float allure = 0.17;
         float un = fract(t * allure), deux = fract(t * allure + 0.5);
         float3 c = mix(image.sample(miroir, uv + d - v * (un - 0.5), level(0)).rgb,
@@ -596,7 +601,7 @@ final class BackdropView: NSView {
                 }
                 file += poids * trace / 9.0;
             }
-            c = mix(c, file, vie.b.z);
+            c = mix(c, file, vie.b.z * franc);
         }
         return c;
     }
