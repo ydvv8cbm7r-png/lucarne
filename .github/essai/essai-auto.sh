@@ -6,7 +6,7 @@ mkdir -p "$RUNNER_TEMP/apercus"
 defaults write com.apple.universalaccess reduceMotion -bool false || true
 LUCARNE_SELFTEST=1 LUCARNE_APERCUS="$RUNNER_TEMP/apercus" \
   build/Lucarne.app/Contents/MacOS/Lucarne > essai.log 2>&1 & pid=$!
-for _ in $(seq 1 300); do kill -0 $pid 2>/dev/null || break; sleep 0.5; done
+for _ in $(seq 1 380); do kill -0 $pid 2>/dev/null || break; sleep 0.5; done
 if kill -0 $pid 2>/dev/null; then
   # Où l'application est-elle coincée ? La pile du fil principal le dit.
   sample $pid 2 -file pile.txt >/dev/null 2>&1 || true

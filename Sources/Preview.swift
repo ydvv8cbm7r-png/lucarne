@@ -3,7 +3,7 @@ import SwiftUI
 /// Ce que l'aperçu des réglages est en train de montrer.
 enum Demo: Equatable {
     case style, wings, halo, title, files, agenda, mirror, timer
-    case battery, reminder, levels, hover, swipe, fullScreen, dock, coffee
+    case battery, reminder, levels, hover, swipe, fullScreen, dock, coffee, ambient
 }
 
 /// Un haut d'écran en miniature, avec l'encoche : on voit ce que fait un réglage avant de le changer.
@@ -22,7 +22,7 @@ struct PreviewStage: View {
         switch demo {
         case .style, .files, .agenda, .mirror, .timer, .hover: return CGSize(width: 262, height: 96)
         case .title, .reminder: return CGSize(width: 204, height: strip + 22)
-        case .fullScreen, .dock: return CGSize(width: 112, height: strip - 3)
+        case .fullScreen, .dock, .ambient: return CGSize(width: 112, height: strip - 3)
         default: return CGSize(width: 204, height: strip)
         }
     }
@@ -83,6 +83,7 @@ struct PreviewStage: View {
                 LinearGradient(colors: [Color(red: 0.03, green: 0.05, blue: 0.12), Color(red: 0.1, green: 0.2, blue: 0.34)],
                                startPoint: .top, endPoint: .bottom)
             }
+            if demo == .ambient { AmbientThumb(model: model, style: model.ambientStyle, high: Self.height) }
         }
     }
 
@@ -112,7 +113,7 @@ struct PreviewStage: View {
         case .agenda: opened(agenda)
         case .mirror: opened(mirror)
         case .timer: opened(timer)
-        case .fullScreen, .dock: Color.clear
+        case .fullScreen, .dock, .ambient: Color.clear
         }
     }
 
@@ -242,6 +243,49 @@ struct PreviewStage: View {
             .background(RoundedRectangle(cornerRadius: 13, style: .continuous).fill(Color.white.opacity(0.2)))
             .offset(y: 74)
         default: EmptyView()
+        }
+    }
+}
+
+/// Une vignette de l'écran d'ambiance, avec la pochette du moment.
+struct AmbientThumb: View {
+    @ObservedObject var model: NotchModel
+    let style: AmbientStyle
+    let high: CGFloat
+
+    var body: some View {
+        ZStack {
+            if style == .colors {
+                art.frame(width: high * 2, height: high * 2).blur(radius: high * 0.3).saturation(1.3)
+            } else {
+                // La pochette et ses deux reflets.
+                HStack(spacing: 0) {
+                    art.frame(width: high, height: high).scaleEffect(x: -1).blur(radius: high * 0.05)
+                    art.frame(width: high, height: high)
+                    art.frame(width: high, height: high).scaleEffect(x: -1).blur(radius: high * 0.05)
+                }
+                .blur(radius: style == .framed ? high * 0.05 : 0)
+                .brightness(style == .framed ? -0.15 : 0)
+            }
+            if style == .stretched {
+                Text(verbatim: "10:24").font(.system(size: high * 0.26, weight: .semibold)).offset(y: -high * 0.17)
+            } else {
+                CoverArt(model: model, size: high * 0.48, style: style == .framed ? .square : nil)
+                    .offset(x: style == .colors ? -high * 0.3 : 0)
+            }
+        }
+        .foregroundColor(.white)
+        .frame(maxWidth: .infinity)
+        .frame(height: high)
+        .clipped()
+    }
+
+    @ViewBuilder private var art: some View {
+        if let cover = model.cover {
+            Image(nsImage: cover).resizable().scaledToFill()
+        } else {
+            LinearGradient(colors: [Color(model.tint.lighter(0.2)), Color(model.tint), .black],
+                           startPoint: .topLeading, endPoint: .bottomTrailing)
         }
     }
 }

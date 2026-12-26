@@ -1,6 +1,6 @@
 import SwiftUI
 
-enum SettingsPage: Hashable { case essential, music, alerts, general }
+enum SettingsPage: Hashable { case essential, music, ambient, alerts, general }
 
 /// L'onglet affiché, partagé entre le panneau et la fenêtre.
 @MainActor
@@ -31,6 +31,7 @@ struct SettingsView: View {
             TabStrip(items: [
                 .init(tab: .essential, title: "Essentiel", symbol: "sparkles"),
                 .init(tab: .music, title: "Musique", symbol: "music.note"),
+                .init(tab: .ambient, title: "Ambiance", symbol: "sparkles.tv.fill"),
                 .init(tab: .alerts, title: "Alertes", symbol: "bell.fill"),
                 .init(tab: .general, title: "Général", symbol: "gearshape.fill"),
             ], selection: $state.page)
@@ -52,6 +53,7 @@ struct SettingsView: View {
         switch page {
         case .essential: return .style
         case .music: return .wings
+        case .ambient: return .ambient
         case .alerts: return .battery
         case .general: return .hover
         }
@@ -61,6 +63,7 @@ struct SettingsView: View {
         switch state.page {
         case .essential: essential
         case .music: music
+        case .ambient: ambient
         case .alerts: alerts
         case .general: general
         }
@@ -102,7 +105,7 @@ struct SettingsView: View {
     // MARK: Essentiel
 
     @ViewBuilder private var essential: some View {
-        RowGroup("Ambiance") {
+        RowGroup("Réglage express") {
             HStack(spacing: 8) {
                 ForEach(Mood.allCases) { mood in moodCard(mood) }
             }
@@ -193,11 +196,11 @@ struct SettingsView: View {
         }
     }
 
-    private func styleCard<Art: View>(_ name: String, chosen: Bool, @ViewBuilder art: () -> Art,
+    private func styleCard<Art: View>(_ name: String, chosen: Bool, shows: Demo = .style, @ViewBuilder art: () -> Art,
                                       action: @escaping () -> Void) -> some View {
         Button {
             withAnimation(.spring(response: 0.3, dampingFraction: 0.8)) { action() }
-            demo = .style
+            demo = shows
         } label: {
             VStack(spacing: 6) {
                 ZStack {
@@ -215,6 +218,54 @@ struct SettingsView: View {
         }
         .buttonStyle(LivelyButtonStyle(grow: 1.03))
         .accessibilityAddTraits(chosen ? [.isSelected] : [])
+    }
+
+    // MARK: Écran d'ambiance
+
+    @ViewBuilder private var ambient: some View {
+        Button { model.openAmbient() } label: {
+            Label("Ouvrir l'écran d'ambiance", systemImage: "arrow.up.left.and.arrow.down.right")
+                .font(.system(size: 14, weight: .semibold))
+                .foregroundColor(.white)
+                .frame(maxWidth: .infinity).frame(height: 44)
+                .background(RoundedRectangle(cornerRadius: 14, style: .continuous).fill(Color.accentColor))
+                .contentShape(Rectangle())
+        }
+        .buttonStyle(LivelyButtonStyle(grow: 1.02))
+        RowGroup("La pochette en plein écran") {
+            HStack(spacing: 8) {
+                ForEach(AmbientStyle.allCases) { style in
+                    styleCard(style.name, chosen: model.ambientStyle == style, shows: .ambient) {
+                        AmbientThumb(model: model, style: style, high: 62)
+                            .clipShape(RoundedRectangle(cornerRadius: 12, style: .continuous))
+                    } action: { model.ambientStyle = style }
+                }
+            }
+            .padding(10)
+        }
+        RowGroup("Quand") {
+            VStack(alignment: .leading, spacing: 8) {
+                HStack(spacing: 11) {
+                    RowIcon(symbol: "hourglass", color: .purple)
+                    VStack(alignment: .leading, spacing: 1) {
+                        Text("L'ouvrir tout seul").font(.system(size: 13, weight: .medium))
+                        Text("Quand la musique joue et que tu ne touches plus au Mac").font(.system(size: 11)).foregroundColor(.secondary)
+                    }
+                    .fixedSize(horizontal: false, vertical: true)
+                }
+                Picker("L'ouvrir tout seul", selection: $model.ambientIdle) {
+                    Text("Jamais").tag(0)
+                    Text("2 min").tag(2)
+                    Text("5 min").tag(5)
+                    Text("10 min").tag(10)
+                }
+                .pickerStyle(.segmented).labelsHidden()
+            }
+            .padding(12)
+            row("sun.max.fill", .orange, "Garder l'écran allumé", "Pendant l'ambiance, sauf batterie sous 20 %", $model.ambientAwake, .ambient)
+        }
+        Text("L'écran d'ambiance ne verrouille pas ton Mac. Échap le ferme.")
+            .font(.system(size: 11)).foregroundColor(.secondary)
     }
 
     // MARK: Alertes

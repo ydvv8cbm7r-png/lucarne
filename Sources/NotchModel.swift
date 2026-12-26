@@ -75,6 +75,21 @@ final class NotchModel: ObservableObject {
             meter.retime()
         }
     }
+    /// L'écran d'ambiance : son dessin, l'écran gardé allumé, et l'ouverture automatique (en minutes ; 0 : jamais).
+    @Published var ambientStyle = AmbientStyle.stretched {
+        didSet { defaults.set(ambientStyle.rawValue, forKey: "ambientStyle") }
+    }
+    @Published var ambientAwake = true { didSet { defaults.set(!ambientAwake, forKey: "noAmbientAwake") } }
+    @Published var ambientIdle = 0 { didSet { defaults.set(ambientIdle, forKey: "ambientIdle") } }
+    /// Il est affiché : la musique est déjà en grand, l'encoche ne garde que les alertes.
+    var ambient = false {
+        didSet {
+            guard ambient != oldValue else { return }
+            announcement = nil
+            update()
+            if ambient { followPlayback(after: 0.1) }
+        }
+    }
     /// Pause café : le Mac reste éveillé. Pas gardé d'un lancement à l'autre, pour ne pas vider la batterie.
     @Published var awake = false {
         didSet {
@@ -174,6 +189,7 @@ final class NotchModel: ObservableObject {
     var stateChanged: () -> Void = {}
     var dockChanged: () -> Void = {}
     var openSettings: () -> Void = {}
+    var openAmbient: () -> Void = {}
     /// Pour les essais : note ce qu'une autre app vient d'envoyer.
     var journal: (String) -> Void = { _ in }
 
@@ -229,6 +245,9 @@ final class NotchModel: ObservableObject {
         swipes = !defaults.bool(forKey: "noSwipes")
         fullRate = !defaults.bool(forKey: "noFullRate")
         FrameClock.fullRate = fullRate
+        ambientStyle = defaults.string(forKey: "ambientStyle").flatMap(AmbientStyle.init) ?? .stretched
+        ambientAwake = !defaults.bool(forKey: "noAmbientAwake")
+        ambientIdle = defaults.integer(forKey: "ambientIdle")
         coverStyle = defaults.string(forKey: "coverStyle").flatMap(CoverStyle.init) ?? .turntable
         spectrumStyle = defaults.string(forKey: "spectrumStyle").flatMap(SpectrumStyle.init) ?? .bars
         shelf = (defaults.stringArray(forKey: "shelf") ?? [])
@@ -305,7 +324,7 @@ final class NotchModel: ObservableObject {
             // Déjà connue : on la relit une fois l'ouverture terminée, pour qu'elle reste fluide.
             followPlayback(after: playback == nil ? 0.15 : 0.5)
         } else {
-            playbackTask?.cancel()
+            if !ambient { playbackTask?.cancel() }
             seeking = false
             if mirrorOn {
                 // La caméra s'arrête une fois le panneau rentré : l'éteindre tout de suite
@@ -334,11 +353,11 @@ final class NotchModel: ObservableObject {
         let playing = showMusic && track?.playing == true
         spin(playing)
         // Les barres ne tournent que si on peut les voir.
-        let heard = playing && ((musicWings && !hushed) || isOpen)
+        let heard = playing && ((musicWings && !hushed) || isOpen || ambient)
         meter.run(heard ? (track?.source == "Spotify" ? "com.spotify.client" : "com.apple.Music") : nil,
                   listen: followSound)
         let next = NotchRules.activity(level: level, video: video, charge: charge,
-                                       musicPlaying: playing && musicWings, rung: rung, event: coming,
+                                       musicPlaying: playing && musicWings && !ambient, rung: rung, event: coming,
                                        timing: countdown != nil, hushed: hushed)
         if let next = next, next != lastActivity { lastActivity = next }
         if let next = next, next.isAlert, next != lastAlert { lastAlert = next }
@@ -543,7 +562,7 @@ final class NotchModel: ObservableObject {
     /// Le nouveau titre descend un instant sous l'encoche.
     private func announce(_ song: NowPlaying) {
         lookAround()
-        guard announceTracks, showMusic, musicWings, !isOpen, !hushed else { return }
+        guard announceTracks, showMusic, musicWings, !isOpen, !ambient, !hushed else { return }
         announcement = song
         announceTimer?.cancel()
         announceTimer = Task { [weak self] in
@@ -561,7 +580,7 @@ final class NotchModel: ObservableObject {
     /// Tant que le panneau est ouvert : la position au début, puis toutes les trois secondes.
     private func followPlayback(after delay: Double) {
         playbackTask?.cancel()
-        guard isOpen, showMusic, let player = Player(source: track?.source ?? "") else { return }
+        guard isOpen || ambient, showMusic, let player = Player(source: track?.source ?? "") else { return }
         playbackTask = Task { [weak self] in
             try? await Task.sleep(nanoseconds: UInt64(delay * 1_000_000_000))
             while !Task.isCancelled && player.running {

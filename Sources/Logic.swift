@@ -634,3 +634,62 @@ enum Mood: String, CaseIterable, Identifiable {
         }
     }
 }
+
+/// Les trois dessins de l'écran d'ambiance.
+enum AmbientStyle: String, CaseIterable, Identifiable {
+    case stretched, framed, colors
+
+    var id: String { rawValue }
+    var name: String {
+        switch self {
+        case .stretched: return "Étirée"
+        case .framed: return "Encadrée"
+        case .colors: return "Couleurs"
+        }
+    }
+    var symbol: String {
+        switch self {
+        case .stretched: return "arrow.left.and.right.square.fill"
+        case .framed: return "photo.fill"
+        case .colors: return "paintpalette.fill"
+        }
+    }
+    /// Pour passer de l'un à l'autre en fondu.
+    var weights: SIMD4<Float> {
+        switch self {
+        case .stretched: return SIMD4(1, 0, 0, 0)
+        case .framed: return SIMD4(0, 1, 0, 0)
+        case .colors: return SIMD4(0, 0, 1, 0)
+        }
+    }
+}
+
+/// L'heure derrière le sujet de la pochette, tant qu'elle reste lisible.
+enum ClockDepth {
+    /// Un sujet minuscule, ou qui prend toute l'image, ne donne aucun relief.
+    static func useful(_ mask: [UInt8]) -> Bool {
+        guard !mask.isEmpty else { return false }
+        let part = Double(mask.reduce(0) { $0 + ($1 > 127 ? 1 : 0) }) / Double(mask.count)
+        return part > 0.03 && part < 0.85
+    }
+
+    /// `clock` : la place de l'heure, en parts de la hauteur d'écran (x compté depuis le milieu).
+    static func behind(_ mask: [UInt8], side: Int, clock: CGRect) -> Bool {
+        guard side > 0, mask.count == side * side else { return false }
+        // Les chiffres occupent le milieu de leur cadre.
+        let digits = CGRect(x: clock.minX + clock.width * 0.17, y: clock.minY + clock.height * 0.2,
+                            width: clock.width * 0.66, height: clock.height * 0.7)
+        var hidden = 0, total = 0
+        for y in 0..<side {
+            let v = (CGFloat(y) + 0.5) / CGFloat(side)
+            guard v >= digits.minY, v <= digits.maxY else { continue }
+            for x in 0..<side {
+                let u = (CGFloat(x) + 0.5) / CGFloat(side) - 0.5
+                guard u >= digits.minX, u <= digits.maxX else { continue }
+                total += 1
+                if mask[y * side + x] > 127 { hidden += 1 }
+            }
+        }
+        return total > 0 && Double(hidden) / Double(total) < 0.4
+    }
+}

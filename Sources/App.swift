@@ -24,6 +24,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMe
     private lazy var previewMeter = LevelMeter()   // fait bouger l'aperçu des réglages
     private lazy var drop = DropPanel(size: SettingsView.size, SettingsView(
         model: model, updater: updater, state: state, meter: previewMeter))
+    private lazy var ambient = AmbientController(model: model)
     private var testStep = 0
     private var testStarted = 0.0
     private var failures = 0
@@ -51,6 +52,12 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMe
             self?.notch.dismiss()
             self?.showWindow()
         }
+        model.openAmbient = { [weak self] in
+            self?.drop.close()
+            self?.notch.dismiss()
+            self?.ambient.open()
+        }
+        _ = ambient     // il guette déjà l'inactivité
         previewMeter.screen = { NotchController.screen() }
         drop.changed = { [weak self] in self?.updatePreview() }
         model.dockChanged = { [weak self] in
@@ -150,6 +157,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMe
         }
         drop.close()
         let menu = NSMenu()
+        menu.addItem(entry("Écran d'ambiance", #selector(openAmbient)))
         menu.addItem(entry("Réglages…", #selector(showWindow)))
         menu.addItem(entry("Mettre à jour…", #selector(update)))
         menu.addItem(.separator())
@@ -159,6 +167,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMe
         item.button?.performClick(nil)
         item.menu = nil
     }
+
+    @objc private func openAmbient() { model.openAmbient() }
 
     private func toggleDrop() {
         if drop.isShown { drop.close(); return }
@@ -255,6 +265,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMe
             entry("Mettre à jour…", #selector(update)),
             .separator(),
             entry("Réglages…", #selector(showWindow), ","),
+            entry("Écran d'ambiance", #selector(openAmbient), "e"),
             .separator(),
             NSMenuItem(title: "Masquer Lucarne", action: #selector(NSApplication.hide(_:)), keyEquivalent: "h"),
             .separator(),
@@ -385,6 +396,36 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMe
         }
     }
 
+    /// Une pochette dessinée pour l'essai : une montgolfière devant des collines.
+    private func balloonCover() -> NSImage {
+        NSImage(size: NSSize(width: 1000, height: 1000), flipped: false) { rect in
+            NSGradient(colors: [NSColor(srgbRed: 1, green: 0.62, blue: 0.42, alpha: 1), NSColor(srgbRed: 0.25, green: 0.4, blue: 0.85, alpha: 1)])?
+                .draw(in: rect, angle: 90)
+            for (height, color) in [(330.0, NSColor(srgbRed: 0.45, green: 0.3, blue: 0.6, alpha: 1)), (200.0, NSColor(srgbRed: 0.2, green: 0.16, blue: 0.4, alpha: 1))] {
+                let hill = NSBezierPath()
+                hill.move(to: .zero)
+                hill.line(to: NSPoint(x: 0, y: height))
+                hill.curve(to: NSPoint(x: 1000, y: height * 0.8), controlPoint1: NSPoint(x: 330, y: height * 1.7), controlPoint2: NSPoint(x: 600, y: height * 0.3))
+                hill.line(to: NSPoint(x: 1000, y: 0))
+                color.setFill()
+                hill.fill()
+            }
+            let cloth = NSBezierPath(ovalIn: NSRect(x: 340, y: 400, width: 320, height: 360))
+            NSGradient(colors: [NSColor(srgbRed: 0.98, green: 0.85, blue: 0.3, alpha: 1), NSColor(srgbRed: 0.85, green: 0.12, blue: 0.2, alpha: 1)])?.draw(in: cloth, angle: -20)
+            NSColor(srgbRed: 1, green: 0.95, blue: 0.85, alpha: 1).setFill()
+            NSBezierPath(ovalIn: NSRect(x: 455, y: 400, width: 90, height: 360)).fill()
+            NSColor(srgbRed: 0.35, green: 0.2, blue: 0.1, alpha: 1).setFill()
+            NSBezierPath(roundedRect: NSRect(x: 460, y: 300, width: 80, height: 60), xRadius: 12, yRadius: 12).fill()
+            NSColor(white: 0.15, alpha: 1).setStroke()
+            for x in [465.0, 535.0] {
+                let rope = NSBezierPath()
+                rope.move(to: NSPoint(x: x, y: 355)); rope.line(to: NSPoint(x: x + (x < 500 ? -50 : 50), y: 440))
+                rope.lineWidth = 5; rope.stroke()
+            }
+            return true
+        }
+    }
+
     /// La recherche chez Apple, avec un morceau connu. Pour information : elle dépend du réseau.
     private func tryStore() {
         let known = [("Get Lucky", "Daft Punk", "Random Access Memories"),
@@ -493,7 +534,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMe
                            "textformat", "metronome.fill", "photo.fill", "magnifyingglass", "lock.shield.fill",
                            "play.rectangle.fill", "cursorarrow.rays", "cursorarrow", "hand.draw.fill",
                            "cup.and.saucer", "cup.and.saucer.fill", "speedometer", "dock.rectangle", "power",
-                           "arrow.down.circle", "doc.richtext.fill", "doc.text.fill", "person.crop.circle.fill"]
+                           "arrow.down.circle", "doc.richtext.fill", "doc.text.fill", "person.crop.circle.fill",
+                           "sparkles.tv.fill", "arrow.up.left.and.arrow.down.right", "arrow.left.and.right.square.fill",
+                           "paintpalette.fill", "hourglass"]
             let missing = symbols.filter { NSImage(systemSymbolName: $0, accessibilityDescription: nil) == nil }
             check("symboles", missing.isEmpty, missing.joined(separator: ", "))
             if let main = NSScreen.screens.first, let id = FullScreenWatcher.displayID(main) {
@@ -902,6 +945,41 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMe
         case 113: break
         case 114:
             check("panneau refermé, aperçu arrêté", !drop.isShown && !drop.isOnScreen && !previewMeter.clock.running)
+            // L'écran d'ambiance : une pochette avec un sujet, puis les trois styles.
+            let song = NowPlaying(title: "Au-dessus des collines", artist: "Lucarne", album: "Ambiance",
+                                  playing: true, source: "Musique")
+            if let cover = ArtworkLoader.Found(balloonCover()) { model.rememberCover(cover, for: song) }
+            post(NowPlaying.musicNotice, ["Player State": "Playing", "Name": song.title,
+                                          "Artist": song.artist, "Album": song.album])
+        case 115: break
+        case 116:
+            model.ambientStyle = .stretched
+            model.openAmbient()
+            check("écran d'ambiance ouvert", ambient.isOpen && model.activity == nil)
+        case 117, 118, 119, 120, 121: break
+        case 122:
+            print("SONDE info ambiance : carte graphique \(ambient.backdrop?.ready == true), sujet détaché \(ambient.backdrop?.depth == true), \(ambient.frames) images")
+            check("le fond bouge", ambient.backdrop?.ready != true || ambient.frames > 10, "(\(ambient.frames))")
+            photographAll("45-ambiance-etiree")
+            model.ambientStyle = .framed
+        case 123, 124, 125: break
+        case 126:
+            photographAll("46-ambiance-encadree")
+            model.ambientStyle = .colors
+        case 127, 128: break
+        case 129:
+            ambient.state.controls = true
+        case 130:
+            photographAll("47-ambiance-couleurs")
+            ambient.close()
+            check("la musique revient dans l'encoche", !ambient.isOpen && model.activity == .music)
+            state.page = .ambient
+            toggleDrop()
+        case 131, 132: break
+        case 133:
+            photographAll("48-reglages-ambiance")
+            toggleDrop()
+            model.ambientStyle = .stretched
         default:
             model.clearShelf()
             try? FileManager.default.removeItem(at: sample)

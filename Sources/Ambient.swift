@@ -1,0 +1,415 @@
+import AppKit
+import SwiftUI
+
+/// Ce que l'écran d'ambiance montre en ce moment.
+@MainActor
+final class AmbientState: ObservableObject {
+    /// Les boutons sont là : la souris vient de bouger.
+    @Published var controls = false
+    @Published var shown = false
+    @Published var minute = Date()
+}
+
+/// L'écran d'ambiance : la pochette en plein écran, l'heure et le lecteur.
+/// Il se pose par-dessus tout, mais ne verrouille pas le Mac.
+@MainActor
+final class AmbientController: NSObject {
+    private final class Panel: NSPanel {
+        var key: (NSEvent) -> Bool = { _ in false }
+        var moved: () -> Void = {}
+        override var canBecomeKey: Bool { true }
+        override var canBecomeMain: Bool { false }
+        override func keyDown(with event: NSEvent) { if !key(event) { super.keyDown(with: event) } }
+        override func constrainFrameRect(_ frameRect: NSRect, to screen: NSScreen?) -> NSRect { frameRect }
+        override func sendEvent(_ event: NSEvent) {
+            if [.mouseMoved, .leftMouseDown, .leftMouseDragged, .rightMouseDown, .scrollWheel].contains(event.type) { moved() }
+            super.sendEvent(event)
+        }
+    }
+
+    private let model: NotchModel
+    let state = AmbientState()
+    private var panel: Panel?
+    private(set) var backdrop: BackdropView?
+    private lazy var clock = FrameClock { [weak self] elapsed in self?.tick(elapsed) }
+    private var fading: Task<Void, Never>?
+    private var preparing: Task<Void, Never>?
+    private var watching: Task<Void, Never>?
+    private var picture: ObjectIdentifier?
+    private var vigil: NSObjectProtocol?
+    private var alone = false          // ouvert de lui-même : le moindre geste le referme
+    private var openedAt = 0.0
+    private var start = NSPoint.zero
+    /// Ouvert ou fermé.
+    var changed: (Bool) -> Void = { _ in }
+
+    init(model: NotchModel) {
+        self.model = model
+        super.init()
+        watchIdle()
+    }
+
+    var isOpen: Bool { state.shown }
+    var frames: Int { backdrop?.frames ?? 0 }
+
+    func toggle() { isOpen ? close() : open() }
+
+    func open(byItself: Bool = false) {
+        guard !isOpen, let screen = NotchController.screen() else { return }
+        alone = byItself
+        openedAt = ProcessInfo.processInfo.systemUptime
+        start = NSEvent.mouseLocation
+        let shown = panel ?? make()
+        panel = shown
+        shown.setFrame(screen.frame, display: true)
+        backdrop?.moving = !NSWorkspace.shared.accessibilityDisplayShouldReduceMotion
+        backdrop?.style = model.ambientStyle
+        state.minute = Date()
+        picture = nil
+        refreshArt(at: true)
+        backdrop?.layoutSubtreeIfNeeded()
+        backdrop?.settle()
+        state.shown = true
+        state.controls = false
+        model.ambient = true
+        if !byItself || model.ambientAwake { hold() }
+        shown.alphaValue = 0
+        shown.makeKeyAndOrderFront(nil)
+        shown.orderFrontRegardless()
+        clock.start(on: screen)
+        NSAnimationContext.runAnimationGroup { $0.duration = 0.6; shown.animator().alphaValue = 1 }
+        if byItself { NSCursor.setHiddenUntilMouseMoves(true) } else { showControls() }
+        NotificationCenter.default.addObserver(self, selector: #selector(screensChanged),
+                                               name: NSApplication.didChangeScreenParametersNotification, object: nil)
+        changed(true)
+    }
+
+    func close() {
+        guard isOpen, let panel = panel else { return }
+        state.shown = false
+        state.controls = false
+        fading?.cancel()
+        preparing?.cancel()
+        model.ambient = false
+        letSleep()
+        NotificationCenter.default.removeObserver(self)
+        NSCursor.setHiddenUntilMouseMoves(false)
+        NSAnimationContext.runAnimationGroup({ $0.duration = 0.35; panel.animator().alphaValue = 0 }, completionHandler: { [weak self] in
+            MainActor.assumeIsolated {
+                guard let self = self, !self.isOpen else { return }
+                self.clock.stop()
+                panel.orderOut(nil)
+            }
+        })
+        changed(false)
+    }
+
+    @objc private func screensChanged() { close() }
+
+    private func make() -> Panel {
+        let made = Panel(contentRect: .zero, styleMask: [.borderless, .nonactivatingPanel], backing: .buffered, defer: false)
+        made.isFloatingPanel = true
+        // Au-dessus des menus et du Dock, juste sous l'encoche : ses alertes restent visibles.
+        made.level = NSWindow.Level(rawValue: NSWindow.Level.mainMenu.rawValue + 2)
+        made.collectionBehavior = [.canJoinAllSpaces, .fullScreenAuxiliary, .ignoresCycle, .stationary]
+        made.backgroundColor = .black
+        made.isOpaque = true
+        made.hasShadow = false
+        made.hidesOnDeactivate = false
+        made.isReleasedWhenClosed = false
+        made.acceptsMouseMovedEvents = true
+        made.appearance = NSAppearance(named: .darkAqua)
+        made.key = { [weak self] event in self?.pressed(event) ?? false }
+        made.moved = { [weak self] in self?.pointerMoved() }
+        let back = BackdropView(frame: .zero)
+        back.beat = { [weak self] in
+            guard let bars = self?.model.meter.bars, self?.model.track?.playing == true else { return 0 }
+            return (bars[0] + bars[1]) / 2
+        }
+        let host = NSHostingView(rootView: AmbientView(model: model, state: state, metal: back.ready,
+                                                       close: { [weak self] in self?.close() }))
+        host.sizingOptions = []
+        let box = NSView()
+        for view in [back, host] {
+            view.autoresizingMask = [.width, .height]
+            box.addSubview(view)
+        }
+        made.contentView = box
+        backdrop = back
+        return made
+    }
+
+    // MARK: Le fil des images
+
+    private func tick(_ elapsed: Double) {
+        guard let backdrop = backdrop else { return }
+        backdrop.style = model.ambientStyle
+        refreshArt(at: false)
+        let now = Date()
+        if Calendar.current.component(.minute, from: now) != Calendar.current.component(.minute, from: state.minute) { state.minute = now }
+        let safe = max(NotchController.screen()?.safeAreaInsets.top ?? 0, 24)
+        backdrop.setClock(time: AmbientText.time(state.minute), date: AmbientText.date(state.minute),
+                          top: safe + backdrop.bounds.height * 0.035)
+        backdrop.step(elapsed)
+    }
+
+    /// Prépare la pochette hors du fil principal quand elle change.
+    private func refreshArt(at once: Bool) {
+        let cover = model.cover
+        let identity = cover.map { ObjectIdentifier($0) } ?? ObjectIdentifier(AmbientController.self)
+        guard identity != picture else { return }
+        picture = identity
+        preparing?.cancel()
+        let tint = model.tint
+        let source = cover?.cgImage(forProposedRect: nil, context: nil, hints: nil)
+        if once, let plain = AmbientArt.plain(tint) { backdrop?.show(plain, at: true) }
+        preparing = Task { [weak self] in
+            let art = await Task.detached(priority: .userInitiated) { source.flatMap { AmbientArt($0) } ?? AmbientArt.plain(tint) }.value
+            guard let self = self, !Task.isCancelled, let art = art else { return }
+            self.backdrop?.show(art)
+        }
+    }
+
+    // MARK: Clavier et souris
+
+    private func pressed(_ event: NSEvent) -> Bool {
+        if alone { close(); return true }
+        switch event.keyCode {
+        case 53: close()                              // Échap
+        case 49: model.press(.playPause)              // espace
+        case 123: model.press(.previous)              // flèches
+        case 124: model.press(.next)
+        default: return false
+        }
+        return true
+    }
+
+    private func pointerMoved() {
+        guard isOpen, ProcessInfo.processInfo.systemUptime - openedAt > 0.7 else { return }
+        if alone {
+            let now = NSEvent.mouseLocation
+            if hypot(now.x - start.x, now.y - start.y) > 6 { close() }
+            return
+        }
+        showControls()
+    }
+
+    /// Les boutons restent trois secondes après le dernier geste, puis tout s'efface, souris comprise.
+    private func showControls() {
+        if !state.controls { state.controls = true }
+        fading?.cancel()
+        fading = Task { [weak self] in
+            try? await Task.sleep(nanoseconds: 3_000_000_000)
+            guard !Task.isCancelled, let self = self, self.isOpen else { return }
+            if self.model.seeking { self.showControls(); return }
+            self.state.controls = false
+            NSCursor.setHiddenUntilMouseMoves(true)
+        }
+    }
+
+    // MARK: Veille
+
+    private func hold() {
+        guard vigil == nil, model.ambientAwake, !weak else { return }
+        vigil = ProcessInfo.processInfo.beginActivity(options: [.idleDisplaySleepDisabled, .idleSystemSleepDisabled],
+                                                      reason: "Écran d'ambiance")
+    }
+
+    private func letSleep() {
+        if let running = vigil { ProcessInfo.processInfo.endActivity(running) }
+        vigil = nil
+    }
+
+    /// Sur batterie faible, l'écran s'éteint comme d'habitude.
+    private var weak: Bool { model.battery.map { !$0.plugged && $0.percent <= 20 } ?? false }
+
+    /// S'ouvre de lui-même quand la musique joue et que personne ne touche au Mac.
+    private func watchIdle() {
+        watching = Task { [weak self] in
+            while !Task.isCancelled {
+                try? await Task.sleep(nanoseconds: 5_000_000_000)
+                guard let self = self else { return }
+                if self.isOpen, self.weak { self.letSleep() }
+                guard self.model.ambientIdle > 0, !self.isOpen, !self.model.isOpen, self.model.track?.playing == true,
+                      !self.model.fullScreen, let any = CGEventType(rawValue: ~0) else { continue }
+                let idle = CGEventSource.secondsSinceLastEventType(.combinedSessionState, eventType: any)
+                if idle >= Double(self.model.ambientIdle) * 60 { self.open(byItself: true) }
+            }
+        }
+    }
+}
+
+enum AmbientText {
+    private static func text(_ date: Date, _ format: String) -> String {
+        let made = DateFormatter()
+        made.locale = Locale(identifier: "fr_FR")
+        made.dateFormat = format
+        return made.string(from: date)
+    }
+    static func time(_ date: Date) -> String { text(date, "HH:mm") }
+    static func date(_ date: Date) -> String {
+        let found = text(date, "EEEE d MMMM")
+        return found.prefix(1).uppercased() + found.dropFirst()
+    }
+}
+
+/// Ce qui se pose sur le fond : la pochette, le titre, le lecteur et les boutons.
+struct AmbientView: View {
+    @ObservedObject var model: NotchModel
+    @ObservedObject var state: AmbientState
+    /// Le fond animé est dessiné dessous ; sinon, une version simple.
+    let metal: Bool
+    let close: () -> Void
+
+    var body: some View {
+        GeometryReader { space in
+            let high = space.size.height
+            ZStack {
+                if !metal { plain(space.size) }
+                switch model.ambientStyle {
+                case .stretched:
+                    VStack { Spacer(); player.padding(.bottom, high * 0.055) }
+                        .transition(.opacity)
+                case .framed:
+                    VStack(spacing: high * 0.04) {
+                        time
+                        AmbientCover(model: model, meter: model.meter, size: high * 0.46, square: true)
+                        player
+                    }
+                    .padding(.top, high * 0.04)
+                    .transition(.opacity)
+                case .colors:
+                    HStack(spacing: high * 0.09) {
+                        AmbientCover(model: model, meter: model.meter, size: high * 0.5, square: false)
+                        VStack(alignment: .leading, spacing: high * 0.03) {
+                            time
+                            titles(size: high * 0.05, alignment: .leading)
+                            Equalizer(meter: model.meter, style: model.spectrumStyle, tint: model.tint.lighter(0.35),
+                                      moving: state.shown && model.track?.playing == true, height: 26, large: true)
+                                .scaleEffect(2.4, anchor: .leading)
+                                .frame(height: 66)
+                            controls.opacity(state.controls ? 1 : 0)
+                        }
+                        .frame(width: high * 0.62, alignment: .leading)
+                    }
+                    .transition(.opacity)
+                }
+                toolbar
+                    .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
+                    .padding(.top, max(40, model.geometry.notch.height + 12)).padding(.leading, 26)
+                    .opacity(state.controls ? 1 : 0)
+            }
+            .frame(width: space.size.width, height: high)
+            .foregroundStyle(.white)
+            .animation(.easeInOut(duration: 0.5), value: model.ambientStyle)
+            .animation(.easeInOut(duration: 0.35), value: state.controls)
+        }
+        .ignoresSafeArea()
+        .environment(\.locale, Locale(identifier: "fr_FR"))
+    }
+
+    private var time: some View {
+        HStack(spacing: 10) {
+            Text(AmbientText.time(state.minute)).fontWeight(.bold)
+            Text(AmbientText.date(state.minute)).opacity(0.85)
+        }
+        .font(.system(size: 19).monospacedDigit())
+        .shadow(color: .black.opacity(0.35), radius: 6)
+    }
+
+    private func titles(size: CGFloat, alignment: HorizontalAlignment) -> some View {
+        VStack(alignment: alignment, spacing: size * 0.12) {
+            Text(model.track?.title ?? "Lance un morceau").font(.system(size: size, weight: .bold)).lineLimit(2)
+                .minimumScaleFactor(0.6)
+            Text(model.track?.artist ?? "Musique ou Spotify").font(.system(size: size * 0.6, weight: .medium)).opacity(0.75).lineLimit(1)
+        }
+        .shadow(color: .black.opacity(0.3), radius: 8)
+        .animation(.easeInOut(duration: 0.5), value: model.track?.title)
+    }
+
+    /// La plaque de verre : le titre, et les boutons quand la souris bouge.
+    private var player: some View {
+        VStack(spacing: 10) {
+            VStack(spacing: 1) {
+                Text(model.track?.title ?? "Lance un morceau").font(.system(size: 16, weight: .semibold))
+                Text(model.track?.artist ?? "Musique ou Spotify").font(.system(size: 13)).opacity(0.75)
+            }
+            .lineLimit(1)
+            if state.controls { controls.transition(.opacity.combined(with: .move(edge: .bottom))) }
+        }
+        .frame(width: 320)
+        .padding(.horizontal, 22).padding(.vertical, 14)
+        .background(.ultraThinMaterial, in: RoundedRectangle(cornerRadius: 24, style: .continuous))
+        .overlay(RoundedRectangle(cornerRadius: 24, style: .continuous).strokeBorder(Color.white.opacity(0.22), lineWidth: 0.75))
+        .clipShape(RoundedRectangle(cornerRadius: 24, style: .continuous))
+        .shadow(color: .black.opacity(0.3), radius: 20, y: 8)
+    }
+
+    private var controls: some View {
+        VStack(spacing: 12) {
+            if let playback = model.playback, model.track != nil { SeekBar(model: model, playback: playback) }
+            HStack(spacing: 18) {
+                RoundButton(symbol: "backward.fill", help: "Précédent", size: 36) { model.press(.previous) }
+                RoundButton(symbol: model.track?.playing == true ? "pause.fill" : "play.fill",
+                            help: "Lecture ou pause", size: 46, tint: model.tint.lighter(0.3)) { model.press(.playPause) }
+                RoundButton(symbol: "forward.fill", help: "Suivant", size: 36) { model.press(.next) }
+            }
+        }
+    }
+
+    private var toolbar: some View {
+        HStack(spacing: 4) {
+            tool("xmark", "Fermer (Échap)", on: false, close)
+            Divider().frame(height: 18).padding(.horizontal, 4)
+            ForEach(AmbientStyle.allCases) { style in
+                tool(style.symbol, style.name, on: model.ambientStyle == style) { model.ambientStyle = style }
+            }
+        }
+        .padding(5)
+        .background(.ultraThinMaterial, in: Capsule())
+        .overlay(Capsule().strokeBorder(Color.white.opacity(0.2), lineWidth: 0.75))
+    }
+
+    private func tool(_ symbol: String, _ help: String, on: Bool, _ action: @escaping () -> Void) -> some View {
+        Button(action: action) {
+            Image(systemName: symbol).font(.system(size: 14, weight: .semibold))
+                .frame(width: 38, height: 32)
+                .background(Capsule().fill(Color.white.opacity(on ? 0.28 : 0)))
+                .contentShape(Capsule())
+        }
+        .buttonStyle(LivelyButtonStyle())
+        .help(help)
+        .accessibilityLabel(help)
+    }
+
+    /// Sans carte graphique : la pochette floutée, immobile.
+    private func plain(_ size: CGSize) -> some View {
+        ZStack {
+            if let cover = model.cover {
+                Image(nsImage: cover).resizable().scaledToFill().frame(width: size.width, height: size.height)
+                    .blur(radius: model.ambientStyle == .colors ? 90 : 24, opaque: true)
+            } else {
+                LinearGradient(colors: [Color(model.tint), .black], startPoint: .topLeading, endPoint: .bottomTrailing)
+            }
+            Color.black.opacity(0.3)
+        }
+        .clipped()
+    }
+}
+
+/// La grande pochette, qui respire avec les graves.
+private struct AmbientCover: View {
+    @ObservedObject var model: NotchModel
+    @ObservedObject var meter: LevelMeter
+    let size: CGFloat
+    let square: Bool
+
+    var body: some View {
+        let playing = model.track?.playing == true
+        let bass = playing ? CGFloat(meter.bars.first ?? 0) : 0
+        CoverArt(model: model, size: size, style: square ? .square : model.coverStyle)
+            .shadow(color: .black.opacity(0.45), radius: 40, y: 22)
+            .scaleEffect((playing || !square ? 1 : 0.92) + 0.018 * bass)
+            .animation(.spring(response: 0.5, dampingFraction: 0.7), value: playing)
+    }
+}

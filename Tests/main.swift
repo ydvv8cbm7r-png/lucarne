@@ -340,4 +340,14 @@ check("ambiances distinctes", Mood.allCases.allSatisfy { one in
 })
 check("« Tout » active tout", Mood.all.choice == Choice())
 
+// L'heure derrière le sujet de la pochette.
+func subject(_ box: CGRect) -> [UInt8] {
+    (0..<4096).map { box.contains(CGPoint(x: (Double($0 % 64) + 0.5) / 64, y: (Double($0 / 64) + 0.5) / 64)) ? 255 : 0 }
+}
+let place = CGRect(x: -0.4, y: 0.07, width: 0.8, height: 0.3)
+check("une tête qui dépasse passe devant l'heure", ClockDepth.behind(subject(CGRect(x: 0.42, y: 0.2, width: 0.16, height: 0.8)), side: 64, clock: place))
+check("un sujet qui cacherait l'heure reste derrière", !ClockDepth.behind(subject(CGRect(x: 0.1, y: 0, width: 0.8, height: 1)), side: 64, clock: place))
+check("sujet trop petit ou trop grand ignoré", !ClockDepth.useful(subject(CGRect(x: 0, y: 0, width: 0.1, height: 0.1)))
+      && !ClockDepth.useful(subject(CGRect(x: 0, y: 0, width: 1, height: 1))) && ClockDepth.useful(subject(CGRect(x: 0.3, y: 0.3, width: 0.4, height: 0.7))))
+
 if failures > 0 { fatalError("\(failures) test(s) en échec") }

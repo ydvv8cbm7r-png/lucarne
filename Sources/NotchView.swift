@@ -576,7 +576,7 @@ private struct CardBackground: View {
 }
 
 /// Un petit bouton rond.
-private struct RoundButton: View {
+struct RoundButton: View {
     let symbol: String
     let help: String
     var size: CGFloat = 28
@@ -736,7 +736,7 @@ struct MusicCard: View {
 }
 
 /// Où en est le morceau : on clique ou on glisse sur la ligne pour sauter.
-private struct SeekBar: View {
+struct SeekBar: View {
     @ObservedObject var model: NotchModel
     let playback: Playback
     @LocalState private var held: Double? = nil     // la part tenue sous la souris
@@ -796,6 +796,7 @@ private struct BigCover: View {
     @ObservedObject var model: NotchModel
     @ObservedObject var meter: LevelMeter
     var size: CGFloat = 68
+    @LocalState private var hovering = false
 
     var body: some View {
         // Une grande pochette respire moins fort, sinon elle sautille.
@@ -816,6 +817,23 @@ private struct BigCover: View {
             .contentShape(Rectangle())
             .onTapGesture { model.coverStyle = model.coverStyle.next }
             .help("\(model.coverStyle.name) : clique pour changer de style")
+            .overlay(alignment: .topTrailing) {
+                if hovering && known {
+                    Button { model.openAmbient() } label: {
+                        Image(systemName: "arrow.up.left.and.arrow.down.right")
+                            .font(.system(size: size > 100 ? 12 : 9.5, weight: .bold))
+                            .frame(width: size > 100 ? 28 : 21, height: size > 100 ? 28 : 21)
+                            .background(Circle().fill(Color.black.opacity(0.65)))
+                            .contentShape(Circle())
+                    }
+                    .buttonStyle(LivelyButtonStyle())
+                    .padding(3)
+                    .help("Écran d'ambiance")
+                    .accessibilityLabel("Ouvrir l'écran d'ambiance")
+                    .transition(.opacity)
+                }
+            }
+            .onHover { inside in withAnimation(.easeOut(duration: 0.15)) { hovering = inside } }
     }
 
     /// La pochette elle-même, très floutée, un peu plus bas : une lumière, pas un halo.
