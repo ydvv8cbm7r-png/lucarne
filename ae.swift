@@ -8,16 +8,15 @@ func spec(want: String, form: String, data: NSAppleEventDescriptor, of o: NSAppl
   return r.coerce(toDescriptorType: code("obj "))!
 }
 func get(_ o: NSAppleEventDescriptor) -> NSAppleEventDescriptor? {
-  let e = NSAppleEventDescriptor(eventClass: code("core"), eventID: code("getd"), targetDescriptor: .init(bundleIdentifier: "com.apple.Music"), returnID: -1, transactionID: 0)
+  let e = NSAppleEventDescriptor(eventClass: code("core"), eventID: code("getd"), targetDescriptor: .init(bundleIdentifier: "com.apple.finder"), returnID: -1, transactionID: 0)
   e.setParam(o, forKeyword: code("----"))
   do { let r = try e.sendEvent(options: [.waitForReply, .neverInteract], timeout: 4); if let n = r.paramDescriptor(forKeyword: code("errn")), n.int32Value != 0 { print("Q erreur", n.int32Value); return nil }; return r.paramDescriptor(forKeyword: code("----")) } catch { print("Q envoi", error); return nil }
 }
 let s = DispatchSemaphore(value: 0)
 Thread.detachNewThread {
-  let t = prop("pTrk", of: .null())
-  for _ in 0..<3 { let a = Date(); let n = get(prop("pnam", of: t))?.stringValue; let b = Date()
-    let d = get(prop("pRaw", of: spec(want: "cArt", form: "indx", data: .init(int32: 1), of: t)))
-    print("Q nom", n ?? "nil", "| pochette", d?.data.count ?? -1, "type", d.map { String(format: "%08x", $0.descriptorType) } ?? "-", "image", d.flatMap { NSImage(data: $0.data) }?.size ?? .zero, String(format: "%.3f s puis %.3f s", b.timeIntervalSince(a), Date().timeIntervalSince(b))) }
+  let a = Date()
+  print("Q disque", get(prop("pnam", of: prop("sdsk", of: .null())))?.stringValue ?? "nil")
+  print("Q premier element", get(prop("pnam", of: spec(want: "cobj", form: "indx", data: .init(int32: 1), of: prop("sdsk", of: .null()))))?.stringValue ?? "nil", Date().timeIntervalSince(a))
   s.signal()
 }
 s.wait()

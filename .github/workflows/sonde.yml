@@ -10,19 +10,6 @@ jobs:
       - shell: bash
         run: |
           swiftc ae.swift -o ae
-          mkdir -p son; python3 - <<'P'
-          import wave,struct,math
-          w=wave.open('son/a.wav','wb');w.setnchannels(1);w.setsampwidth(2);w.setframerate(22050)
-          w.writeframes(b''.join(struct.pack('<h',int(3000*math.sin(i/9))) for i in range(22050*60)));w.close()
-          P
-          afconvert -f m4af -d aac son/a.wav son/essai.m4a
-          cp dessins/voiture.png son/c.png; pip3 install --break-system-packages mutagen >/dev/null 2>&1 || pip3 install mutagen >/dev/null
-          python3 -c "
-          from mutagen.mp4 import MP4,MP4Cover
-          f=MP4('son/essai.m4a');f['\xa9nam']=['Essai'];f['\xa9ART']=['Lucarne'];f['\xa9alb']=['Album'];f['covr']=[MP4Cover(open('son/c.png','rb').read(),imageformat=MP4Cover.FORMAT_PNG)];f.save()"
-          open -a Music; sleep 12
-          osascript -e "tell application \"Music\" to add POSIX file \"$PWD/son/essai.m4a\"" && echo "Q ajoute"; sleep 3
-          osascript -e 'tell application "Music" to play (first track of library playlist 1)' && echo "Q joue"; sleep 3
-          osascript -e 'tell application "Music" to return {name of current track, count of artworks of current track}' | sed 's/^/Q script /'
+          grep -nE 'name="(current track|raw data|artwork|data)"' /System/Applications/Music.app/Contents/Resources/com.apple.Music.sdef | sed 's/^/Q sdef /'
+          osascript -e 'tell application "Finder" to return {name of startup disk, name of item 1 of startup disk}' | sed 's/^/Q script /'
           ./ae
-          screencapture -x e.png; sips -Z 900 e.png --out e.jpg -s format jpeg >/dev/null; echo "IMAGE ecran"; base64 -i e.jpg | fold -w 200; echo FIN
