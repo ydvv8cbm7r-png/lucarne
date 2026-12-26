@@ -2,6 +2,7 @@
 import CoreGraphics
 import Foundation
 
+setvbuf(stdout, nil, _IONBF, 0)   // un échec doit dire lequel
 var failures = 0
 func check(_ name: String, _ ok: Bool) {
     print(ok ? "OK    \(name)" : "ÉCHEC \(name)")
