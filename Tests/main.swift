@@ -131,6 +131,8 @@ check("pas à la première lecture", !NotchRules.plugChanged(from: nil, to: batt
 check("pas pour un simple pourcentage",
       !NotchRules.plugChanged(from: unplugged, to: BatteryState(percent: 79, charging: false, plugged: false)))
 
+check("déverrouillage : le carré descend, sauf panneau ouvert", NotchRules.state(open: false, activity: .music, welcome: true) == .welcome
+      && NotchRules.state(open: true, activity: nil, welcome: true) == .open)
 // Batterie.
 func cell(_ percent: Int, _ plugged: Bool) -> BatteryState { BatteryState(percent: percent, charging: plugged, plugged: plugged) }
 check("branché : pleine vitesse", PowerPlan.current(.auto, battery: cell(10, true), lowPower: false) == .full)

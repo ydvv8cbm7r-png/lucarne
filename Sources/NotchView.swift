@@ -50,6 +50,7 @@ struct NotchView: View {
 
     private var shape: NotchShape {
         if expanded { return NotchShape(top: 10, bottom: 24) }
+        if model.state == .welcome { return NotchShape(top: 8, bottom: 26) }
         return NotchShape(top: 6, bottom: model.banner == nil ? 10 : 16)
     }
 
@@ -74,7 +75,7 @@ struct NotchView: View {
     /// Ouvrir, fermer et déployer les ailes n'ont pas le même caractère.
     private var morph: Animation {
         if reduceMotion { return .easeInOut(duration: 0.2) }
-        if expanded { return Springs.open }
+        if expanded || model.state == .welcome { return Springs.open }
         return model.leaving || model.state == .closed ? Springs.close : Springs.wings
     }
 
@@ -138,6 +139,12 @@ struct NotchView: View {
                     .frame(width: size.width, height: NotchGeometry.bannerHeight)
                     .padding(.top, geometry.notch.height)
                     .transition(Materialize.appear(delay: 0.06, reduced: reduceMotion))
+            }
+            if model.state == .welcome {
+                UnlockGlyph()
+                    .frame(width: geometry.notch.width, height: NotchGeometry.welcomeHeight)
+                    .padding(.top, geometry.notch.height - 5)
+                    .transition(Materialize.appear(delay: 0.08, reduced: reduceMotion))
             }
             if expanded || lingering {
                 OpenPanel(model: model)

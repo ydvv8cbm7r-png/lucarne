@@ -13,6 +13,7 @@ struct NotchGeometry: Equatable {
     static let virtualWidth: CGFloat = 190
     static let wing: CGFloat = 46                            // débord d'une activité, de chaque côté
     static let bannerHeight: CGFloat = 26                    // la bande qui descend sous l'encoche
+    static let welcomeHeight: CGFloat = 82                   // le carré du déverrouillage
     static let openArea = CGSize(width: 600, height: 176)    // panneau ouvert, sous l'encoche
     static let shadowRoom = CGSize(width: 48, height: 32)    // marge du panneau ouvert, pour son ombre
     static let peek = CGSize(width: 8, height: 3)            // l'encoche grossit sous la souris
@@ -41,8 +42,8 @@ struct NotchGeometry: Equatable {
     }
 }
 
-/// Les trois formes de l'encoche.
-enum NotchState: Equatable { case closed, activity, open }
+/// Les formes de l'encoche. `welcome` : le carré qui descend au déverrouillage.
+enum NotchState: Equatable { case closed, activity, welcome, open }
 
 extension NotchGeometry {
     /// `banner` : la bande est descendue sous l'encoche fermée.
@@ -52,6 +53,7 @@ extension NotchGeometry {
         case .activity:
             guard banner else { return activitySize }
             return CGSize(width: activitySize.width, height: activitySize.height + Self.bannerHeight)
+        case .welcome: return CGSize(width: notch.width, height: notch.height + Self.welcomeHeight)
         case .open: return openedSize
         }
     }
@@ -180,8 +182,9 @@ enum NotchRules {
         return [20, 10].contains { old.percent > $0 && new.percent <= $0 }
     }
 
-    static func state(open: Bool, activity: Activity?) -> NotchState {
+    static func state(open: Bool, activity: Activity?, welcome: Bool = false) -> NotchState {
         if open { return .open }
+        if welcome { return .welcome }
         return activity == nil ? .closed : .activity
     }
 
