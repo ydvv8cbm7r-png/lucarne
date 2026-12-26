@@ -1,0 +1,13 @@
+name: Sonde
+on: [push]
+permissions: {contents: read}
+jobs:
+  sonde:
+    runs-on: macos-26
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+      - shell: bash
+        run: |
+          mkdir out; swiftc -O probe.swift -o probe; ./probe
+          for f in out/*; do echo "IMAGE $(basename $f .jpg)"; base64 -i $f | fold -w 200; echo FIN; done
