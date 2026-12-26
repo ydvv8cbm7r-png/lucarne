@@ -218,7 +218,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMe
             let count = Int(ProcessInfo.processInfo.environment["LUCARNE_IMAGES"] ?? "") ?? 4
             for k in 0..<count {
                 let moment = count > 10 ? Float(k) / 30 + 3 : 3 + Float(k) * 1.7
-                guard let made = backdrop.still(at: moment, width: 1280, height: 832, bass: count > 10 ? 0.5 * pow(max(0, 1 - Float(k % 15) / 9), 2) : Float(k % 2) * 0.6) else { break }
+                guard let made = backdrop.still(at: moment, width: 2560, height: 1664, bass: count > 10 ? 0.5 * pow(max(0, 1 - Float(k % 15) / 9), 2) : Float(k % 2) * 0.6) else { break }
                 cost += made.cost
                 save(made.image, "\(name)-\(String(format: "%03d", k))")
             }

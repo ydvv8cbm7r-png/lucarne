@@ -45,9 +45,9 @@ struct Life: Equatable {
         let sky = seen(["sky", "cloudy", "blue_sky", "sunset_sunrise", "storm", "thunderstorm"])
         let night = seen(["night_sky", "moon", "celestial_body", "celestial_body_other", "fireworks", "aurora"])
         fire = seen(["fire", "flame", "fireplace", "firecracker", "candle", "volcano", "lava"]) * min(1, facts.warm * 12)
-        smoke = max(0.32, seen(["smoking_item", "smokestack", "haze", "volcano", "fireworks"]), fire * 0.7)
+        smoke = max(0.6, seen(["smoking_item", "smokestack", "haze", "volcano", "fireworks"]), fire * 0.7)
         flow = max(0.5, sky, smoke)
-        ripple = seen(["water", "water_body", "ocean", "lake", "river", "pool", "waterfall", "underwater", "beach", "waterways"])
+        ripple = seen(["water", "water_body", "ocean", "lake", "river", "pool", "waterfall", "underwater", "beach", "waterways"], from: 0.05, to: 0.25)
         sway = seen(["foliage", "tree", "forest", "plant", "flower", "grass", "palm_tree"]) * 0.8
         lights = max(0.25 + 0.75 * facts.dark, night)
         snow = seen(["snow", "blizzard", "ice", "iceberg"], from: 0.25) * 0.8
@@ -56,7 +56,7 @@ struct Life: Equatable {
         dust = max(0, 0.55 * facts.dark + 0.15 - max(snow, rain, embers))
         if vehicle > 0 {
             engine = vehicle
-            smoke = max(smoke, 0.55 * vehicle)
+            smoke = max(smoke, 0.9 * vehicle)
             // Le décor ne défile que derrière un véhicule bien détaché, et pas derrière une personne à pied.
             if facts.subject > 0.04, facts.subject < 0.6, facts.wide, facts.people < 0.3 { drive = vehicle }
         }
@@ -64,6 +64,36 @@ struct Life: Equatable {
 
     static let vehicles = ["car", "automobile", "vehicle", "motorcycle", "truck", "convertible", "sportscar", "bus", "van",
                            "suv", "limousine", "motorsport", "motocross", "engine_vehicle", "formula_one_car", "nascar", "police_car", "semi_truck", "train_real", "atv", "scooter", "jeep", "train", "racecar"]
+}
+
+/// Une brume dessinée une fois pour toutes, qui se répète sans couture : la carte graphique n'a plus qu'à la lire.
+enum Haze {
+    static let side = 512
+    /// Cases de la maille la plus large.
+    static let cells = 16
+
+    static func pixels() -> [UInt16] {
+        var seed: UInt64 = 0x9E37_79B9_7F4A_7C15
+        func next() -> Float {
+            seed ^= seed << 13; seed ^= seed >> 7; seed ^= seed << 17
+            return Float(seed >> 40) / Float(1 << 24)
+        }
+        var sum = [Float](repeating: 0, count: side * side), part: Float = 0.5, grid = cells
+        for _ in 0..<4 {
+            let knots = (0..<grid * grid).map { _ in next() }
+            for y in 0..<side {
+                let v = Float(y * grid) / Float(side), y0 = Int(v), y1 = (y0 + 1) % grid, fy = LifeMap.smooth(0, 1, v - Float(y0))
+                for x in 0..<side {
+                    let u = Float(x * grid) / Float(side), x0 = Int(u), x1 = (x0 + 1) % grid, fx = LifeMap.smooth(0, 1, u - Float(x0))
+                    let top = knots[y0 * grid + x0] * (1 - fx) + knots[y0 * grid + x1] * fx
+                    let low = knots[y1 * grid + x0] * (1 - fx) + knots[y1 * grid + x1] * fx
+                    sum[y * side + x] += part * (top * (1 - fy) + low * fy)
+                }
+            }
+            part /= 2; grid *= 2
+        }
+        return sum.map { UInt16(min(1, max(0, $0 / 0.9375)) * 65535) }
+    }
 }
 
 /// Une carte de 0 à 1, carrée, un nombre par point.
