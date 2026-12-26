@@ -645,6 +645,12 @@ final class BackdropView: NSView {
             }
             devant.y += vie.b.w * 0.0016 * sin(t * 24.0) * (0.6 + 0.4 * sin(t * 1.3));
             devant.x += vie.b.z * 0.012 * sin(t * 0.6);
+            if (coupe > 1.5 && vie.a.z > 0.3) {
+                // Sur l'eau, il tangue.
+                float roulis = 0.03 * min(1.0, vie.a.z) * sin(t * 0.9);
+                float2 q = devant - float2(0.5, 0.62);
+                devant = float2(q.x - roulis * q.y, q.y + roulis * q.x + 0.006 * sin(t * 1.3)) + float2(0.5, 0.62);
+            }
             float3 c = vivante ? decor(fond, zones, derriere, r, vie, t, grain) : flou(image, uv, r, grain);
             float m = 0.0;
             if (vie.b.y > 0.01) {

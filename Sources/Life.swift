@@ -220,6 +220,10 @@ enum LifeMap {
         // Un néon colore ce qui l'entoure ; un titre imprimé, non.
         let glow = [red, green, blue].map { $0.blurred(max(2, side / 32)) }
         let flames = hot.blurred(2)
+        // Une forme qui tranche (la lune, un phare, un bâtiment) reste en place : elle se dédoublerait en dérivant.
+        var shapes = Field(side: side)
+        for i in 0..<count { shapes.at[i] = smooth(0.10, 0.24, abs(luma.at[i] - around.at[i])) }
+        shapes = shapes.blurred(max(2, side / 32))
         // Une lumière : un point bien plus clair que ce qui l'entoure.
         var spots = Field(side: side)
         for i in 0..<count { spots.at[i] = smooth(0.16, 0.42, luma.at[i] - around.at[i]) * smooth(0.55, 0.85, luma.at[i]) }
@@ -231,7 +235,7 @@ enum LifeMap {
         var bytes = [UInt8](repeating: 0, count: count * 4)
         for i in 0..<count {
             let free = 1 - smooth(0.05, 0.4, max(quiet.at[i], written.at[i]))
-            let soft = 1 - smooth(0.035, 0.11, busy.at[i])
+            let soft = (1 - smooth(0.035, 0.11, busy.at[i])) * (1 - smooth(0.05, 0.35, shapes.at[i]))
             let height = Float(i / side) / Float(side)
             func put(_ channel: Int, _ value: Float) { bytes[4 * i + channel] = UInt8(min(1, max(0, value * free)) * 255) }
             put(0, soft)
