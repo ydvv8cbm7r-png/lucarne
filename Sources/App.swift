@@ -218,7 +218,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMe
             let count = Int(ProcessInfo.processInfo.environment["LUCARNE_IMAGES"] ?? "") ?? 4
             for k in 0..<count {
                 let moment = count > 10 ? Float(k) / 30 + 3 : 3 + Float(k) * 1.7
-                guard let made = backdrop.still(at: moment, width: 1280, height: 832, bass: count > 10 ? 0.5 * pow(max(0, 1 - Float(k % 15) / 9), 2) : Float(k % 2) * 0.6) else { break }
+                guard let made = backdrop.still(at: moment, width: 2560, height: 1664, bass: count > 10 ? 0.5 * pow(max(0, 1 - Float(k % 15) / 9), 2) : Float(k % 2) * 0.6) else { break }
                 cost += made.cost
                 save(made.image, "\(name)-\(String(format: "%03d", k))")
             }
@@ -456,6 +456,36 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMe
     /// Tout l'écran, pour voir le panneau à sa place.
     private func photographAll(_ name: String) {
         photograph(name, size: model.geometry.screen.size)
+    }
+
+    /// Essai : deux secondes de vidéo unie, en 16:9.
+    private func testClip() async -> URL? {
+        let url = FileManager.default.temporaryDirectory.appendingPathComponent("lucarne-essai-\(UUID().uuidString).mp4")
+        guard let writer = try? AVAssetWriter(outputURL: url, fileType: .mp4) else { return nil }
+        let input = AVAssetWriterInput(mediaType: .video, outputSettings: [AVVideoCodecKey: AVVideoCodecType.h264, AVVideoWidthKey: 640, AVVideoHeightKey: 360])
+        let feed = AVAssetWriterInputPixelBufferAdaptor(assetWriterInput: input, sourcePixelBufferAttributes: nil)
+        writer.add(input)
+        guard writer.startWriting() else { return nil }
+        writer.startSession(atSourceTime: .zero)
+        for k in 0..<60 {
+            var made: CVPixelBuffer?
+            CVPixelBufferCreate(nil, 640, 360, kCVPixelFormatType_32BGRA, nil, &made)
+            guard let frame = made else { return nil }
+            CVPixelBufferLockBaseAddress(frame, [])
+            if let base = CVPixelBufferGetBaseAddress(frame) {
+                let row = CVPixelBufferGetBytesPerRow(frame)
+                for y in 0..<360 {
+                    let line = base.advanced(by: y * row).assumingMemoryBound(to: UInt32.self)
+                    for x in 0..<640 { line[x] = abs(x - k * 10) < 40 ? 0xFFFF_FFFF : 0xFF18_9A50 }
+                }
+            }
+            CVPixelBufferUnlockBaseAddress(frame, [])
+            for _ in 0..<200 where !input.isReadyForMoreMediaData { try? await Task.sleep(nanoseconds: 5_000_000) }
+            feed.append(frame, withPresentationTime: CMTime(value: Int64(k), timescale: 30))
+        }
+        input.markAsFinished()
+        await writer.finishWriting()
+        return writer.status == .completed ? url : nil
     }
 
     /// Une pochette inventée pour l'essai : orange, un disque jaune.
@@ -1039,42 +1069,57 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMe
         case 126:
             photographAll("46-ambiance-encadree")
             model.ambientStyle = .colors
-        case 127, 128: break
-        case 129:
+        case 127: break
+        case 128:
+            // La vidéo d'un album : on en fabrique une, verte, et on la range.
+            Task {
+                guard let track = model.track, let clip = await testClip() else { check("vidéo d'essai fabriquée", false); return }
+                model.ambientStyle = .stretched
+                try? model.keepFilm(clip, for: track)
+            }
+        case 129, 130, 131, 132, 133: break
+        case 134:
+            check("la vidéo de l'album tourne", ambient.backdrop?.ready != true || ambient.backdrop?.film?.started == true)
+            photographAll("52-ambiance-video")
+            if let track = model.track { model.removeFilm(for: track) }
+            model.ambientStyle = .colors
+        case 135:
+            check("vidéo retirée", model.film == nil && ambient.backdrop?.film == nil)
+        case 136:
             ambient.state.controls = true
-        case 130:
+        case 137:
             photographAll("47-ambiance-couleurs")
             ambient.close()
             check("la musique revient dans l'encoche", !ambient.isOpen && model.activity == .music)
             state.page = .ambient
             toggleDrop()
-        case 131, 132: break
-        case 133:
+        case 138, 139: break
+        case 140:
             photographAll("48-reglages-ambiance")
             toggleDrop()
             model.ambientStyle = .stretched
             // Le point bleu : une très vieille version trouve celle de GitHub, la dernière ne trouve rien.
             Task { await updater.look(installed: "0.0.1") }
-        case 134, 135, 136, 137: break
-        case 138:
+        case 141, 142, 143, 144: break
+        case 145:
             check("nouvelle version repérée sur GitHub", updater.available != nil && model.updateReady,
                   "(\(updater.available ?? "aucune"))")
             check("point bleu sur l'icône", item.button?.subviews.contains { $0 is MenuBarDot } == true)
             photographIcon("49-point-icone")
             model.setOpen(true)
-        case 139, 140: break
-        case 141:
+        case 146, 147: break
+        case 148:
             photographAll("50-point-encoche")
             notch.dismiss()
             state.page = .general
             toggleDrop()
-        case 142, 143: break
-        case 144:
+        case 149, 150: break
+        case 151:
             photographAll("51-point-reglages")
             toggleDrop()
             Task { await updater.look(installed: "999.0") }
-        case 145, 146, 147, 148: break
-        case 149:
+        case 152, 153, 154, 155: break
+        case 156:
             check("à jour : plus de point", updater.available == nil && !model.updateReady
                   && item.button?.subviews.contains { $0 is MenuBarDot } == false)
         default:

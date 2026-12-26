@@ -354,10 +354,33 @@ func subject(_ box: CGRect) -> [UInt8] {
 let place = CGRect(x: -0.4, y: 0.07, width: 0.8, height: 0.3)
 check("une tête qui dépasse passe devant l'heure", ClockDepth.behind(subject(CGRect(x: 0.42, y: 0.2, width: 0.16, height: 0.8)), side: 64, clock: place))
 check("un sujet qui cacherait l'heure reste derrière", !ClockDepth.behind(subject(CGRect(x: 0.1, y: 0, width: 0.8, height: 1)), side: 64, clock: place))
-let sharp = subject(CGRect(x: 0.4, y: 0.4, width: 0.2, height: 0.2)), pair = ClockDepth.layers(sharp, side: 64)
-check("découpage adouci", pair.count == 8192 && pair[2 * (32 * 64 + 32)] == 255 && pair[2 * (32 * 64 + 32) + 1] > 200
-      && pair[2 * (32 * 64 + 22) + 1] > 0 && pair[1] == 0)
-check("sujet trop petit ou trop grand ignoré", !ClockDepth.useful(subject(CGRect(x: 0, y: 0, width: 0.1, height: 0.1)))
-      && !ClockDepth.useful(subject(CGRect(x: 0, y: 0, width: 1, height: 1))) && ClockDepth.useful(subject(CGRect(x: 0.3, y: 0.3, width: 0.4, height: 0.7))))
+let sharp = subject(CGRect(x: 0.4, y: 0.4, width: 0.2, height: 0.2)), pair = ClockDepth.layers(nil, front: sharp)
+check("deux découpages côte à côte", pair.count == 2 * sharp.count && pair[2 * (32 * 64 + 32)] == 0 && pair[2 * (32 * 64 + 32) + 1] == 255)
+
+// Les pochettes vivantes.
+func life(_ labels: [String: Float], dark: Float = 0.5, subject: Float = 0, wide: Bool = false, people: Float = 0, warm: Float = 0) -> Life {
+    Life(labels: labels, facts: Life.Facts(dark: dark, subject: subject, wide: wide, people: people, warm: warm))
+}
+check("toute pochette a de la fumée, sans route ni feu", life([:]).smoke >= 0.5 && life([:]).drive == 0 && life([:]).fire == 0)
+check("la route défile derrière une voiture de côté", life(["car": 0.8], subject: 0.3, wide: true).drive == 1)
+check("pas derrière quelqu'un debout près d'elle", life(["car": 0.8], subject: 0.3, wide: true, people: 0.5).drive == 0
+      && life(["car": 0.8], subject: 0.3, wide: true, people: 0.5).engine == 1)
+check("de l'eau pour l'océan", life(["ocean": 0.6]).ripple == 1 && life(["ocean": 0.02]).ripple == 0)
+check("du feu seulement s'il y a des flammes", life(["fire": 0.7], warm: 0.2).fire > 0.9 && life(["fire": 0.7], warm: 0).fire == 0)
+check("mouvement réglable", life([:]).times(0) == Life() && life([:]).times(0.5).smoke == life([:]).smoke / 2)
+var holed = [Field](repeating: Field(side: 32, all: 0.8), count: 3), hole32 = Field(side: 32)
+for y in 10..<22 { for x in 10..<22 { hole32.at[y * 32 + x] = 1; for c in 0..<3 { holed[c].at[y * 32 + x] = 0 } } }
+let mended = LifeMap.filled(holed, hole: hole32)
+check("le décor se reconstitue derrière le sujet", mended[0].at.allSatisfy { abs($0 - 0.8) < 0.01 })
+check("flou : la moyenne reste", abs(hole32.blurred(3).at[16 * 32 + 16] - 1) < 0.05 && Field(side: 8, all: 0.5).blurred(2).at.allSatisfy { abs($0 - 0.5) < 0.001 })
+let night = Field(side: 64, all: 0.05), calm = Field(side: 64)
+var lamp = night; for y in 30..<33 { for x in 30..<33 { lamp.at[y * 64 + x] = 1 } }
+let found = LifeMap.zones(red: lamp, green: lamp, blue: lamp, still: calm, words: calm)
+check("une lampe dans la nuit est repérée", found.bytes[4 * (31 * 64 + 31) + 2] > 60 && found.bytes[4 * (5 * 64 + 5) + 2] == 0 && found.dark > 0.9)
+let frozen = LifeMap.zones(red: night, green: night, blue: night, still: Field(side: 64, all: 1), words: calm)
+check("un visage ne se déforme pas", stride(from: 0, to: frozen.bytes.count, by: 4).allSatisfy { frozen.bytes[$0] == 0 && frozen.bytes[$0 + 1] == 0 })
+let veil = Haze.pixels()
+check("la brume se répète sans couture", (0..<Haze.side).allSatisfy { abs(Int(veil[$0 * Haze.side]) - Int(veil[$0 * Haze.side + Haze.side - 1])) < 9000 })
+check("même album avec un invité", NowPlaying(title: "a", artist: "Don Toliver feat. Kali Uchis", album: "x", playing: true, source: "Musique").mainArtist == "Don Toliver")
 
 if failures > 0 { fatalError("\(failures) test(s) en échec") }
