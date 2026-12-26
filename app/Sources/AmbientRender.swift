@@ -10,7 +10,8 @@ struct AmbientArt: @unchecked Sendable {
     static let maskSide = 256
     let pixels: [UInt8]      // BGRA, carré
     let mask: [UInt8]?       // 0 : le fond ; 255 : le sujet
-    var plate: [UInt8]?      // le décor seul, reconstitué derrière le sujet
+    var front: [UInt8]?      // ce qui reste net devant : le sujet et les lettres du titre
+    var plate: [UInt8]?      // le décor seul, reconstitué derrière
     var zones: [UInt8]?      // où ça bouge (`LifeMap.Zones`)
     var life = Life()
     var alone = false        // le sujet ne touche pas les côtés : pas de reflet de lui à gauche et à droite
@@ -95,8 +96,13 @@ struct AmbientArt: @unchecked Sendable {
             facts.subject = Float(count) / Float(small * small)
             facts.people = Float(persons) / Float(max(1, count))
             facts.wide = Double(right - left) > 1.25 * Double(low - top)
-            plate = Self.plate(pixels, channels, mask)
-            let sides = (0..<small).filter { mask[$0 * small + 2] > 127 || mask[$0 * small + small - 3] > 127 }.count
+        }
+        let letters = LifeMap.letters(red: channels[0], green: channels[1], blue: channels[2], words: words)
+        if mask != nil || letters.mean > 0.001 {
+            let front = letters.at.indices.map { max(mask?[$0] ?? 0, UInt8(letters.at[$0] * 255)) }
+            self.front = front
+            plate = Self.plate(pixels, channels, front)
+            let sides = (0..<small).filter { front[$0 * small + 2] > 127 || front[$0 * small + small - 3] > 127 }.count
             alone = sides < small / 50
         }
         var names: [String: Float] = [:]
@@ -285,7 +291,7 @@ final class BackdropView: NSView {
         guard let cover = texture(art.pixels, AmbientArt.side, .bgra8Unorm, 4, mipmaps: true) else { return }
         old = once ? nil : new
         new = Scene(cover: cover,
-                    mask: art.mask.flatMap { texture(ClockDepth.layers($0, side: AmbientArt.maskSide), AmbientArt.maskSide, .rg8Unorm, 2, mipmaps: false) },
+                    mask: art.front.flatMap { texture(ClockDepth.layers(art.mask, front: $0), AmbientArt.maskSide, .rg8Unorm, 2, mipmaps: false) },
                     plate: art.plate.flatMap { texture($0, AmbientArt.side, .bgra8Unorm, 4, mipmaps: true) },
                     zones: art.zones.flatMap { texture($0, AmbientArt.maskSide, .rgba8Unorm, 4, mipmaps: true) }, life: art.life, alone: art.alone)
         maskPixels = art.mask
@@ -553,7 +559,10 @@ final class BackdropView: NSView {
     float volute(texture2d<float> voile, float2 p, float t) {
         float2 q = p * float2(1.5, 2.3) + float2(-t * 0.10, t * 0.16);
         float2 tord = float2(voile.sample(bis, (q + float2(t * 0.09, 0.0)) / 16.0).r, voile.sample(bis, (q + float2(5.2, -t * 0.07)) / 16.0).r);
-        return smoothstep(0.36, 0.72, voile.sample(bis, (q * 1.2 + 2.4 * tord) / 16.0).r);
+        float masse = smoothstep(0.34, 0.74, voile.sample(bis, (q * 0.9 + 1.9 * tord) / 16.0).r);
+        // Des filets clairs dans la masse, là où la brume se replie.
+        float pli = 1.0 - abs(2.0 * voile.sample(bis, (q * 1.5 + 3.4 * tord.yx + 4.1) / 16.0).r - 1.0);
+        return masse * (0.30 + 0.95 * smoothstep(0.62, 1.0, pli));
     }
 
     // Le décor : ce qui est doux dérive, l'eau ondule, les flammes montent, la route défile.
@@ -639,7 +648,7 @@ final class BackdropView: NSView {
             float m = 0.0;
             if (coupe > 0.5) {
                 sujet = masque.sample(net, devant).r;
-                m = smoothstep(0.4, 0.8, masque.sample(miroir, devant, level(0)).r);
+                m = smoothstep(0.4, 0.8, masque.sample(miroir, devant, level(0)).g);
                 // Un sujet entouré de décor n'a pas de reflet sur les côtés.
                 if (coupe > 1.5) m *= smoothstep(0.51, 0.495, abs(devant.x - 0.5));
             }

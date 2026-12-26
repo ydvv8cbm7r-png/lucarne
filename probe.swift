@@ -1,6 +1,6 @@
 import AppKit
 import Vision
-let albums = ["Don Toliver After Party Heaven or Hell","Don Toliver Life of a Don","Don Toliver Love Sick","Don Toliver Hardstone Psycho","Don Toliver Octane","Travis Scott Astroworld","Travis Scott Utopia","The Weeknd After Hours","Kavinsky Nightcall","Pink Floyd Wish You Were Here","Daft Punk Random Access Memories","Coldplay Parachutes","Tame Impala Currents","PNL Deux frères","Arctic Monkeys AM","Gorillaz Plastic Beach","Kendrick Lamar good kid maad city","Tyler The Creator Call Me If You Get Lost","Frank Ocean Blonde","M83 Hurry Up We're Dreaming"]
+let albums = ["Don Toliver Life of a Don","Don Toliver Love Sick","Don Toliver Hardstone Psycho","Don Toliver Octane","Gorillaz Plastic Beach","M83 Hurry Up We're Dreaming","Daft Punk Random Access Memories","Larry June Spaceships on the Blade","Curren$y Continuance","Larry June The Great Escape","Kavinsky ProtoVision","Rick Ross Port of Miami","Curren$y Pilot Talk III","Avicii True","Rachel Platten Wildfire","Adele 25 Set Fire to the Rain","The Beach Boys Little Deuce Coupe","Wiz Khalifa Blacc Hollywood","Bon Iver For Emma Forever Ago","Post Malone Beerbongs"]
 for name in albums {
   autoreleasepool {
     var c = URLComponents(string: "https://itunes.apple.com/search")!

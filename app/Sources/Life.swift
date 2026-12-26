@@ -182,6 +182,18 @@ enum LifeMap {
         return result
     }
 
+    /// Les lettres d'un titre : dans son cadre, ce qui tranche avec ce qui l'entoure.
+    static func letters(red: Field, green: Field, blue: Field, words: Field) -> Field {
+        let side = red.side
+        var contrast = Field(side: side)
+        for tone in [red, green, blue] {
+            let around = tone.blurred(max(2, side / 24))
+            for i in contrast.at.indices { contrast.at[i] = max(contrast.at[i], abs(tone.at[i] - around.at[i])) }
+        }
+        for i in contrast.at.indices { contrast.at[i] = words.at[i] * smooth(0.10, 0.22, contrast.at[i]) }
+        return contrast.blurred(1).map { min(1, $0 * 2.2) }
+    }
+
     struct Zones {
         var bytes: [UInt8]      // par point : ce qui dérive, ce qui ondule, les lumières, le feu
         var dark: Float
@@ -223,7 +235,7 @@ enum LifeMap {
             put(0, soft)
             // L'eau et les feuilles : plutôt vert ou bleu, plutôt vers le bas.
             let cool = smooth(-0.04, 0.1, max(green.at[i], blue.at[i]) - red.at[i])
-            put(1, max(cool, 0.35) * smooth(0.25, 0.6, height + 0.35 * cool))
+            put(1, max(cool, 0.35) * smooth(0.42, 0.66, height + 0.12 * cool) * (1 - smooth(0.10, 0.2, busy.at[i])))
             bytes[4 * i + 2] = UInt8(min(1, max(0, spots.at[i])) * 255)
             put(3, flames.at[i])
         }
