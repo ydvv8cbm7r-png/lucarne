@@ -95,7 +95,7 @@ struct SettingsView: View {
     @ViewBuilder private var status: some View {
         switch updater.status {
         case .idle where updater.available != nil, .installed where updater.available != nil:
-            Text("La version \(updater.available ?? "") est prête").foregroundColor(Color(nsColor: .systemBlue))
+            Text("Version \(updater.available ?? "") prête").lineLimit(1).foregroundColor(Color(nsColor: .systemBlue))
         case .idle: Text("Version \(Self.version)")
         case .working(let step):
             HStack(spacing: 6) { ProgressView().controlSize(.mini); Text(step) }

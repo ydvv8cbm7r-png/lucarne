@@ -49,7 +49,7 @@ final class Updater: ObservableObject {
         }
     }
 
-    static let installed = Bundle.main.infoDictionary?["CFBundleShortVersionString"] as? String ?? ""
+    nonisolated static let installed = Bundle.main.infoDictionary?["CFBundleShortVersionString"] as? String ?? ""
 
     /// Un premier regard peu après l'ouverture, puis toutes les trois heures.
     func watchReleases() {
