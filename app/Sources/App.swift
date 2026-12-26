@@ -557,7 +557,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMe
                      ("No Idea", "Don Toliver", "Heaven Or Hell"), ("Bandit", "Don Toliver", "HARDSTONE PSYCHO"),
                      ("4 Me (feat. Kali Uchis)", "Don Toliver", "Love Sick"), ("Drugs N Hella Melodies (feat. Kali Uchis)", "Don Toliver", "Life of a DON"),
                      ("Don't Stop", "Fleetwood Mac", "Rumours"), ("Ne reviens pas", "Gradur & Heuss L'enfoiré", "Zone 59"),
-                     ("Au DD", "PNL", "Deux frères"), ("Morceau connu seulement par son album", "Tame Impala", "Currents"),
+                     ("Au DD", "PNL", "Deux frères"), ("The Less I Know the Better", "Tame Impala", "Currents"), ("Lettre à une femme", "Ninho", "M.I.L.S 3"),
+                     ("Bande organisée (feat. SCH, Kofs, Jul)", "13 Organisé", "13 Organisé"),
                      ("Yellow", "Coldplay", "Parachutes")]
         for (title, artist, album) in known {
             Task {

@@ -65,6 +65,7 @@ final class ArtworkLoader {
                 if !Task.isCancelled { image = await fromMusic(title: track.title) }
             }
         }
+        if track.source == "Spotify" && online { image = await fromSpotify(title: track.title) }
         if image == nil && online && !Task.isCancelled {
             image = await Self.fromStore(track)
         }
@@ -145,18 +146,35 @@ final class ArtworkLoader {
         let shelf = CoverShelf.file(for: track)
         if let shelf = shelf, let kept = try? Data(contentsOf: shelf), let image = NSImage(data: kept) { return image }
         let country = Locale.current.region?.identifier.lowercased() ?? "fr"
+        var second: URL?      // le bon morceau, mais sur un autre disque
         for search in StoreSearch.searches(title: track.title, artist: track.artist, main: track.mainArtist,
                                            album: track.album, country: country) {
             if Task.isCancelled { return nil }
             guard let (answer, _) = try? await URLSession.shared.data(from: search),
-                  let address = StoreSearch.artwork(in: answer, title: track.title, artist: track.artist, album: track.album)
-                    ?? StoreSearch.artwork(in: answer, title: track.title, artist: track.mainArtist, album: track.album),
-                  let (data, reply) = try? await URLSession.shared.data(from: address),
-                  (reply as? HTTPURLResponse)?.statusCode == 200, let image = NSImage(data: data) else { continue }
-            if let shelf = shelf { CoverShelf.keep(data, at: shelf) }
-            return image
+                  let match = StoreSearch.match(in: answer, title: track.title, artist: track.artist, album: track.album)
+                    ?? StoreSearch.match(in: answer, title: track.title, artist: track.mainArtist, album: track.album) else { continue }
+            guard match.exact else { second = second ?? match.address; continue }
+            if let image = await fetch(match.address, keep: shelf) { return image }
         }
-        return nil
+        guard let other = second else { return nil }
+        return await fetch(other, keep: shelf)
+    }
+
+    private static func fetch(_ address: URL, keep shelf: URL?) async -> NSImage? {
+        guard let (data, reply) = try? await URLSession.shared.data(from: address),
+              (reply as? HTTPURLResponse)?.statusCode == 200, let image = NSImage(data: data) else { return nil }
+        if let shelf = shelf { CoverShelf.keep(data, at: shelf) }
+        return image
+    }
+
+    /// Spotify donne lui-même l'adresse de la pochette du morceau en cours.
+    private func fromSpotify(title: String) async -> NSImage? {
+        guard Player.spotify.running,
+              await Task.detached(operation: { Player.spotify.permission(ask: true) }).value == noErr, !Task.isCancelled,
+              let answer = Player.run(Player.spotify.script("return {name of current track, artwork url of current track}")),
+              answer.numberOfItems == 2, answer.atIndex(1)?.stringValue == title,
+              let text = answer.atIndex(2)?.stringValue, let address = URL(string: text), address.scheme == "https" else { return nil }
+        return await Self.fetch(address, keep: nil)
     }
 }
 
