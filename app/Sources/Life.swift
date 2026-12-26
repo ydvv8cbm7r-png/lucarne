@@ -41,13 +41,15 @@ struct Life: Equatable {
             let best = names.compactMap { labels[$0] }.max() ?? 0
             return min(1, max(0, (best - low) / (high - low)))
         }
-        let vehicle = seen(Self.vehicles, from: 0.2, to: 0.55)
+        // Un bateau est un véhicule pour macOS : il flotte, il ne roule pas.
+        let boat = seen(["watercraft", "sailboat", "boat", "ship", "yacht", "canoe", "kayak", "rowboat", "speedboat"], from: 0.15, to: 0.4)
+        let vehicle = boat > 0 ? 0 : seen(Self.vehicles, from: 0.15, to: 0.4)
         let sky = seen(["sky", "cloudy", "blue_sky", "sunset_sunrise", "storm", "thunderstorm"])
         let night = seen(["night_sky", "moon", "celestial_body", "celestial_body_other", "fireworks", "aurora"])
-        fire = seen(["fire", "flame", "fireplace", "firecracker", "candle", "volcano", "lava"]) * min(1, facts.warm * 12)
+        fire = seen(["fire", "flame", "fireplace", "firecracker", "candle", "volcano", "lava"], from: 0.05, to: 0.25) * min(1, facts.warm * 40)
         smoke = max(0.6, seen(["smoking_item", "smokestack", "haze", "volcano", "fireworks"]), fire * 0.7)
         flow = max(0.5, sky, smoke)
-        ripple = seen(["water", "water_body", "ocean", "lake", "river", "pool", "waterfall", "underwater", "beach", "waterways"], from: 0.05, to: 0.25)
+        ripple = max(boat, seen(["water", "water_body", "ocean", "lake", "river", "pool", "waterfall", "underwater", "beach", "waterways"], from: 0.05, to: 0.25))
         sway = seen(["foliage", "tree", "forest", "plant", "flower", "grass", "palm_tree"]) * 0.8
         lights = max(0.25 + 0.75 * facts.dark, night)
         snow = seen(["snow", "blizzard", "ice", "iceberg"], from: 0.25) * 0.8
@@ -58,7 +60,7 @@ struct Life: Equatable {
             engine = vehicle
             smoke = max(smoke, 0.9 * vehicle)
             // Le décor ne défile que derrière un véhicule bien détaché, et pas derrière une personne à pied.
-            if facts.subject > 0.04, facts.subject < 0.6, facts.wide, facts.people < 0.15, vehicle > 0.4 { drive = vehicle }
+            if facts.subject > 0.04, facts.subject < 0.6, facts.wide, facts.people < 0.15, vehicle > 0.35 { drive = vehicle }
         }
     }
 
