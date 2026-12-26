@@ -356,6 +356,8 @@ check("une tête qui dépasse passe devant l'heure", ClockDepth.behind(subject(C
 check("un sujet qui cacherait l'heure reste derrière", !ClockDepth.behind(subject(CGRect(x: 0.1, y: 0, width: 0.8, height: 1)), side: 64, clock: place))
 let sharp = subject(CGRect(x: 0.4, y: 0.4, width: 0.2, height: 0.2)), pair = ClockDepth.layers(nil, front: sharp)
 check("deux découpages côte à côte", pair.count == 2 * sharp.count && pair[2 * (32 * 64 + 32)] == 0 && pair[2 * (32 * 64 + 32) + 1] == 255)
+check("sujet trop petit ou trop grand ignoré", !ClockDepth.useful(subject(CGRect(x: 0, y: 0, width: 0.1, height: 0.1)))
+      && !ClockDepth.useful(subject(CGRect(x: 0, y: 0, width: 1, height: 1))) && ClockDepth.useful(subject(CGRect(x: 0.3, y: 0.3, width: 0.4, height: 0.7))))
 
 // Les pochettes vivantes.
 func life(_ labels: [String: Float], dark: Float = 0.5, subject: Float = 0, wide: Bool = false, people: Float = 0, warm: Float = 0) -> Life {
