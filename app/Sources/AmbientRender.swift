@@ -648,7 +648,7 @@ final class BackdropView: NSView {
             float m = 0.0;
             if (coupe > 0.5) {
                 sujet = masque.sample(net, devant).r;
-                m = smoothstep(0.4, 0.8, masque.sample(miroir, devant, level(0)).g);
+                m = smoothstep(0.5, 0.88, masque.sample(miroir, devant, level(0)).g);
                 // Un sujet entouré de décor n'a pas de reflet sur les côtés.
                 if (coupe > 1.5) m *= smoothstep(0.51, 0.495, abs(devant.x - 0.5));
             }

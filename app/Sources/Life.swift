@@ -58,7 +58,7 @@ struct Life: Equatable {
             engine = vehicle
             smoke = max(smoke, 0.9 * vehicle)
             // Le décor ne défile que derrière un véhicule bien détaché, et pas derrière une personne à pied.
-            if facts.subject > 0.04, facts.subject < 0.6, facts.wide, facts.people < 0.3 { drive = vehicle }
+            if facts.subject > 0.04, facts.subject < 0.6, facts.wide, facts.people < 0.15, vehicle > 0.4 { drive = vehicle }
         }
     }
 
