@@ -1171,8 +1171,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMe
         case 183:
             checkShape("carré du déverrouillage", .welcome)
             photograph("53-accueil-debut", size: CGSize(width: 320, height: 140))
-        case 184: break
-        case 185: photograph("54-accueil-fin", size: CGSize(width: 320, height: 140))
+        case 184: photograph("54-accueil-fin", size: CGSize(width: 320, height: 140))
+        case 185: break
         case 186, 187, 188: break
         case 189:
             check("l'encoche se referme après l'accueil", model.state != .welcome)

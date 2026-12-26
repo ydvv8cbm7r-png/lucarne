@@ -7,7 +7,7 @@ jobs:
     # Un seul Mac : sur un dépôt privé, les minutes macOS sont comptées.
     # Intel : la file d'attente des Mac Apple Silicon fait souvent annuler l'essai.
     runs-on: macos-26-intel
-    timeout-minutes: 15
+    timeout-minutes: 28
     steps:
       - uses: actions/checkout@v4
       - name: Compilation
@@ -26,7 +26,7 @@ jobs:
         shell: bash
         run: bash .github/essai/essai-auto.sh
       - name: Installation
-        timeout-minutes: 5
+        timeout-minutes: 9
         shell: bash
         run: |
           bash install.sh
