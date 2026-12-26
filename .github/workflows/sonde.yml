@@ -10,6 +10,7 @@ jobs:
       - shell: bash
         run: |
           swiftc ae.swift -o ae
-          grep -nE 'name="(current track|raw data|artwork|data)"' /System/Applications/Music.app/Contents/Resources/com.apple.Music.sdef | sed 's/^/Q sdef /'
-          osascript -e 'tell application "Finder" to return {name of startup disk, name of item 1 of startup disk}' | sed 's/^/Q script /'
-          ./ae
+          bash app/build.sh 2>&1 | grep -E "error|Compil"
+          mkdir -p out; swiftc probe.swift -o probe; ./probe
+          LUCARNE_IMAGES=1 LUCARNE_VIE="$PWD/out" app/build/Lucarne.app/Contents/MacOS/Lucarne
+          for f in out/*-000.jpg; do sips -Z 700 "$f" >/dev/null; for e in a b; do echo "IMAGE $(basename $f .jpg)$e"; base64 -i $f | fold -w 200; echo FIN; done; done

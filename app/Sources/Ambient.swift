@@ -35,7 +35,7 @@ final class AmbientController: NSObject {
     private var fading: Task<Void, Never>?
     private var watching: Task<Void, Never>?
     private var picture: Int?
-    private var ready: (mark: Int, art: AmbientArt, awake: Bool)?
+    private var ready: (mark: Int, family: Int, art: AmbientArt, awake: Bool)?
     private var cooking: Task<Void, Never>?
     private var filmKey: String?
     private var vigil: NSObjectProtocol?
@@ -56,15 +56,15 @@ final class AmbientController: NSObject {
     // MARK: Prête d'avance
 
     /// L'écran d'ambiance a déjà servi : il vaut la peine de le préparer.
-    private var useful: Bool { UserDefaults.standard.bool(forKey: "ambientUsed") || model.ambientIdle > 0 }
+    private var useful: Bool { ["ambientUsed", "ambientStyle", "ambientMotion"].contains { UserDefaults.standard.object(forKey: $0) != nil } || model.ambientIdle > 0 }
 
     /// Au calme, après le lancement : les programmes de la carte graphique, puis l'écran lui-même.
     private func warmUp() {
-        guard useful else { return }
         Task { [weak self] in
-            try? await Task.sleep(nanoseconds: 4_000_000_000)
+            try? await Task.sleep(nanoseconds: 3_000_000_000)
+            // Sans cela, la première ouverture bloquait l'app près d'une seconde.
             await Task.detached(priority: .utility) { _ = Engine.shared }.value
-            guard let self = self, self.panel == nil else { return }
+            guard let self = self, self.useful, self.panel == nil, !self.model.isOpen else { return }
             self.panel = self.make()
         }
     }
@@ -72,31 +72,37 @@ final class AmbientController: NSObject {
     /// Dès qu'une pochette arrive, elle est mise au format de la carte graphique, puis analysée.
     private func prepare() {
         guard let source = model.coverLarge, useful || isOpen else { return }
-        let mark = model.coverMark, slow = !isOpen
+        let mark = model.coverMark, family = model.coverFamily, slow = !isOpen
+        // La même, en plus grand : celle qui bouge déjà reste à l'écran jusqu'à ce que la nouvelle soit tout à fait prête.
+        let lively = ready?.family == family && ready?.awake == true
         cooking?.cancel()
         cooking = Task { [weak self] in
             // On laisse passer l'animation du changement de morceau.
             if slow { try? await Task.sleep(nanoseconds: 900_000_000) }
             guard !Task.isCancelled else { return }
-            let first = await Task.detached(priority: .userInitiated) { AmbientArt(source, asleep: true) }.value
-            guard !Task.isCancelled, let first = first else { return }
-            self?.keep(first, mark, awake: false)
+            if !lively {
+                let first = await Task.detached(priority: .userInitiated) { AmbientArt(source, asleep: true) }.value
+                guard !Task.isCancelled, let first = first else { return }
+                self?.keep(first, mark, family, awake: false)
+            }
             // Batterie basse : l'analyse attendra l'ouverture.
             guard let plan = self?.model.plan, plan < .minimal || self?.isOpen == true else { return }
             let full = await Task.detached(priority: slow ? .utility : .userInitiated) { AmbientArt(source) }.value
             guard !Task.isCancelled, let full = full else { return }
-            self?.keep(full, mark, awake: true)
+            self?.keep(full, mark, family, awake: true)
         }
     }
 
-    private func keep(_ art: AmbientArt, _ mark: Int, awake: Bool) {
-        ready = (mark, art, awake)
+    private func keep(_ art: AmbientArt, _ mark: Int, _ family: Int, awake: Bool) {
+        ready = (mark, family, art, awake)
         guard isOpen, picture == mark, backdrop?.film?.started != true else { return }
         backdrop?.show(art)
     }
 
     /// La pochette du moment est prête à s'afficher sans attendre.
     var prepared: Bool { ready?.mark == model.coverMark }
+    /// Et l'analyse est finie : elle bouge.
+    var lively: Bool { prepared && ready?.awake == true }
 
     var isOpen: Bool { state.shown }
     var frames: Int { backdrop?.frames ?? 0 }
@@ -115,6 +121,7 @@ final class AmbientController: NSObject {
         backdrop?.moving = !NSWorkspace.shared.accessibilityDisplayShouldReduceMotion
         backdrop?.style = model.ambientStyle
         backdrop?.force = model.ambientMotion.force
+        backdrop?.tint = model.ambientInk ? model.tint : nil
         economize()
         filmKey = nil
         state.minute = Date()
@@ -208,6 +215,7 @@ final class AmbientController: NSObject {
         guard let backdrop = backdrop else { return }
         backdrop.style = model.ambientStyle
         backdrop.force = model.ambientMotion.force
+        backdrop.tint = model.ambientInk ? model.tint : nil
         refreshFilm()
         refreshArt(at: false)
         let now = Date()
@@ -394,6 +402,9 @@ struct AmbientView: View {
             Text(AmbientText.date(state.minute)).opacity(0.85)
         }
         .font(.system(size: 19).monospacedDigit())
+        // Ces deux styles ont un fond assombri : une nuance claire suffit.
+        .foregroundStyle(model.ambientInk ? Color(model.tint.lighter(0.4)) : .white)
+        .animation(.easeInOut(duration: 0.8), value: model.tint)
         .shadow(color: .black.opacity(0.35), radius: 6)
     }
 

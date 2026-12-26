@@ -29,7 +29,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMe
     private var testStep = 0
     private var testStarted = 0.0
     private var failures = 0
-    private var patience = 12
+    private var patience = 24
+    private var showsBefore = 0
     private var weighed = (used: 0.0, at: 0.0)
     private var measured = (frames: 0, at: 0.0)
     private var player: Process?      // essai : un son joué par le Mac
@@ -219,7 +220,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMe
             guard let art = AmbientArt(picture) else { continue }
             let name = file.deletingPathExtension().lastPathComponent
             print("SONDE vie \(name) : analyse \(String(format: "%.2f", Date().timeIntervalSince(began))) s, \(art.life)")
+            backdrop.tint = ArtworkLoader.Found(NSImage(cgImage: picture, size: .zero))?.tint
             backdrop.show(art, at: true)
+            backdrop.setClock(time: "18:42", date: "Dimanche 27 décembre", top: 70)
             var cost = 0.0
             let count = Int(ProcessInfo.processInfo.environment["LUCARNE_IMAGES"] ?? "") ?? 4
             for k in 0..<count {
@@ -1083,10 +1086,20 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMe
             if let cover = ArtworkLoader.Found(balloonCover()) { model.rememberCover(cover, for: song) }
             post(NowPlaying.musicNotice, ["Player State": "Playing", "Name": song.title,
                                           "Artist": song.artist, "Album": song.album])
-        case 115: break
+        case 115: UserDefaults.standard.set(true, forKey: "ambientUsed"); model.coverReady()
         case 116:
+            // Comme à l'usage : la pochette est là depuis quelques secondes.
+            if !ambient.prepared, patience > 0 { patience -= 1; testStep -= 1; break }
             model.ambientStyle = .stretched
+            print("SONDE info ambiance préparée avant l'ouverture : \(ambient.prepared)")
+            let began = ProcessInfo.processInfo.systemUptime
             model.openAmbient()
+            let spent = (ProcessInfo.processInfo.systemUptime - began) * 1000
+            print("SONDE mesure ouverture de l'ambiance : \(Int(spent)) ms")
+            check("l'écran d'ambiance s'ouvre sans attente", spent < 400 && ambient.prepared)
+            // Le morceau suivant du même album : la pochette est là tout de suite.
+            let next = NowPlaying(title: "Une autre piste", artist: "Lucarne", album: "Ambiance", playing: true, source: "Musique")
+            check("même album, pochette immédiate", model.knowsCover(of: next))
             check("écran d'ambiance ouvert", ambient.isOpen && model.activity == nil)
         case 117, 118, 119, 120, 121: break
         case 122:
@@ -1094,8 +1107,16 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMe
             check("le fond bouge", ambient.backdrop?.ready != true || ambient.frames > 10, "(\(ambient.frames))")
             photographAll("45-ambiance-etiree")
             model.ambientStyle = .framed
-        case 123, 124, 125: break
+        case 123:
+            // La même pochette en plus grand : l'animation ne doit pas repartir de zéro.
+            if !ambient.lively, patience > 0 { patience -= 1; testStep -= 1; break }
+            showsBefore = ambient.backdrop?.shows ?? 0
+            if let bigger = ArtworkLoader.Found(balloonCover()) { model.enlargeCover(bigger) }
+        case 124: break
+        case 125: if !ambient.lively, patience > 0 { patience -= 1; testStep -= 1 }
         case 126:
+            check("en plus grand, sans relancer l'animation", ambient.lively && (ambient.backdrop?.shows ?? 0) == showsBefore + 1,
+                  "(\((ambient.backdrop?.shows ?? 0) - showsBefore) affichage)")
             photographAll("46-ambiance-encadree")
             model.ambientStyle = .colors
         case 127: break

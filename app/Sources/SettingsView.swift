@@ -272,6 +272,9 @@ struct SettingsView: View {
                 .controlSize(.small)
             }
         }
+        RowGroup("L'heure") {
+            row("paintpalette.fill", .purple, "Aux couleurs de la pochette", "L'heure et la date, toujours lisibles", $model.ambientInk, .ambient)
+        }
         RowGroup("Quand") {
             VStack(alignment: .leading, spacing: 8) {
                 HStack(spacing: 11) {

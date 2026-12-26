@@ -101,3 +101,52 @@ enum Player: String {
         return error == nil ? answer : nil
     }
 }
+
+/// Une question posée directement à une app, sans passer par un script : contrairement à lui,
+/// elle peut attendre la réponse loin du fil des animations.
+enum AppQuestion {
+    static func code(_ text: String) -> OSType { text.utf8.reduce(0) { $0 << 8 + OSType($1) } }
+
+    /// « telle propriété de tel objet » ; sans objet, celle de l'app.
+    static func property(_ name: String, of object: NSAppleEventDescriptor = .null()) -> NSAppleEventDescriptor? {
+        specifier("prop", "prop", NSAppleEventDescriptor(typeCode: code(name)), object)
+    }
+
+    /// « le premier de tel genre dans tel objet ».
+    static func first(_ kind: String, of object: NSAppleEventDescriptor) -> NSAppleEventDescriptor? {
+        specifier(kind, "indx", NSAppleEventDescriptor(int32: 1), object)
+    }
+
+    private static func specifier(_ want: String, _ form: String, _ data: NSAppleEventDescriptor,
+                                  _ object: NSAppleEventDescriptor) -> NSAppleEventDescriptor? {
+        let made = NSAppleEventDescriptor.record()
+        made.setDescriptor(NSAppleEventDescriptor(typeCode: code(want)), forKeyword: code("want"))
+        made.setDescriptor(NSAppleEventDescriptor(enumCode: code(form)), forKeyword: code("form"))
+        made.setDescriptor(data, forKeyword: code("seld"))
+        made.setDescriptor(object, forKeyword: code("from"))
+        return made.coerce(toDescriptorType: code("obj "))
+    }
+
+    /// L'app doit être ouverte et l'autorisation déjà donnée. Ne jamais appeler sur le fil principal.
+    static func ask(_ bundle: String, _ object: NSAppleEventDescriptor?) -> NSAppleEventDescriptor? {
+        guard let object = object else { return nil }
+        let event = NSAppleEventDescriptor(eventClass: code("core"), eventID: code("getd"),
+                                           targetDescriptor: NSAppleEventDescriptor(bundleIdentifier: bundle),
+                                           returnID: AEReturnID(kAutoGenerateReturnID), transactionID: AETransactionID(kAnyTransactionID))
+        event.setParam(object, forKeyword: code("----"))
+        guard let reply = try? event.sendEvent(options: [.waitForReply, .neverInteract], timeout: 3),
+              (reply.paramDescriptor(forKeyword: code("errn"))?.int32Value ?? 0) == 0 else { return nil }
+        return reply.paramDescriptor(forKeyword: code("----"))
+    }
+
+    /// Le titre du morceau en cours dans Musique, et les données de sa pochette.
+    static func musicCover() -> (title: String, data: Data)? {
+        let music = Player.music.rawValue
+        guard Player.music.running, let track = property("pTrk"),
+              let art = first("cArt", of: track),
+              let data = ask(music, property("pRaw", of: art))?.data, data.count > 100,
+              // Le titre après l'image : si le morceau a changé entre-temps, on le voit.
+              let title = ask(music, property("pnam", of: track))?.stringValue else { return nil }
+        return (title, data)
+    }
+}

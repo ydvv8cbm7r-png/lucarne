@@ -108,6 +108,8 @@ final class NotchModel: ObservableObject {
     }
 
     var chooseFilm: () -> Void = {}
+    /// L'heure prend la couleur de la pochette ; sinon, blanche.
+    @Published var ambientInk = true { didSet { defaults.set(!ambientInk, forKey: "noAmbientInk") } }
     @Published var ambientAwake = true { didSet { defaults.set(!ambientAwake, forKey: "noAmbientAwake") } }
     @Published var ambientIdle = 0 { didSet { defaults.set(ambientIdle, forKey: "ambientIdle") } }
     /// Il est affiché : la musique est déjà en grand, l'encoche ne garde que les alertes.
@@ -228,6 +230,8 @@ final class NotchModel: ObservableObject {
     private var video: VideoNotice?
     private var announcement: NowPlaying?
     private var announced: String?
+    private var waiting: NowPlaying?      // le titre attend sa pochette
+    private var late: Task<Void, Never>?
     private var announceTimer: Task<Void, Never>?
     private var playbackTask: Task<Void, Never>?
     private var looked = Date.distantPast
@@ -253,6 +257,8 @@ final class NotchModel: ObservableObject {
     /// La pochette en grand, pour l'écran d'ambiance ; le numéro change avec elle.
     private(set) var coverLarge: CGImage?
     private(set) var coverMark = 0
+    /// Ne change pas quand la même pochette arrive en plus grand.
+    private(set) var coverFamily = 0
     private(set) var discs: [DiscArt.Kind: CGImage] = [:]
     /// Une grande pochette est arrivée : l'écran d'ambiance la prépare d'avance.
     var coverReady: () -> Void = {}
@@ -284,6 +290,7 @@ final class NotchModel: ObservableObject {
         saving = PowerSaving(rawValue: defaults.integer(forKey: "powerSaving")) ?? .auto
         ambientStyle = defaults.string(forKey: "ambientStyle").flatMap(AmbientStyle.init) ?? .stretched
         ambientMotion = (defaults.object(forKey: "ambientMotion") as? Int).flatMap(AmbientMotion.init) ?? .alive
+        ambientInk = !defaults.bool(forKey: "noAmbientInk")
         ambientAwake = !defaults.bool(forKey: "noAmbientAwake")
         ambientIdle = defaults.integer(forKey: "ambientIdle")
         coverStyle = defaults.string(forKey: "coverStyle").flatMap(CoverStyle.init) ?? .turntable
@@ -636,9 +643,20 @@ final class NotchModel: ObservableObject {
             playback = playback?.moved(to: Self.time, playing: now.playing)
             followPlayback(after: 0.35)
         }
-        if let now = track, now.playing, key != announced {
-            announced = key
-            announce(now)
+        // L'album ou l'invité arrivent parfois quelques secondes après le titre : c'est le même morceau.
+        let song = track.map { "\($0.source)|\($0.mainArtist)|\($0.title)" }
+        if let now = track, now.playing, song != announced {
+            announced = song
+            // Le titre et la pochette arrivent ensemble : on l'attend un peu, sans exagérer.
+            late?.cancel()
+            waiting = nil
+            if !showCover || artwork.known(now) != nil { announce(now) } else {
+                waiting = now
+                late = Task { [weak self] in
+                    try? await Task.sleep(nanoseconds: 600_000_000)
+                    if !Task.isCancelled { self?.announceWaiting() }
+                }
+            }
         }
         loadCover()
         update()
@@ -648,6 +666,15 @@ final class NotchModel: ObservableObject {
         guard let bundle = bundle, let player = Player(rawValue: bundle), let track = track,
               Player(source: track.source) == player else { return }
         musicChanged(nil, track.source)
+    }
+
+    private func announceWaiting() {
+        guard let song = waiting else { return }
+        waiting = nil
+        late?.cancel()
+        guard song == track || song.title == track?.title, track?.playing == true else { return }
+        announce(song)
+        update()
     }
 
     /// Le nouveau titre descend un instant sous l'encoche.
@@ -772,13 +799,15 @@ final class NotchModel: ObservableObject {
                   let bigger = await self.artwork.enlarge(small, for: track),
                   !Task.isCancelled, self.coverKey == key else { return }
             // La même en plus grand : l'écran d'ambiance en profite, l'encoche ne bouge pas.
-            self.setCover(bigger, quietly: small.side >= 300)
+            self.setCover(bigger, quietly: small.side >= 300, same: true)
         }
     }
 
-    private func setCover(_ found: ArtworkLoader.Found?, quietly: Bool = false) {
+    /// `same` : la même pochette, dans une autre taille.
+    private func setCover(_ found: ArtworkLoader.Found?, quietly: Bool = false, same: Bool = false) {
         if found?.large !== coverLarge {
             coverMark += 1
+            if !same { coverFamily += 1 }
             coverLarge = found?.large
             defer { coverReady() }
         }
@@ -786,7 +815,14 @@ final class NotchModel: ObservableObject {
         discs = found?.discs ?? [:]     // avant `cover`, qui redessine
         cover = found?.image
         tint = found?.tint ?? Palette.neutral
+        if found != nil { announceWaiting() }
     }
+
+    /// Pour l'essai automatique : la même pochette arrive en plus grand.
+    func enlargeCover(_ found: ArtworkLoader.Found) { setCover(found, quietly: true, same: true) }
+
+    /// Pour l'essai automatique.
+    func knowsCover(of track: NowPlaying) -> Bool { artwork.known(track) != nil }
 
     /// Pour l'essai automatique : donne d'avance la pochette d'un morceau inventé.
     func rememberCover(_ found: ArtworkLoader.Found, for track: NowPlaying) {

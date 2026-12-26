@@ -60,6 +60,7 @@ final class ArtworkLoader {
 
     /// Musique a refusé à Lucarne le droit de lire la pochette.
     private(set) var refused = false
+    private var direct = false
     private var memory: [String: Found] = [:]
     private var order: [String] = []
 
@@ -143,7 +144,14 @@ final class ArtworkLoader {
         // La fenêtre d'autorisation attend la réponse : on patiente hors du fil principal.
         let status = await Task.detached(operation: { Player.music.permission(ask: true) }).value
         refused = status == Player.refused
-        guard status == noErr, !Task.isCancelled,
+        guard status == noErr, !Task.isCancelled else { return nil }
+        if let found = await Task.detached(priority: .userInitiated, operation: { AppQuestion.musicCover() }).value {
+            direct = true
+            guard found.title == title else { return nil }
+            return await Task.detached(priority: .userInitiated) { NSImage(data: found.data) }.value
+        }
+        // La question directe a déjà marché une fois : cette fois, c'est qu'il n'y a pas de pochette.
+        guard !direct, !Task.isCancelled,
               let answer = Player.run("""
                   if application "Music" is not running then return {}
                   with timeout of 3 seconds
