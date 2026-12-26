@@ -9,5 +9,7 @@ jobs:
       - uses: actions/checkout@v4
       - shell: bash
         run: |
-          mkdir out; swiftc -O probe.swift -o probe; ./probe
-          for f in out/*; do echo "IMAGE $(basename $f .jpg)"; base64 -i $f | fold -w 200; echo FIN; done
+          mkdir out; swiftc probe.swift -o probe; ./probe
+          bash app/build.sh 2>&1 | grep -E "error|warning: var|Compil" ; test -d app/build/Lucarne.app
+          LUCARNE_VIE="$PWD/out" app/build/Lucarne.app/Contents/MacOS/Lucarne
+          for f in out/*.jpg; do sips -Z 640 "$f" >/dev/null; echo "IMAGE $(basename $f .jpg)"; base64 -i $f | fold -w 200; echo FIN; done

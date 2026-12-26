@@ -1,0 +1,802 @@
+import AppKit
+import ApplicationServices
+import Combine
+import ServiceManagement
+
+enum AgendaAccess { case unknown, granted, refused }
+
+/// Tout ce que l'encoche affiche, et les réglages.
+@MainActor
+final class NotchModel: ObservableObject {
+    private let defaults = UserDefaults.standard
+
+    // MARK: Réglages (enregistrés dès qu'ils changent)
+
+    @Published var showMusic = true {
+        didSet { defaults.set(!showMusic, forKey: "noMusic"); loadCover(); update() }
+    }
+    @Published var musicWings = true { didSet { defaults.set(!musicWings, forKey: "noMusicWings"); update() } }
+    @Published var showFiles = true { didSet { defaults.set(!showFiles, forKey: "noFiles") } }
+    @Published var showAgenda = true { didSet { defaults.set(!showAgenda, forKey: "noAgenda") } }
+    @Published var showMirror = true {
+        didSet {
+            defaults.set(!showMirror, forKey: "noMirror")
+            if !showMirror { mirrorOn = false }
+        }
+    }
+    @Published var showBattery = true { didSet { defaults.set(!showBattery, forKey: "noBattery") } }
+    @Published var showLevels = true { didSet { defaults.set(!showLevels, forKey: "noLevels"); update() } }
+    /// Le titre descend un instant sous l'encoche quand le morceau change.
+    @Published var announceTracks = true {
+        didSet {
+            defaults.set(!announceTracks, forKey: "noAnnounce")
+            if !announceTracks { announcement = nil; update() }
+        }
+    }
+    @Published var openOnHover = true { didSet { defaults.set(!openOnHover, forKey: "openOnClick") } }
+    @Published var showDock = true { didSet { defaults.set(!showDock, forKey: "noDock"); dockChanged() } }
+    /// La pochette de l'album, et la couleur qu'on en tire.
+    @Published var showCover = true { didSet { defaults.set(!showCover, forKey: "noCover"); loadCover() } }
+    /// Chercher la pochette chez Apple quand Musique ne la donne pas.
+    @Published var onlineCover = true {
+        didSet { defaults.set(!onlineCover, forKey: "noOnlineCover") }
+    }
+    /// Barres au rythme du vrai son (sinon simple animation).
+    @Published var followSound = true { didSet { defaults.set(!followSound, forKey: "noSound"); update() } }
+    /// La pochette : sur une platine, en vinyle ou carrée.
+    @Published var coverStyle = CoverStyle.turntable {
+        didSet { defaults.set(coverStyle.rawValue, forKey: "coverStyle") }
+    }
+    /// Le dessin du spectre du son.
+    @Published var spectrumStyle = SpectrumStyle.bars {
+        didSet { defaults.set(spectrumStyle.rawValue, forKey: "spectrumStyle") }
+    }
+    /// En plein écran (vidéo, jeu), rien ne s'affiche à côté de l'encoche.
+    @Published var quietInFullScreen = true {
+        didSet { defaults.set(!quietInFullScreen, forKey: "noQuiet"); update(); stateChanged() }
+    }
+    /// Une lumière aux couleurs de la pochette bat autour de l'encoche avec les graves.
+    @Published var halo = true { didSet { defaults.set(!halo, forKey: "noHalo") } }
+    @Published var showTimer = true {
+        didSet {
+            defaults.set(!showTimer, forKey: "noTimer")
+            if !showTimer { timerOpen = false; stopTimer() }
+        }
+    }
+    /// L'encoche prévient cinq minutes avant un rendez-vous.
+    @Published var remind = true { didSet { defaults.set(!remind, forKey: "noRemind") } }
+    /// Balayer l'encoche à deux doigts : morceau suivant ou précédent, ouvrir, fermer.
+    @Published var swipes = true { didSet { defaults.set(!swipes, forKey: "noSwipes") } }
+    /// Toute la vitesse de l'écran (120 images par seconde sur ProMotion), sinon 60.
+    @Published var fullRate = true {
+        didSet {
+            defaults.set(!fullRate, forKey: "noFullRate")
+            FrameClock.fullRate = fullRate
+            meter.retime()
+        }
+    }
+    /// L'écran d'ambiance : son dessin, l'écran gardé allumé, et l'ouverture automatique (en minutes ; 0 : jamais).
+    @Published var ambientStyle = AmbientStyle.stretched {
+        didSet { defaults.set(ambientStyle.rawValue, forKey: "ambientStyle") }
+    }
+    @Published var ambientMotion = AmbientMotion.alive {
+        didSet { defaults.set(ambientMotion.rawValue, forKey: "ambientMotion") }
+    }
+    /// Une vidéo est rangée pour l'album en cours ; le compteur change à chaque ajout ou retrait.
+    @Published private(set) var filmChanges = 0
+    var film: URL? { track.flatMap { AlbumFilm.find($0) } }
+
+    func keepFilm(_ url: URL, for track: NowPlaying) throws {
+        try AlbumFilm.keep(url, for: track)
+        filmChanges += 1
+    }
+
+    func removeFilm(for track: NowPlaying) {
+        AlbumFilm.remove(for: track)
+        filmChanges += 1
+    }
+
+    var chooseFilm: () -> Void = {}
+    @Published var ambientAwake = true { didSet { defaults.set(!ambientAwake, forKey: "noAmbientAwake") } }
+    @Published var ambientIdle = 0 { didSet { defaults.set(ambientIdle, forKey: "ambientIdle") } }
+    /// Il est affiché : la musique est déjà en grand, l'encoche ne garde que les alertes.
+    var ambient = false {
+        didSet {
+            guard ambient != oldValue else { return }
+            announcement = nil
+            update()
+            if ambient { followPlayback(after: 0.1) }
+        }
+    }
+    /// Pause café : le Mac reste éveillé. Pas gardé d'un lancement à l'autre, pour ne pas vider la batterie.
+    @Published var awake = false {
+        didSet {
+            guard awake != oldValue else { return }
+            if let running = vigil { ProcessInfo.processInfo.endActivity(running) }
+            vigil = awake ? ProcessInfo.processInfo.beginActivity(
+                options: [.idleDisplaySleepDisabled, .idleSystemSleepDisabled], reason: "Pause café") : nil
+        }
+    }
+    private var vigil: NSObjectProtocol?
+    @Published private(set) var openAtLogin = false
+
+    /// Les réglages tout prêts changent tout cela d'un coup.
+    var choice: Choice {
+        get {
+            Choice(music: showMusic, wings: showMusic && musicWings, halo: showMusic && musicWings && halo,
+                   titles: showMusic && musicWings && announceTracks,
+                   files: showFiles, agenda: showAgenda, mirror: showMirror, timer: showTimer)
+        }
+        set {
+            showMusic = newValue.music
+            // Sans musique, on garde ses préférences pour le jour où elle revient.
+            if newValue.music {
+                musicWings = newValue.wings
+                if newValue.wings { halo = newValue.halo; announceTracks = newValue.titles }
+            }
+            showFiles = newValue.files
+            showAgenda = newValue.agenda
+            showMirror = newValue.mirror
+            showTimer = newValue.timer
+            refreshAgenda()
+        }
+    }
+
+    // MARK: État affiché
+
+    @Published var geometry = NotchGeometry.make(
+        screen: CGRect(x: 0, y: 0, width: 1440, height: 900), safeTop: 0,
+        leftArea: nil, rightArea: nil, menuBar: 24)
+    @Published private(set) var state = NotchState.closed
+    /// Vrai pendant qu'on quitte le panneau ouvert : la fermeture est plus nette.
+    @Published private(set) var leaving = false
+    /// La souris est sur l'encoche fermée, qui grossit un peu avant de s'ouvrir.
+    @Published var hovering = false
+    /// Une app occupe tout l'écran de l'encoche.
+    @Published var fullScreen = false {
+        didSet { guard fullScreen != oldValue else { return }; update(); stateChanged() }
+    }
+    @Published private(set) var activity: Activity? = nil
+    /// La dernière activité montrée : elle reste dessinée pendant qu'elle rentre dans l'encoche.
+    @Published private(set) var lastActivity: Activity? = nil
+    /// La dernière alerte : son contour garde sa couleur pendant qu'il s'efface.
+    @Published private(set) var lastAlert: Activity? = nil
+    @Published private(set) var countdown: Countdown? = nil
+    /// La carte du minuteur est ouverte, à la place des fichiers.
+    @Published var timerOpen = false { didSet { if timerOpen && mirrorOn { mirrorOn = false } } }
+    /// La bande descendue sous l'encoche fermée.
+    @Published private(set) var banner: Banner? = nil
+    /// Où en est le morceau, pour la barre d'avancement.
+    @Published private(set) var playback: Playback? = nil
+    /// La barre d'avancement est tenue : l'encoche reste ouverte.
+    var seeking = false
+    /// macOS refuse à Lucarne de commander le lecteur.
+    @Published private(set) var automationRefused = false
+    /// Rebord tourne : ses réglages arrivent dans l'encoche.
+    @Published private(set) var rebordRunning = false
+    /// Vrai tant que le disque tourne, élan de l'arrêt compris.
+    @Published private(set) var discTurning = false
+    /// L'angle du disque au fil du temps.
+    private(set) var platter = Platter()
+    @Published private(set) var track: NowPlaying? = nil
+    @Published private(set) var cover: NSImage? = nil
+    @Published private(set) var tint = Palette.neutral
+    /// Musique a refusé à Lucarne la lecture de la pochette.
+    @Published private(set) var musicRefused = false
+    @Published private(set) var battery: BatteryState? = nil
+    @Published private(set) var shelf: [URL] = []
+    @Published private(set) var events: [NextEvent] = []
+    @Published private(set) var agendaAccess = AgendaAccess.unknown
+    /// Accès Accessibilité accordé : un second moyen d'appuyer sur lecture et piste.
+    @Published private(set) var canPressKeys = false
+    /// Un fichier est en train d'être glissé au-dessus de l'encoche.
+    @Published var dropping = false
+    @Published var mirrorOn = false {
+        didSet {
+            if mirrorOn { camera.start() } else { camera.stop() }
+            if mirrorOn && timerOpen { timerOpen = false }
+        }
+    }
+
+    let meter = LevelMeter()
+    let camera = CameraMirror()
+    let thumbnails = Thumbnails()
+
+    /// Fournis par l'application.
+    var lookForFullScreen: () -> Void = {}
+    var stateChanged: () -> Void = {}
+    var dockChanged: () -> Void = {}
+    @Published var updateReady = false     // une nouvelle version attend : point bleu sur la roue dentée
+    var openSettings: () -> Void = {}
+    var openAmbient: () -> Void = {}
+    /// Pour les essais : note ce qu'une autre app vient d'envoyer.
+    var journal: (String) -> Void = { _ in }
+
+    private(set) var isOpen = false
+    private var level: LevelNotice?
+    private var video: VideoNotice?
+    private var announcement: NowPlaying?
+    private var announced: String?
+    private var announceTimer: Task<Void, Never>?
+    private var playbackTask: Task<Void, Never>?
+    private var looked = Date.distantPast
+    private var advertised: Bool?
+    private var charge: BatteryState?
+    private var rung: Double?
+    private var coming: NextEvent?
+    private var told = Set<String>()
+    private var timerTask: Task<Void, Never>?
+    private var ringTask: Task<Void, Never>?
+    private var comingTask: Task<Void, Never>?
+    private var agendaTask: Task<Void, Never>?
+    private var levelTimer: Task<Void, Never>?
+    private var chargeTimer: Task<Void, Never>?
+    private let notices = Notices()
+    private let volume = VolumeWatcher()
+    private let power = BatteryWatcher()
+    private let agenda = Agenda()
+    /// Essai : les Mac de GitHub n'ont pas d'agenda, on leur en prête un.
+    private var rehearsedEvents: [NextEvent]? = nil
+    private let artwork = ArtworkLoader()
+    private var coverKey: String?
+    private var coverTask: Task<Void, Never>?
+    private var coastTimer: Task<Void, Never>?
+    private var refreshed = Date.distantPast
+
+    init() {
+        showMusic = !defaults.bool(forKey: "noMusic")
+        musicWings = !defaults.bool(forKey: "noMusicWings")
+        showFiles = !defaults.bool(forKey: "noFiles")
+        showAgenda = !defaults.bool(forKey: "noAgenda")
+        showMirror = !defaults.bool(forKey: "noMirror")
+        showBattery = !defaults.bool(forKey: "noBattery")
+        showLevels = !defaults.bool(forKey: "noLevels")
+        announceTracks = !defaults.bool(forKey: "noAnnounce")
+        openOnHover = !defaults.bool(forKey: "openOnClick")
+        showDock = !defaults.bool(forKey: "noDock")
+        showCover = !defaults.bool(forKey: "noCover")
+        onlineCover = !defaults.bool(forKey: "noOnlineCover")
+        followSound = !defaults.bool(forKey: "noSound")
+        quietInFullScreen = !defaults.bool(forKey: "noQuiet")
+        halo = !defaults.bool(forKey: "noHalo")
+        showTimer = !defaults.bool(forKey: "noTimer")
+        remind = !defaults.bool(forKey: "noRemind")
+        swipes = !defaults.bool(forKey: "noSwipes")
+        fullRate = !defaults.bool(forKey: "noFullRate")
+        FrameClock.fullRate = fullRate
+        ambientStyle = defaults.string(forKey: "ambientStyle").flatMap(AmbientStyle.init) ?? .stretched
+        ambientMotion = (defaults.object(forKey: "ambientMotion") as? Int).flatMap(AmbientMotion.init) ?? .alive
+        ambientAwake = !defaults.bool(forKey: "noAmbientAwake")
+        ambientIdle = defaults.integer(forKey: "ambientIdle")
+        coverStyle = defaults.string(forKey: "coverStyle").flatMap(CoverStyle.init) ?? .turntable
+        spectrumStyle = defaults.string(forKey: "spectrumStyle").flatMap(SpectrumStyle.init) ?? .bars
+        shelf = (defaults.stringArray(forKey: "shelf") ?? [])
+            .filter { FileManager.default.fileExists(atPath: $0) }
+            .map { URL(fileURLWithPath: $0) }
+    }
+
+    /// Commence à suivre le Mac.
+    func start() {
+        notices.level = { [weak self] found in
+            self?.journal("réglage \(found.kind.rawValue) \(Int((found.value * 100).rounded()))")
+            self?.showLevel(found)
+        }
+        notices.video = { [weak self] found in
+            self?.journal("vidéo \(found.jumps)")
+            self?.showVideo(found)
+        }
+        notices.music = { [weak self] found, source in self?.musicChanged(found, source) }
+        notices.start()
+        volume.changed = { [weak self] value in
+            self?.showLevel(LevelNotice(kind: .volume, value: value))
+        }
+        volume.start()
+        meter.volume = { [weak self] in self?.volume.current ?? 1 }
+        power.changed = { [weak self] found in self?.batteryChanged(found) }
+        power.start()
+        refresh()
+        // Un lecteur qu'on quitte ne prévient pas toujours : son morceau s'efface avec lui.
+        NSWorkspace.shared.notificationCenter.addObserver(
+            forName: NSWorkspace.didTerminateApplicationNotification, object: nil, queue: .main
+        ) { [weak self] note in
+            let app = note.userInfo?[NSWorkspace.applicationUserInfoKey] as? NSRunningApplication
+            let gone = app?.bundleIdentifier
+            MainActor.assumeIsolated { self?.playerQuit(gone) }
+        }
+        restoreTimer()
+        watchAgenda()
+        update()  // dit à Rebord que l'encoche est prête
+        // Musique joue peut-être déjà : on n'attend pas le morceau suivant.
+        Task { [weak self] in
+            guard let found = await self?.artwork.currentTrack(), self?.track == nil else { return }
+            self?.musicChanged(found, found.source)
+        }
+    }
+
+    /// Relit ce qui a pu changer, pour la fenêtre des réglages.
+    func refreshSettings() {
+        openAtLogin = SMAppService.mainApp.status == .enabled
+        rebordRunning = !NSRunningApplication.runningApplications(withBundleIdentifier: "local.rebord.app").isEmpty
+        refresh()
+    }
+
+    /// Relit ce qui a pu changer pendant que l'encoche était fermée.
+    func refresh() {
+        refreshed = Date()
+        canPressKeys = AXIsProcessTrusted()
+        let present = shelf.filter { FileManager.default.fileExists(atPath: $0.path) }
+        if present.count != shelf.count { shelf = present }
+        refreshAgenda()
+    }
+
+    /// À appeler avant d'ouvrir : lire l'agenda pendant l'animation la faisait accrocher.
+    func prepare() {
+        if Date().timeIntervalSince(refreshed) > 2 { refresh() }
+    }
+
+    func setOpen(_ open: Bool) {
+        guard open != isOpen else { return }
+        isOpen = open
+        if open {
+            hovering = false
+            announcement = nil
+            prepare()
+            // Déjà connue : on la relit une fois l'ouverture terminée, pour qu'elle reste fluide.
+            followPlayback(after: playback == nil ? 0.15 : 0.5)
+        } else {
+            if !ambient { playbackTask?.cancel() }
+            seeking = false
+            if mirrorOn {
+                // La caméra s'arrête une fois le panneau rentré : l'éteindre tout de suite
+                // changeait la carte en pleine fermeture.
+                Task { [weak self] in
+                    try? await Task.sleep(nanoseconds: Springs.tuck)
+                    if let self, !self.isOpen { self.mirrorOn = false }
+                }
+            }
+        }
+        update()
+    }
+
+    /// Vrai quand il faut se faire oublier : plein écran, et réglage activé.
+    var hushed: Bool { fullScreen && quietInFullScreen }
+
+    /// La forme dessinée, un peu plus grande sous la souris.
+    var shapeSize: CGSize {
+        let base = geometry.size(for: state, banner: banner != nil)
+        guard hovering, state != .open else { return base }
+        return CGSize(width: base.width + NotchGeometry.peek.width,
+                      height: base.height + NotchGeometry.peek.height)
+    }
+
+    private func update() {
+        let playing = showMusic && track?.playing == true
+        spin(playing)
+        // Les barres ne tournent que si on peut les voir.
+        let heard = playing && ((musicWings && !hushed) || isOpen || ambient)
+        meter.run(heard ? (track?.source == "Spotify" ? "com.spotify.client" : "com.apple.Music") : nil,
+                  listen: followSound)
+        let next = NotchRules.activity(level: level, video: video, charge: charge,
+                                       musicPlaying: playing && musicWings && !ambient, rung: rung, event: coming,
+                                       timing: countdown != nil, hushed: hushed)
+        if let next = next, next != lastActivity { lastActivity = next }
+        if let next = next, next.isAlert, next != lastAlert { lastAlert = next }
+        if next != activity { activity = next }
+        let below = isOpen ? nil : NotchRules.banner(for: next, song: announcement)
+        let wanted = NotchRules.state(open: isOpen, activity: next)
+        if wanted != state {
+            leaving = state == .open
+            state = wanted
+            banner = below
+            stateChanged()
+        } else if below != banner {
+            let resized = (below == nil) != (banner == nil)
+            banner = below
+            if resized { stateChanged() }
+        }
+        advertise()
+    }
+
+    /// Dit à Rebord si l'encoche montrera ses réglages : sinon il garde sa bulle.
+    private func advertise() {
+        let ready = showLevels && !hushed && !isOpen
+        guard ready != advertised else { return }
+        advertised = ready
+        defaults.set(ready, forKey: "showsRebord")
+    }
+
+    private func spin(_ on: Bool) {
+        guard on != platter.spinning else { return }
+        platter.set(spinning: on, at: Date().timeIntervalSinceReferenceDate)
+        coastTimer?.cancel()
+        if on {
+            discTurning = true
+            return
+        }
+        // Le temps que le disque s'arrête de lui-même.
+        coastTimer = Task { [weak self] in
+            try? await Task.sleep(nanoseconds: 2_000_000_000)
+            guard !Task.isCancelled else { return }
+            self?.discTurning = false
+        }
+    }
+
+    // MARK: Réglages affichés à côté de l'encoche
+
+    func showLevel(_ found: LevelNotice) {
+        guard showLevels else { return }
+        lookAround()
+        level = found
+        video = nil
+        fadeNotice()
+        update()
+    }
+
+    func showVideo(_ found: VideoNotice) {
+        guard showLevels else { return }
+        lookAround()
+        video = found
+        level = nil
+        fadeNotice()
+        update()
+    }
+
+    private func fadeNotice() {
+        levelTimer?.cancel()
+        levelTimer = Task { [weak self] in
+            try? await Task.sleep(nanoseconds: 1_600_000_000)
+            guard !Task.isCancelled else { return }
+            self?.level = nil
+            self?.video = nil
+            self?.update()
+        }
+    }
+
+    /// Chercher le plein écran parcourt les fenêtres : pas à chaque annonce d'un glissement.
+    private func lookAround() {
+        guard Date().timeIntervalSince(looked) > 0.4 else { return }
+        looked = Date()
+        lookForFullScreen()
+    }
+
+    /// Essai seulement : les Mac d'essai n'ont pas de batterie, on fait semblant qu'elle change.
+    func rehearseBattery(from old: Int, to new: Int, plugged: Bool = false, wasPlugged: Bool = false) {
+        battery = BatteryState(percent: old, charging: wasPlugged, plugged: wasPlugged)
+        batteryChanged(BatteryState(percent: new, charging: plugged, plugged: plugged))
+    }
+
+    private func batteryChanged(_ found: BatteryState) {
+        let plugged = NotchRules.plugChanged(from: battery, to: found)
+        let low = NotchRules.lowCrossed(from: battery, to: found)
+        battery = found
+        if low { awake = false }     // la pause café ne vide pas la batterie
+        guard plugged || low, showBattery else { return }
+        charge = found
+        chargeTimer?.cancel()
+        chargeTimer = Task { [weak self] in
+            // Une alerte reste un peu plus longtemps qu'un branchement.
+            try? await Task.sleep(nanoseconds: plugged ? 3_500_000_000 : 4_500_000_000)
+            guard !Task.isCancelled else { return }
+            self?.charge = nil
+            self?.update()
+        }
+        update()
+    }
+
+    // MARK: Minuteur
+
+    /// La musique joue à côté du minuteur : sa pochette garde sa place à gauche.
+    var musicBeside: Bool { showMusic && musicWings && track?.playing == true }
+
+    func startTimer(_ seconds: Double) {
+        rung = nil
+        setCountdown(Countdown(seconds: seconds, at: Self.time))
+    }
+
+    func toggleTimer() {
+        guard var now = countdown else { return }
+        now.toggle(at: Self.time)
+        setCountdown(now)
+    }
+
+    func extendTimer() {
+        guard var now = countdown else { return }
+        now.add(60, at: Self.time)
+        setCountdown(now)
+    }
+
+    func stopTimer() { setCountdown(nil) }
+
+    private func setCountdown(_ next: Countdown?) {
+        countdown = next
+        // Gardé sur le Mac : une mise à jour de l'app ne fait pas perdre le minuteur.
+        defaults.set(next?.total, forKey: "timerTotal")
+        defaults.set(next?.end, forKey: "timerEnd")
+        defaults.set(next?.rest, forKey: "timerRest")
+        timerTask?.cancel()
+        if next?.running == true {
+            timerTask = Task { [weak self] in
+                // Une seconde au plus à la fois : après une veille du Mac, l'heure a sauté.
+                while !Task.isCancelled {
+                    guard let self = self, let now = self.countdown else { return }
+                    if now.done(at: Self.time) { self.ring(now.total); return }
+                    let pause = min(1, max(0.02, now.left(at: Self.time)))
+                    try? await Task.sleep(nanoseconds: UInt64(pause * 1_000_000_000))
+                }
+            }
+        }
+        update()
+    }
+
+    private func restoreTimer() {
+        guard showTimer, let total = defaults.object(forKey: "timerTotal") as? Double else { return }
+        let found = Countdown(total: total, end: defaults.object(forKey: "timerEnd") as? Double,
+                              rest: defaults.double(forKey: "timerRest"), at: Self.time)
+        setCountdown(found)
+    }
+
+    /// Fini : l'encoche s'allume, et le Mac sonne deux fois.
+    private func ring(_ total: Double) {
+        rung = total
+        setCountdown(nil)
+        ringTask?.cancel()
+        ringTask = Task { [weak self] in
+            NSSound(named: "Glass")?.play()
+            try? await Task.sleep(nanoseconds: 1_600_000_000)
+            guard !Task.isCancelled else { return }
+            NSSound(named: "Glass")?.play()
+            try? await Task.sleep(nanoseconds: 6_000_000_000)
+            guard !Task.isCancelled else { return }
+            self?.rung = nil
+            self?.update()
+        }
+    }
+
+    // MARK: Musique
+
+    private func musicChanged(_ found: NowPlaying?, _ source: String) {
+        let before = track
+        track = NowPlaying.merge(current: track, new: found, source: source)
+        let key = track.map(ArtworkLoader.key)
+        if key != before.map(ArtworkLoader.key) {
+            playback = nil
+            followPlayback(after: 0.35)
+        } else if let now = track, now.playing != before?.playing {
+            playback = playback?.moved(to: Self.time, playing: now.playing)
+            followPlayback(after: 0.35)
+        }
+        if let now = track, now.playing, key != announced {
+            announced = key
+            announce(now)
+        }
+        loadCover()
+        update()
+    }
+
+    private func playerQuit(_ bundle: String?) {
+        guard let bundle = bundle, let player = Player(rawValue: bundle), let track = track,
+              Player(source: track.source) == player else { return }
+        musicChanged(nil, track.source)
+    }
+
+    /// Le nouveau titre descend un instant sous l'encoche.
+    private func announce(_ song: NowPlaying) {
+        lookAround()
+        guard announceTracks, showMusic, musicWings, !isOpen, !ambient, !hushed else { return }
+        announcement = song
+        announceTimer?.cancel()
+        announceTimer = Task { [weak self] in
+            try? await Task.sleep(nanoseconds: 2_800_000_000)
+            guard !Task.isCancelled else { return }
+            self?.announcement = nil
+            self?.update()
+        }
+    }
+
+    // MARK: Avancement et commandes
+
+    private static var time: Double { Date().timeIntervalSinceReferenceDate }
+
+    /// Tant que le panneau est ouvert : la position au début, puis toutes les trois secondes.
+    private func followPlayback(after delay: Double) {
+        playbackTask?.cancel()
+        guard isOpen || ambient, showMusic, let player = Player(source: track?.source ?? "") else { return }
+        playbackTask = Task { [weak self] in
+            try? await Task.sleep(nanoseconds: UInt64(delay * 1_000_000_000))
+            while !Task.isCancelled && player.running {
+                let status = await Task.detached(operation: { player.permission(ask: true) }).value
+                guard let self = self, !Task.isCancelled else { return }
+                self.automationRefused = status == Player.refused
+                guard status == noErr else { return }
+                if !self.seeking, let found = player.readPosition(length: self.track?.length) {
+                    self.playback = Playback(position: found.position, duration: found.duration,
+                                             read: Self.time, playing: self.track?.playing == true)
+                }
+                try? await Task.sleep(nanoseconds: 3_000_000_000)
+            }
+        }
+    }
+
+    /// Saute à cet endroit du morceau.
+    func seek(to seconds: Double) {
+        guard let current = playback, let player = Player(source: track?.source ?? "") else { return }
+        playback = Playback(position: min(current.duration, max(0, seconds)), duration: current.duration,
+                            read: Self.time, playing: current.playing)
+        tell(player, player.seekOrder(seconds), or: {})
+    }
+
+    /// Les boutons sont possibles : par le lecteur lui-même, ou par les touches du clavier.
+    var controlsAllowed: Bool { canPressKeys || !automationRefused }
+
+    func press(_ key: MediaKey) {
+        canPressKeys = AXIsProcessTrusted()
+        // Au lecteur montré dans l'encoche d'abord : la touche du clavier pourrait agir
+        // sur une vidéo du navigateur à sa place.
+        guard let player = Player(source: track?.source ?? ""), player.running else {
+            if canPressKeys { key.press() } else if key == .playPause { openMusic() }
+            return
+        }
+        tell(player, player.order(key), or: { key.press() })
+    }
+
+    /// Envoie un ordre au lecteur ; `fallback` si macOS le refuse et que les touches sont permises.
+    private func tell(_ player: Player, _ order: String, or fallback: @escaping @MainActor () -> Void) {
+        Task { [weak self] in
+            let status = await Task.detached(operation: { player.permission(ask: true) }).value
+            guard let self = self else { return }
+            self.automationRefused = status == Player.refused
+            if status == noErr {
+                player.send(order)
+                self.followPlayback(after: 0.4)
+            } else if self.canPressKeys {
+                fallback()
+            }
+        }
+    }
+
+    func openMusic() {
+        guard let url = NSWorkspace.shared.urlForApplication(withBundleIdentifier: Player.music.rawValue)
+        else { return }
+        NSWorkspace.shared.openApplication(at: url, configuration: NSWorkspace.OpenConfiguration())
+    }
+
+    /// Pour l'essai automatique : une position inventée, sans lecteur.
+    func showPlayback(_ found: Playback) { playback = found }
+
+    /// Va chercher la pochette quand le morceau change. L'ancienne reste affichée
+    /// en attendant la nouvelle, pour éviter un clignotement.
+    private func loadCover() {
+        guard showMusic, showCover, let track = track else {
+            coverTask?.cancel()
+            coverKey = nil
+            setCover(nil)
+            return
+        }
+        let key = ArtworkLoader.key(track)
+        guard key != coverKey else { return }
+        coverKey = key
+        coverTask?.cancel()
+        coverTask = Task { [weak self] in
+            guard let self = self else { return }
+            let found = await self.artwork.load(track, online: self.onlineCover)
+            guard !Task.isCancelled, self.coverKey == key else { return }
+            self.musicRefused = self.artwork.refused
+            if found == nil { self.coverKey = nil }   // on réessaiera à la prochaine annonce
+            self.setCover(found)
+        }
+    }
+
+    private func setCover(_ found: ArtworkLoader.Found?) {
+        cover = found?.image
+        tint = found?.tint ?? Palette.neutral
+    }
+
+    /// Pour l'essai automatique : donne d'avance la pochette d'un morceau inventé.
+    func rememberCover(_ found: ArtworkLoader.Found, for track: NowPlaying) {
+        artwork.remember(found, for: track)
+    }
+
+    // MARK: Fichiers
+
+    func add(_ urls: [URL]) {
+        shelf = Shelf.adding(urls.map { URL(fileURLWithPath: $0.path) }, to: shelf)
+        saveShelf()
+    }
+
+    func remove(_ url: URL) {
+        shelf.removeAll { $0 == url }
+        saveShelf()
+    }
+
+    func clearShelf() {
+        shelf = []
+        saveShelf()
+    }
+
+    private func saveShelf() {
+        defaults.set(shelf.map { $0.path }, forKey: "shelf")
+    }
+
+    func airDrop() {
+        guard !shelf.isEmpty, let service = NSSharingService(named: .sendViaAirDrop),
+              service.canPerform(withItems: shelf) else { NSSound.beep(); return }
+        NSApp.activate(ignoringOtherApps: true)
+        service.perform(withItems: shelf)
+    }
+
+    // MARK: Agenda
+
+    func refreshAgenda() {
+        if let rehearsed = rehearsedEvents {
+            agendaAccess = .granted
+            events = showAgenda ? rehearsed : []
+            return
+        }
+        agendaAccess = agenda.authorized ? .granted : (agenda.refused ? .refused : .unknown)
+        events = showAgenda ? agenda.upcoming() : []
+    }
+
+    func rehearseAgenda(_ found: [NextEvent]?) {
+        rehearsedEvents = found
+        refreshAgenda()
+    }
+
+    /// Un coup d'œil à l'agenda toutes les 30 secondes, pour prévenir à temps.
+    private func watchAgenda() {
+        agendaTask?.cancel()
+        agendaTask = Task { [weak self] in
+            while !Task.isCancelled {
+                self?.lookAhead()
+                try? await Task.sleep(nanoseconds: 30_000_000_000)
+            }
+        }
+    }
+
+    func lookAhead() {
+        guard remind, showAgenda, !isOpen, agenda.authorized || rehearsedEvents != nil else { return }
+        refreshAgenda()
+        guard let next = Reminder.due(events, now: Date(), told: told) else { return }
+        told.insert(next.key)
+        lookAround()
+        coming = next
+        comingTask?.cancel()
+        comingTask = Task { [weak self] in
+            try? await Task.sleep(nanoseconds: 10_000_000_000)
+            guard !Task.isCancelled else { return }
+            self?.coming = nil
+            self?.update()
+        }
+        update()
+    }
+
+    /// Ouvre la réunion en ligne, sur un clic seulement.
+    func join(_ event: NextEvent) {
+        if let link = event.link { NSWorkspace.shared.open(link) }
+    }
+
+    func askAgenda() {
+        NSApp.activate(ignoringOtherApps: true)
+        agenda.request { [weak self] in
+            self?.agenda.reload()
+            self?.refreshAgenda()
+        }
+    }
+
+    // MARK: Système
+
+    func openPrivacySettings(_ pane: String) {
+        let address = "x-apple.systempreferences:com.apple.preference.security?Privacy_" + pane
+        if let url = URL(string: address) { NSWorkspace.shared.open(url) }
+    }
+
+    func setOpenAtLogin(_ on: Bool) {
+        let service = SMAppService.mainApp
+        do {
+            if on { try service.register() } else { try service.unregister() }
+            if service.status == .requiresApproval { SMAppService.openSystemSettingsLoginItems() }
+        } catch {
+            _ = NSAlert(error: error).runModal()
+        }
+        openAtLogin = service.status == .enabled
+    }
+}
