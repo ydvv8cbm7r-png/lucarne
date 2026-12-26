@@ -6,14 +6,15 @@ import Vision
 
 /// Une pochette prête pour la carte graphique, avec le découpage de son sujet quand il y en a un.
 struct AmbientArt: @unchecked Sendable {
-    static let side = 1024
+    let side: Int            // 2048 pour une grande pochette, sinon 1024
     static let maskSide = 256
     let pixels: [UInt8]      // BGRA, carré
     private(set) var mask: [UInt8]?       // 0 : le fond ; 255 : le sujet
     var zones: [UInt8]?      // où ça bouge (`LifeMap.Zones`)
     var life = Life()
 
-    init(pixels: [UInt8], mask: [UInt8]?) {
+    init(side: Int, pixels: [UInt8], mask: [UInt8]?) {
+        self.side = side
         self.pixels = pixels
         self.mask = mask
     }
@@ -21,7 +22,8 @@ struct AmbientArt: @unchecked Sendable {
     /// Tout se passe sur le Mac : la pochette n'est envoyée nulle part.
     /// `asleep` : la pochette seule, tout de suite, le temps de l'analyser.
     init?(_ picture: CGImage, asleep: Bool = false) {
-        let side = Self.side
+        let side = min(picture.width, picture.height) > 1100 ? 2048 : 1024
+        self.side = side
         guard let square = Self.draw(side, { context in
             // Remplit le carré, en coupant ce qui dépasse.
             let scale = CGFloat(side) / CGFloat(min(picture.width, picture.height))
@@ -41,7 +43,7 @@ struct AmbientArt: @unchecked Sendable {
 
     /// Reconnaît ce qu'il y a sur l'image, puis prépare le décor et la carte des mouvements.
     private mutating func awaken(_ image: CGImage, pieces: Int) {
-        let small = Self.maskSide, step = Self.side / small
+        let small = Self.maskSide, step = side / small
         let handler = VNImageRequestHandler(cgImage: image)
         let labels = VNClassifyImageRequest(), texts = VNDetectTextRectanglesRequest(), faces = VNDetectFaceRectanglesRequest()
         let people = VNGeneratePersonSegmentationRequest()
@@ -56,7 +58,7 @@ struct AmbientArt: @unchecked Sendable {
                 for c in 0..<3 {
                     var sum = 0
                     for dy in stride(from: 0, to: step, by: 2) {
-                        for dx in stride(from: 0, to: step, by: 2) { sum += Int(pixels[((y * step + dy) * Self.side + x * step + dx) * 4 + 2 - c]) }
+                        for dx in stride(from: 0, to: step, by: 2) { sum += Int(pixels[((y * step + dy) * side + x * step + dx) * 4 + 2 - c]) }
                     }
                     channels[c].at[y * small + x] = Float(sum) / Float((step / 2) * (step / 2) * 255)
                 }
@@ -118,6 +120,7 @@ struct AmbientArt: @unchecked Sendable {
 
     /// Sans pochette : un dégradé de la couleur du moment.
     static func plain(_ tint: RGB) -> AmbientArt? {
+        let side = 1024
         let made = draw(side) { context in
             let dark = CGColor(srgbRed: tint.r * 0.16, green: tint.g * 0.16, blue: tint.b * 0.3, alpha: 1)
             let light = CGColor(srgbRed: tint.r, green: tint.g, blue: tint.b, alpha: 1)
@@ -129,7 +132,7 @@ struct AmbientArt: @unchecked Sendable {
             context.drawRadialGradient(fade, startCenter: CGPoint(x: 330, y: 700), startRadius: 0,
                                        endCenter: CGPoint(x: 420, y: 600), endRadius: 820, options: [])
         }
-        return made.map { AmbientArt(pixels: $0.pixels, mask: nil) }
+        return made.map { AmbientArt(side: side, pixels: $0.pixels, mask: nil) }
     }
 
     private static func draw(_ side: Int, _ work: (CGContext) -> Void) -> (pixels: [UInt8], image: CGImage)? {
@@ -185,6 +188,8 @@ final class BackdropView: NSView {
     private var haze: MTLTexture?
     /// La scène est dessinée à la taille de la pochette, puis agrandie : quatre fois moins de travail.
     private var canvas: MTLTexture?
+    /// Où chaque point de la scène a pris sa couleur, pour lui rendre ensuite tous les détails de la pochette.
+    private var trail: MTLTexture?
     /// La hauteur du calcul : plus petite sur batterie.
     var fineness = 1000
     private struct Scene {
@@ -232,6 +237,7 @@ final class BackdropView: NSView {
             finish = try device.makeRenderPipelineState(descriptor: plan)
             plan.fragmentFunction = library.makeFunction(name: "vivante")
             plan.colorAttachments[0].pixelFormat = .rgba16Float
+            plan.colorAttachments[1].pixelFormat = .rgba16Float
             pipeline = try device.makeRenderPipelineState(descriptor: plan)
             haze = Haze.pixels().withUnsafeBytes { texture([UInt8]($0), Haze.side, .r16Unorm, 2, mipmaps: false) }
         } catch {
@@ -255,7 +261,7 @@ final class BackdropView: NSView {
 
     /// La nouvelle pochette se fond dans l'ancienne.
     func show(_ art: AmbientArt, at once: Bool = false) {
-        guard let cover = texture(art.pixels, AmbientArt.side, .bgra8Unorm, 4, mipmaps: true) else { return }
+        guard let cover = texture(art.pixels, art.side, .bgra8Unorm, 4, mipmaps: true) else { return }
         old = once ? nil : new
         new = Scene(cover: cover,
                     mask: art.mask.flatMap { texture(ClockDepth.layers($0, side: AmbientArt.maskSide), AmbientArt.maskSide, .rg8Unorm, 2, mipmaps: false) },
@@ -407,19 +413,23 @@ final class BackdropView: NSView {
             plan.usage = [.renderTarget, .shaderRead]
             plan.storageMode = .private
             canvas = device?.makeTexture(descriptor: plan)
+            trail = device?.makeTexture(descriptor: plan)
         }
-        guard let canvas = canvas else { return false }
+        guard let canvas = canvas, let trail = trail else { return false }
         let pass = MTLRenderPassDescriptor()
         pass.colorAttachments[0].texture = canvas
         pass.colorAttachments[0].loadAction = .dontCare
         pass.colorAttachments[0].storeAction = .store
+        pass.colorAttachments[1].texture = trail
+        pass.colorAttachments[1].loadAction = .dontCare
+        pass.colorAttachments[1].storeAction = .store
         guard let pen = order.makeRenderCommandEncoder(descriptor: pass) else { return false }
         var values = Values()
         values.size = SIMD4(Float(wide), Float(tall), time, pulse)
         values.style = SIMD4(weights.x, weights.y, weights.z, fade * fade * (3 - 2 * fade))
         values.clock = SIMD4(Float(clockBox.minX), Float(clockBox.minY), Float(clockBox.width), Float(clockBox.height))
         values.extra = SIMD4(clock == nil ? 0 : weights.x, behind, old?.mask == nil ? 0 : 1, new.mask == nil ? 0 : 1)
-        values.motion = SIMD4(moving ? 1 : 0, old?.aspect ?? 1, new.aspect, 0)
+        values.motion = SIMD4(moving ? 1 : 0, old?.aspect ?? 1, new.aspect, Float(tall))
         if moving {
             values.before = Living((old?.life ?? Life()).times(force))
             values.after = Living(new.life.times(force))
@@ -437,12 +447,15 @@ final class BackdropView: NSView {
 
         // Puis à la taille de l'écran : l'heure nette, les bords sombres, le grain.
         pass.colorAttachments[0].texture = target
+        pass.colorAttachments[1].texture = nil
         guard let last = order.makeRenderCommandEncoder(descriptor: pass) else { return false }
         values.size = SIMD4(Float(target.width), Float(target.height), time, pulse)
         last.setRenderPipelineState(finish)
         last.setFragmentBytes(&values, length: MemoryLayout<Values>.stride, index: 0)
         last.setFragmentTexture(canvas, index: 0)
         last.setFragmentTexture(clock ?? canvas, index: 1)
+        last.setFragmentTexture(trail, index: 2)
+        last.setFragmentTexture(new.cover, index: 3)
         last.drawPrimitives(type: .triangle, vertexStart: 0, vertexCount: 3)
         last.endEncoding()
         return true
@@ -496,10 +509,15 @@ final class BackdropView: NSView {
                             sin(p.x * 3.7 - t * 0.45) + sin(p.x * 6.1 + t * 0.31 + p.y * 2.3));
     }
 
+    // La pochette peut faire 1024 ou 2048 points : les étages de flou se comptent à partir de 1024.
+    float cran(texture2d<float> image) { return log2(float(image.get_height()) / 1024.0); }
+    // L'étage qui convient à une image dessinée sur `haut` points.
+    float etage(texture2d<float> image, float haut) { return max(0.0, log2(float(image.get_height()) / max(1.0, haut))); }
+
     // Un flou d'autant plus large que `r` est grand, en part de la pochette.
-    float3 flou(texture2d<float> image, float2 uv, float r, float grain) {
-        if (r < 0.0012) return image.sample(miroir, uv, level(0)).rgb;
-        float etage = max(0.0, log2(r * 1024.0 * 0.42));
+    float3 flou(texture2d<float> image, float2 uv, float r, float grain, float base) {
+        if (r < 0.0012) return image.sample(miroir, uv, level(base)).rgb;
+        float etage = max(base, log2(r * 1024.0 * 0.42) + cran(image));
         float3 somme = image.sample(miroir, uv, level(etage)).rgb;
         for (int i = 1; i <= 20; i++) {
             float angle = float(i) * 2.399963 + grain, loin = r * sqrt(float(i) / 20.0);
@@ -531,14 +549,15 @@ final class BackdropView: NSView {
     }
 
     // Le décor : ce qui est doux dérive, l'eau ondule, les flammes montent, la route défile.
-    float3 decor(texture2d<float> image, texture2d<float> zones, float2 uv, float r, constant Vie &vie, float t, float grain) {
+    float3 decor(texture2d<float> image, texture2d<float> zones, float2 uv, float r, constant Vie &vie, float t, float grain, float base, thread float2 &decale) {
         float4 z = zones.sample(miroir, uv, level(0));
         float2 d = z.g * vie.a.z * float2(0.0075 * sin(uv.y * 95.0 + t * 1.9 + 3.0 * sin(uv.x * 8.0 + t * 0.6)),
                                           0.004 * sin(uv.y * 58.0 - t * 1.5 + uv.x * 19.0));
         d += z.g * vie.a.w * float2(0.004 * sin(uv.x * 16.0 + t * 1.1 + uv.y * 9.0), 0.002 * sin(uv.x * 12.0 + t * 0.8));
         float feu = z.a * min(1.0, vie.b.y);
         d += feu * 0.006 * float2(sin(uv.y * 42.0 + t * 7.0), 0.6 * sin(uv.x * 37.0 + t * 9.0));
-        if (r >= 0.0012) return flou(image, uv + d, r, grain);
+        decale = d;
+        if (r >= 0.0012) return flou(image, uv + d, r, grain, base);
 
         // Deux copies décalées dans le temps se relaient : le courant avance sans jamais s'étirer.
         // Le signe est celui du mouvement : vers la droite, un peu vers le haut.
@@ -548,8 +567,8 @@ final class BackdropView: NSView {
         v *= franc;
         float allure = 0.17;
         float un = fract(t * allure), deux = fract(t * allure + 0.5);
-        float3 c = mix(image.sample(miroir, uv + d - v * (un - 0.5), level(0)).rgb,
-                       image.sample(miroir, uv + d - v * (deux - 0.5), level(0)).rgb, abs(2.0 * un - 1.0));
+        float3 c = mix(image.sample(miroir, uv + d - v * (un - 0.5), level(base)).rgb,
+                       image.sample(miroir, uv + d - v * (deux - 0.5), level(base)).rgb, abs(2.0 * un - 1.0));
         return c;
     }
 
@@ -569,13 +588,14 @@ final class BackdropView: NSView {
         return somme;
     }
 
-    struct Vue { float3 couleur; float sujet; };
+    struct Vue { float3 couleur; float sujet; float2 lieu; float net; };
 
     Vue scene(texture2d<float> voile, texture2d<float> image, texture2d<float> masque, texture2d<float> zones,
               float coupe, float forme, constant Vie &vie, float2 p, constant Valeurs &v, float grain) {
         float t = v.size.z, bas = v.size.w, bouge = v.motion.x;
         float3 total = float3(0.0);
-        float sujet = 0.0;
+        float sujet = 0.0, nettete = 0.0, base = etage(image, v.motion.w), pas2 = cran(image);
+        float2 lieu = float2(0.0);
         float2 f = courant(p, t) * bouge;
         float cote = smoothstep(0.34, 0.85, abs(p.x) - 0.5 * forme + 0.5);
         float2 pas = bouge * float2(sin(t * 0.31), 0.6 * cos(t * 0.23)) * 0.017;
@@ -600,18 +620,24 @@ final class BackdropView: NSView {
                                    0.012 * (bruit(float2(uv.x * 14.0, t * 4.5)) - 0.5));
             }
             sujet = coupe > 0.5 ? masque.sample(net, uv).r : 0.0;
-            float3 c = vivante ? decor(image, zones, uv, r, vie, t, grain) : flou(image, uv, r, grain);
+            float2 decale = float2(0.0);
+            float3 c = vivante ? decor(image, zones, uv, r, vie, t, grain, base, decale) : flou(image, uv, r, grain, base);
+            // Ce que la dernière étape rendra net : la pochette, pas les côtés flous ni ce qui dérive.
+            nettete = v.style.x * (1.0 - smoothstep(0.0, 0.004, r));
+            if (vivante) nettete *= 1.0 - min(1.0, 1.5 * zones.sample(miroir, uv, level(0)).r * vie.a.y);
+            lieu = uv + decale - (p / float2(forme, 1.0) + 0.5);
 
             if (vivante) {
                 // La fumée s'écarte en douceur du sujet : pas de bord net, donc pas de silhouette découpée.
                 float ouvert = 1.0 - 0.8 * avant;
-                float3 ton = image.sample(miroir, float2(0.5), level(10.0)).rgb;
+                float3 ton = image.sample(miroir, float2(0.5), level(10.0 + pas2)).rgb;
                 // Sur une pochette noire, la fumée prend la couleur de l'ensemble, éclaircie.
                 ton *= 0.34 / max(0.10, max(ton.r, max(ton.g, ton.b)));
-                float3 teinte = image.sample(miroir, uv, level(7.0)).rgb * 0.9 + ton * 0.6 + 0.02;
+                float3 teinte = image.sample(miroir, uv, level(7.0 + pas2)).rgb * 0.9 + ton * 0.6 + 0.02;
                 teinte *= 1.0 + 0.5 * bas;
                 float dense = volute(voile, p + 0.4 * pas, t) * vie.a.x * mix(0.4, 1.0, smoothstep(-0.45, 0.4, p.y)) * ouvert;
                 c = mix(c, teinte, min(0.6, 0.62 * dense));
+                nettete *= 1.0 - min(0.6, 0.62 * dense);
 
                 // Phares, néons, étoiles : une respiration douce, sans frontière au milieu d'un objet.
                 float4 z = zones.sample(miroir, uv, level(0));
@@ -619,7 +645,7 @@ final class BackdropView: NSView {
                 float vif = bruit(uv * 2.2 + float2(t * 0.55, -t * 0.4));
                 float force = vie.b.x * (0.15 + 0.6 * vif + 0.8 * bas);
                 c *= 1.0 + z.b * vie.b.x * (0.45 * vif - 0.2 + 0.35 * bas);
-                c += image.sample(miroir, uv, level(4.5)).rgb * halo * force * 0.8;
+                c += image.sample(miroir, uv, level(4.5 + pas2)).rgb * halo * force * 0.8;
                 // Une lumière passe de temps en temps, comme des phares sur un mur.
                 float balai = fract(t / 13.0) * 3.4 - 1.7;
                 float rai = smoothstep(0.5, 0.0, abs(p.x + 0.35 * p.y - balai)) * min(1.0, vie.b.x);
@@ -642,9 +668,9 @@ final class BackdropView: NSView {
         }
         if (v.style.y > 0.003) {
             float2 uv = p / float2(forme, 1.0) / 1.035 + 0.5 + f * (0.0022 + 0.05 * cote) - 0.6 * pas;
-            float3 c = flou(image, uv, 0.05 + 0.04 * cote, grain) * 0.6;
+            float3 c = flou(image, uv, 0.05 + 0.04 * cote, grain, base) * 0.6;
             if (vivante) {
-                c = mix(c, image.sample(miroir, uv, level(6.0)).rgb * 0.9 + 0.05, min(0.6, 0.55 * volute(voile, p, t) * vie.a.x));
+                c = mix(c, image.sample(miroir, uv, level(6.0 + pas2)).rgb * 0.9 + 0.05, min(0.6, 0.55 * volute(voile, p, t) * vie.a.x));
                 c += float3(1.0, 0.95, 0.86) * grains(p, t, float2(0.02, -0.014), 0.0036, 7.0) * vie.c.w * 0.45;
             }
             total += v.style.y * c;
@@ -655,16 +681,18 @@ final class BackdropView: NSView {
             float tour = t * 0.05 * bouge + length(p) * 0.7;
             q = float2x2(cos(tour), sin(tour), -sin(tour), cos(tour)) * q;
             q += courant(q * 1.7 + 3.0, t * 0.8) * 0.12 * bouge;
-            float3 c = flou(image, q + 0.5, 0.2, grain);
+            float3 c = flou(image, q + 0.5, 0.2, grain, base);
             float gris = dot(c, float3(0.2126, 0.7152, 0.0722));
             c = max(float3(0.0), mix(float3(gris), c, 1.35)) * (0.74 + 0.16 * bas);
             total += v.style.z * c;
         }
-        return { total, sujet };
+        return { total, sujet, lieu, nettete };
     }
 
     // La scène, sans l'heure ; le sujet est gardé à part.
-    fragment float4 vivante(Point point [[stage_in]], constant Valeurs &v [[buffer(0)]],
+    struct Toiles { float4 scene [[color(0)]]; float4 lieu [[color(1)]]; };
+
+    fragment Toiles vivante(Point point [[stage_in]], constant Valeurs &v [[buffer(0)]],
                             texture2d<float> avant [[texture(0)]], texture2d<float> apres [[texture(1)]],
                             texture2d<float> masqueAvant [[texture(2)]], texture2d<float> masqueApres [[texture(3)]],
                             texture2d<float> voile [[texture(4)]],
@@ -677,17 +705,27 @@ final class BackdropView: NSView {
             Vue ancienne = scene(voile, avant, masqueAvant, zonesAvant, v.extra.z, v.motion.y, v.avant, p, v, grain);
             vue.couleur = mix(ancienne.couleur, vue.couleur, v.style.w);
             vue.sujet = mix(ancienne.sujet, vue.sujet, v.style.w);
+            vue.net *= v.style.w;
         }
-        return float4(vue.couleur, vue.sujet);
+        return { float4(vue.couleur, vue.sujet), float4(vue.lieu, vue.net, 1.0) };
     }
 
     fragment float4 ambiance(Point point [[stage_in]], constant Valeurs &v [[buffer(0)]],
-                             texture2d<float> toile [[texture(0)]], texture2d<float> heure [[texture(1)]]) {
+                             texture2d<float> toile [[texture(0)]], texture2d<float> heure [[texture(1)]],
+                             texture2d<float> trace [[texture(2)]], texture2d<float> image [[texture(3)]]) {
         float2 pixel = point.position.xy;
         float2 p = (pixel - 0.5 * v.size.xy) / v.size.y;
         float grain = fract(52.9829189 * fract(dot(pixel, float2(0.06711056, 0.00583715)))) * 6.2831853;
         float4 vue = toile.sample(tendu, pixel / v.size.xy);
         float3 c = vue.rgb;
+        // La scène est calculée en plus petit : on lui rend les détails fins de la pochette, à la taille de l'écran.
+        float4 repere = trace.sample(tendu, pixel / v.size.xy);
+        if (repere.z > 0.01) {
+            float2 uv = p / float2(v.motion.z, 1.0) + 0.5 + repere.xy;
+            float3 fin = image.sample(miroir, uv, level(etage(image, v.size.y))).rgb;
+            float3 gros = image.sample(miroir, uv, level(etage(image, v.motion.w) + 0.45)).rgb;
+            c = max(float3(0.0), c + (fin - gros) * repere.z);
+        }
         // Les bords s'assombrissent, le bas un peu plus : le lecteur reste lisible.
         float2 coin = p / float2(v.size.x / v.size.y, 1.0);
         c *= 1.0 - 0.42 * smoothstep(0.32, 0.78, length(coin));

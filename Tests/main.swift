@@ -204,12 +204,23 @@ let answer = Data("""
 """.utf8)
 check("pochette du bon album, en grand",
       StoreSearch.artwork(in: answer, title: "Get Lucky", artist: "Daft Punk",
-                          album: "Random Access Memories")?.absoluteString == "https://a/album/600x600bb.jpg")
+                          album: "Random Access Memories")?.absoluteString == "https://a/album/2000x2000bb.jpg")
 check("autre artiste refusé", StoreSearch.artwork(in: answer, title: "Get Lucky", artist: "Inconnu", album: "") == nil)
 check("réponse illisible", StoreSearch.artwork(in: Data("non".utf8), title: "a", artist: "b", album: "") == nil)
 let search = StoreSearch.url(title: "Été 90 (Remix)", artist: "A+B", country: "fr")?.absoluteString ?? ""
 check("adresse de recherche", search.hasPrefix("https://itunes.apple.com/search?term=a%2Bb%20ete%2090&")
       && search.contains("country=fr"))
+
+func shop(_ track: String, _ artist: String, _ album: String) -> Data {
+    try! JSONSerialization.data(withJSONObject: ["results": [["trackName": track, "artistName": artist, "collectionName": album, "artworkUrl100": "https://a/x/100x100bb.jpg"]]])
+}
+check("apostrophes et ponctuation différentes", StoreSearch.artwork(in: shop("Don’t Stop", "Artiste", "X"), title: "Don't Stop!", artist: "Artiste", album: "") != nil)
+check("« feat. » sans parenthèses", StoreSearch.artwork(in: shop("Titre (feat. Untel)", "Artiste", "X"), title: "Titre feat. Untel", artist: "Artiste & Untel", album: "") != nil)
+check("le bon album suffit, avec le bon artiste", StoreSearch.artwork(in: shop("Autre titre", "Artiste", "Mon Album - Single"), title: "Titre", artist: "Artiste", album: "Mon Album") != nil
+      && StoreSearch.artwork(in: shop("Autre titre", "Quelqu'un", "Mon Album"), title: "Titre", artist: "Artiste", album: "Mon Album") == nil)
+check("titres qui ne sont pas en alphabet latin", StoreSearch.artwork(in: shop("夜に駆ける", "YOASOBI", "X"), title: "夜に駆ける", artist: "YOASOBI", album: "") != nil)
+check("recherches de plus en plus larges", StoreSearch.searches(title: "T", artist: "A & B", main: "A", album: "L", country: "fr").count == 5
+      && StoreSearch.searches(title: "T", artist: "A", main: "A", album: "", country: "us").count == 1)
 
 // Vidéo annoncée par Rebord.
 let scrub = VideoNotice.parse(["jumps": 3, "current": 65.0, "duration": 600])

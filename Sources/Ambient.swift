@@ -35,7 +35,7 @@ final class AmbientController: NSObject {
     private var fading: Task<Void, Never>?
     private var preparing: Task<Void, Never>?
     private var watching: Task<Void, Never>?
-    private var picture: ObjectIdentifier?
+    private var picture: Int?
     private var filmKey: String?
     private var vigil: NSObjectProtocol?
     private var alone = false          // ouvert de lui-même : le moindre geste le referme
@@ -186,8 +186,8 @@ final class AmbientController: NSObject {
 
     /// Prépare la pochette hors du fil principal quand elle change.
     private func refreshArt(at once: Bool) {
-        let cover = model.cover
-        let identity = cover.map { ObjectIdentifier($0) } ?? ObjectIdentifier(AmbientController.self)
+        let cover = model.coverLarge
+        let identity = cover == nil ? -1 : model.coverMark
         guard identity != picture else { return }
         picture = identity
         preparing?.cancel()

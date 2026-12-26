@@ -81,7 +81,7 @@ private struct Record: View {
     let visible: Bool
 
     var body: some View {
-        let cover = model.cover.map { "\(ObjectIdentifier($0).hashValue)" } ?? "\(model.tint)"
+        let cover = model.cover == nil ? "\(model.tint)" : "n° \(model.coverMark)"
         DiscLayer(image: DiscPress.shared.image("\(cover) \(size) \(picture)") {
             RecordFace(image: model.cover, tint: model.tint, size: size, picture: picture)
         }, platter: model.platter, moving: visible && model.discTurning, rate: model.plan.barRate)

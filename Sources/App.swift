@@ -554,6 +554,10 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMe
     private func tryStore() {
         let known = [("Get Lucky", "Daft Punk", "Random Access Memories"),
                      ("Blinding Lights", "The Weeknd", "After Hours"),
+                     ("No Idea", "Don Toliver", "Heaven Or Hell"), ("Bandit", "Don Toliver", "HARDSTONE PSYCHO"),
+                     ("4 Me (feat. Kali Uchis)", "Don Toliver", "Love Sick"), ("Drugs N Hella Melodies (feat. Kali Uchis)", "Don Toliver", "Life of a DON"),
+                     ("Don't Stop", "Fleetwood Mac", "Rumours"), ("Ne reviens pas", "Gradur & Heuss L'enfoiré", "Zone 59"),
+                     ("Au DD", "PNL", "Deux frères"), ("Morceau connu seulement par son album", "Tame Impala", "Currents"),
                      ("Yellow", "Coldplay", "Parachutes")]
         for (title, artist, album) in known {
             Task {
@@ -572,7 +576,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMe
                     if high > 0.2 && (high - low) / high > 0.25 { vivid += 1 }
                 }
                 let tint = String(format: "%.2f %.2f %.2f", found.tint.r, found.tint.g, found.tint.b)
-                print("SONDE info pochette en ligne, \(title) : \(Int(found.image.size.width)) px, couleur \(tint), \(vivid * 400 / pixels.count) % de points colorés")
+                print("SONDE info pochette en ligne, \(title) : \(found.side) px, couleur \(tint), \(vivid * 400 / pixels.count) % de points colorés")
             }
         }
     }

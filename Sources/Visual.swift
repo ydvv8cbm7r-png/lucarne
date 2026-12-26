@@ -216,20 +216,38 @@ struct BarScale {
 
 /// Recherche de pochette chez Apple (iTunes Search), quand Musique ne la donne pas.
 enum StoreSearch {
+    /// La plus grande que donne Apple, jusqu'à cette taille.
+    static let size = "2000x2000bb"
+
     static func url(title: String, artist: String, country: String) -> URL? {
+        url(term: artist.isEmpty ? simple(title) : "\(simple(artist)) \(simple(title))", entity: "song", country: country)
+    }
+
+    static func url(term: String, entity: String, country: String) -> URL? {
         var parts = URLComponents(string: "https://itunes.apple.com/search")
-        let term = artist.isEmpty ? simple(title) : "\(simple(artist)) \(simple(title))"
         parts?.queryItems = [
             URLQueryItem(name: "term", value: term),
             URLQueryItem(name: "media", value: "music"),
-            URLQueryItem(name: "entity", value: "song"),
-            URLQueryItem(name: "limit", value: "15"),
+            URLQueryItem(name: "entity", value: entity),
+            URLQueryItem(name: "limit", value: "25"),
             URLQueryItem(name: "country", value: country),
         ]
         // Un « + » serait lu comme une espace.
         let query = parts?.percentEncodedQuery?.replacingOccurrences(of: "+", with: "%2B")
         parts?.percentEncodedQuery = query
         return parts?.url
+    }
+
+    /// Les recherches à faire, de la plus précise à la plus large.
+    static func searches(title: String, artist: String, main: String, album: String, country: String) -> [URL] {
+        var made: [URL?] = [url(title: title, artist: artist, country: country)]
+        if simple(main) != simple(artist) { made.append(url(title: title, artist: main, country: country)) }
+        if !album.isEmpty { made.append(url(term: "\(simple(main)) \(simple(album))", entity: "album", country: country)) }
+        if country != "us" {
+            made.append(url(title: title, artist: main, country: "us"))
+            if !album.isEmpty { made.append(url(term: "\(simple(main)) \(simple(album))", entity: "album", country: "us")) }
+        }
+        return made.compactMap { $0 }
     }
 
     private struct Item: Decodable {
@@ -243,23 +261,39 @@ enum StoreSearch {
         let results: [Item]
     }
 
-    /// Adresse de la pochette : même titre et même artiste exigés, l'album départage.
+    /// Adresse de la pochette. L'artiste doit être le bon, et le titre ou l'album aussi ; l'album l'emporte.
     static func artwork(in data: Data, title: String, artist: String, album: String) -> URL? {
         guard let answer = try? JSONDecoder().decode(Answer.self, from: data) else { return nil }
-        let wantedTitle = simple(title), wantedArtist = simple(artist), wantedAlbum = simple(album)
+        let wantedTitle = plain(title), wantedArtist = plain(artist), wantedAlbum = plain(edition(album))
         var best: (score: Int, address: String)?
         for item in answer.results {
             guard let address = item.artworkUrl100 else { continue }
-            let foundTitle = simple(item.trackName ?? ""), foundArtist = simple(item.artistName ?? "")
-            guard foundTitle == wantedTitle || foundTitle.hasPrefix(wantedTitle + " - ")
-                    || wantedTitle.hasPrefix(foundTitle + " - ") else { continue }
+            let foundTitle = plain(item.trackName ?? ""), foundArtist = plain(item.artistName ?? "")
             guard wantedArtist.isEmpty || foundArtist == wantedArtist
                     || (wantedArtist.count > 2 && foundArtist.contains(wantedArtist))
                     || (foundArtist.count > 2 && wantedArtist.contains(foundArtist)) else { continue }
-            let score = !wantedAlbum.isEmpty && simple(item.collectionName ?? "") == wantedAlbum ? 1 : 0
+            let sameTitle = !foundTitle.isEmpty && !wantedTitle.isEmpty
+                && (foundTitle == wantedTitle || foundTitle.hasPrefix(wantedTitle + " ") || wantedTitle.hasPrefix(foundTitle + " "))
+            let sameAlbum = !wantedAlbum.isEmpty && plain(edition(item.collectionName ?? "")) == wantedAlbum
+            guard sameTitle || (sameAlbum && !wantedArtist.isEmpty) else { continue }
+            let score = (sameAlbum ? 4 : 0) + (foundTitle == wantedTitle ? 2 : sameTitle ? 1 : 0)
             if score > (best?.score ?? -1) { best = (score, address) }
         }
-        return best.flatMap { URL(string: $0.address.replacingOccurrences(of: "100x100bb", with: "600x600bb")) }
+        return best.flatMap { URL(string: $0.address.replacingOccurrences(of: "100x100bb", with: size)) }
+    }
+
+    /// « Album - Single » et « Album - EP » : la même pochette que « Album ».
+    private static func edition(_ album: String) -> String {
+        album.replacingOccurrences(of: #"\s+-\s+(single|ep)$"#, with: "", options: [.regularExpression, .caseInsensitive])
+    }
+
+    /// Seulement les lettres et les chiffres : ni apostrophes différentes, ni « feat. », ni ponctuation.
+    static func plain(_ text: String) -> String {
+        let bare = simple(text).replacingOccurrences(of: #"\s(feat\.?|ft\.|featuring)\s.*$"#, with: "", options: .regularExpression)
+        let spaced = bare.replacingOccurrences(of: "&", with: " ").replacingOccurrences(of: #"['’‘`´]"#, with: "", options: .regularExpression)
+        let words = spaced.unicodeScalars.map { CharacterSet.alphanumerics.contains($0) ? Character($0) : " " }
+        let joined = String(words).split(separator: " ").joined(separator: " ")
+        return joined.isEmpty ? simple(text) : joined
     }
 
     /// Minuscules sans accents, sans les précisions entre parenthèses ou crochets.

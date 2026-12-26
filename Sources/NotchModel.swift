@@ -250,6 +250,9 @@ final class NotchModel: ObservableObject {
     private var rehearsedEvents: [NextEvent]? = nil
     private let artwork = ArtworkLoader()
     private var coverKey: String?
+    /// La pochette en grand, pour l'écran d'ambiance ; le numéro change avec elle.
+    private(set) var coverLarge: NSImage?
+    private(set) var coverMark = 0
     private var coverTask: Task<Void, Never>?
     private var coastTimer: Task<Void, Never>?
     private var refreshed = Date.distantPast
@@ -747,15 +750,29 @@ final class NotchModel: ObservableObject {
         coverTask?.cancel()
         coverTask = Task { [weak self] in
             guard let self = self else { return }
-            let found = await self.artwork.load(track, online: self.onlineCover)
+            var found = await self.artwork.load(track, online: self.onlineCover)
             guard !Task.isCancelled, self.coverKey == key else { return }
             self.musicRefused = self.artwork.refused
-            if found == nil { self.coverKey = nil }   // on réessaiera à la prochaine annonce
             self.setCover(found)
+            // Réseau absent, ou lecteur pas encore prêt : on insiste, de moins en moins souvent.
+            for pause in [2, 5, 12, 30, 90] where found == nil {
+                try? await Task.sleep(nanoseconds: UInt64(pause) * 1_000_000_000)
+                guard !Task.isCancelled, self.coverKey == key else { return }
+                found = await self.artwork.load(track, online: self.onlineCover)
+                guard !Task.isCancelled, self.coverKey == key else { return }
+                if found != nil { self.setCover(found) }
+            }
+            guard let small = found else { self.coverKey = nil; return }   // on réessaiera à la prochaine annonce
+            guard self.onlineCover, small.side < ArtworkLoader.sharp,
+                  let bigger = await self.artwork.enlarge(small, for: track),
+                  !Task.isCancelled, self.coverKey == key else { return }
+            self.setCover(bigger)
         }
     }
 
     private func setCover(_ found: ArtworkLoader.Found?) {
+        if found?.large !== coverLarge { coverMark += 1 }
+        coverLarge = found?.large
         cover = found?.image
         tint = found?.tint ?? Palette.neutral
     }
