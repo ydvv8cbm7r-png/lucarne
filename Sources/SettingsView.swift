@@ -158,7 +158,7 @@ struct SettingsView: View {
                     }
                 }
                 .padding(10)
-                SwitchRow(symbol: "photo.fill", color: .pink, title: "Pochette en grand", note: "Elle remplit la carte, encoche ouverte", isOn: $model.coverFull)
+                SwitchRow(symbol: "photo.fill", color: .pink, title: "Pochette en grand", note: "Entière, ses couleurs prolongées sur la carte", isOn: $model.coverFull)
             }
             RowGroup("Spectre du son") {
                 HStack(spacing: 8) {

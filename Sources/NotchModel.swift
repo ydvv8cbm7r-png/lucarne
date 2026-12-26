@@ -262,6 +262,7 @@ final class NotchModel: ObservableObject {
     /// Ne change pas quand la même pochette arrive en plus grand.
     private(set) var coverFamily = 0
     private(set) var discs: [DiscArt.Kind: CGImage] = [:]
+    private(set) var coverSheet: CGImage?
     /// Une grande pochette est arrivée : l'écran d'ambiance la prépare d'avance.
     var coverReady: () -> Void = {}
     private var coverTask: Task<Void, Never>?
@@ -816,6 +817,8 @@ final class NotchModel: ObservableObject {
         }
         guard !quietly, found?.image !== cover || found == nil else { return }
         discs = found?.discs ?? [:]     // avant `cover`, qui redessine
+        coverSheet = found?.sheet
+        if coverFull, let sheet = coverSheet { StretchView.prepare(sheet) }
         cover = found?.image
         tint = found?.tint ?? Palette.neutral
         if found != nil { announceWaiting() }

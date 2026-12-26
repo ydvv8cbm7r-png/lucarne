@@ -616,12 +616,10 @@ struct MusicCard: View {
     /// Elle a plus que sa place habituelle : la pochette prend toute la hauteur.
     var wide = false
 
-    @Environment(\.accessibilityReduceMotion) private var reduceMotion
-
     var body: some View {
         Group {
-            if model.coverFull, model.track != nil, let cover = model.cover {
-                full(cover).transition(.opacity)
+            if model.coverFull, model.track != nil, model.cover != nil {
+                full.transition(.opacity)
             } else {
                 Group {
                     if wide { large } else { compact }
@@ -636,52 +634,63 @@ struct MusicCard: View {
         .clipShape(RoundedRectangle(cornerRadius: 14, style: .continuous))
     }
 
-    /// La pochette sur toute la carte, le titre et les boutons posés dessus.
-    private func full(_ cover: NSImage) -> some View {
-        VStack(alignment: .leading, spacing: 0) {
-            HStack(alignment: .top, spacing: 8) {
+    /// La pochette entière, ses couleurs prolongées sur toute la carte.
+    private var full: some View {
+        GeometryReader { space in
+            let side = space.size.height, column = wide ? max(150, space.size.width - side) : space.size.width
+            ZStack(alignment: .topTrailing) {
+                StretchLayer(image: model.coverSheet)
+                // Le texte reste lisible, même sur une pochette blanche. En large, la pochette garde ses vraies couleurs.
                 if wide {
-                    VStack(alignment: .leading, spacing: 1) {
-                        Text(subtitle).font(.system(size: 12.5, weight: .semibold)).lineLimit(1)
-                        if let album = model.track?.album, !album.isEmpty {
-                            Text(album).font(.system(size: 11)).foregroundStyle(Color.white.opacity(0.8)).lineLimit(1)
-                        }
-                    }
+                    LinearGradient(stops: [.init(color: .black.opacity(0.5), location: 0),
+                                           .init(color: .black.opacity(0.42), location: max(0, (column - 40) / space.size.width)),
+                                           .init(color: .black.opacity(0), location: min(1, (column + 12) / space.size.width))],
+                                   startPoint: .leading, endPoint: .trailing)
+                } else {
+                    LinearGradient(stops: [.init(color: .black.opacity(0.1), location: 0), .init(color: .black.opacity(0.15), location: 0.3),
+                                           .init(color: .black.opacity(0.58), location: 0.6), .init(color: .black.opacity(0.84), location: 1)],
+                                   startPoint: .top, endPoint: .bottom)
                 }
-                Spacer(minLength: 0)
-                if wide { spectrum(height: 18, tint: model.tint.lighter(0.45)).padding(.top, 3) }
+                words
+                    .padding(.leading, 14).padding(.trailing, wide ? 12 : 14).padding(.vertical, 11)
+                    .frame(width: column, height: side)
+                    .frame(maxWidth: .infinity, alignment: .leading)
                 RoundButton(symbol: "arrow.up.left.and.arrow.down.right", help: "Écran d'ambiance", size: 22) { model.openAmbient() }
-            }
-            Spacer(minLength: 2)
-            Text(model.track?.title ?? "")
-                .font(.system(size: wide ? 19 : 13, weight: .bold)).lineLimit(wide ? 1 : 2)
-                .minimumScaleFactor(0.75)
-                .contentTransition(.opacity)
-            if !wide {
-                Text(subtitle).font(.system(size: 10.5, weight: .medium)).foregroundStyle(Color.white.opacity(0.8)).lineLimit(1)
-            }
-            if let playback = model.playback {
-                SeekBar(model: model, playback: playback, clear: true).padding(.top, 3).transition(.opacity)
-            }
-            VStack(spacing: 2) { controls }
-                .frame(maxWidth: .infinity)
-                .padding(.top, 4)
-        }
-        .shadow(color: .black.opacity(0.45), radius: 4, y: 1)
-        .padding(.horizontal, 13).padding(.vertical, 10)
-        .frame(maxWidth: .infinity, maxHeight: .infinity)
-        .background {
-            ZStack {
-                DriftLayer(image: cover.cgImage(forProposedRect: nil, context: nil, hints: nil),
-                           moving: model.track?.playing == true && !reduceMotion)
-                // Le texte reste lisible, même sur une pochette blanche.
-                LinearGradient(stops: [.init(color: .black.opacity(wide ? 0.5 : 0.25), location: 0), .init(color: .black.opacity(0.12), location: 0.34),
-                                       .init(color: .black.opacity(0.5), location: 0.62), .init(color: .black.opacity(0.82), location: 1)],
-                               startPoint: .top, endPoint: .bottom)
+                    .background(Circle().fill(Color.black.opacity(0.35)))
+                    .padding(9)
             }
         }
         .overlay(RoundedRectangle(cornerRadius: 14, style: .continuous).strokeBorder(Color.white.opacity(0.12), lineWidth: 0.75))
         .animation(.easeInOut(duration: 0.3), value: model.track?.title)
+    }
+
+    private var words: some View {
+        VStack(alignment: .leading, spacing: 0) {
+            if !wide { Spacer(minLength: 22) }
+            Text(model.track?.title ?? "")
+                .font(.system(size: wide ? 18 : 13, weight: .bold)).lineLimit(2)
+                .minimumScaleFactor(0.8)
+                .contentTransition(.opacity)
+                .layoutPriority(1)
+            Text(wide ? details : subtitle)
+                .font(.system(size: wide ? 12 : 10.5, weight: .medium)).foregroundStyle(Color.white.opacity(0.82)).lineLimit(1)
+                .contentTransition(.opacity)
+                .padding(.top, 1)
+            if wide { Spacer(minLength: 2) }
+            if let playback = model.playback {
+                SeekBar(model: model, playback: playback, clear: true).padding(.top, 3).transition(.opacity)
+            }
+            HStack(spacing: 10) {
+                VStack(alignment: wide ? .leading : .center, spacing: 2) { controls }
+                if wide {
+                    Spacer(minLength: 0)
+                    if model.controlsAllowed { spectrum(height: 22, tint: model.tint.lighter(0.45)) }
+                }
+            }
+            .frame(maxWidth: .infinity)
+            .padding(.top, 5)
+        }
+        .shadow(color: .black.opacity(0.45), radius: 4, y: 1)
     }
 
     private var large: some View {

@@ -1,5 +1,6 @@
 import AppKit
 import Combine
+import CoreImage
 import SwiftUI
 
 // Ce qui bouge sans arrêt (barres, disque, lueur) est confié au moteur graphique de macOS :
@@ -377,94 +378,134 @@ enum DiscPress {
 
 // MARK: La pochette en grand
 
-/// La pochette remplit la carte et glisse lentement de haut en bas : on finit par la voir en entier.
-struct DriftLayer: NSViewRepresentable {
-    let image: CGImage?
-    let moving: Bool
+/// La pochette entière, prolongée par ses propres couleurs jusqu'aux bords de la carte.
+enum Stretched {
+    /// Où commence la pochette : à droite dans une carte large (le texte prend la gauche), au milieu sinon.
+    static func start(_ size: CGSize) -> CGFloat {
+        size.width > size.height * 1.7 ? size.width - size.height : max(0, (size.width - size.height) / 2)
+    }
 
-    func makeNSView(context: Context) -> DriftView { DriftView(frame: .zero) }
-    func updateNSView(_ view: DriftView, context: Context) { view.set(image: image, moving: moving) }
+    private static let studio = CIContext(options: [.cacheIntermediates: false])
+
+    /// Se fait hors du fil des animations. `size` : la carte, en points d'image.
+    static func draw(_ cover: CGImage, size: CGSize) -> CGImage? {
+        let wide = Int(size.width), tall = Int(size.height)
+        guard wide > 1, tall > 1, let space = CGColorSpace(name: CGColorSpace.sRGB),
+              let pen = CGContext(data: nil, width: wide, height: tall, bitsPerComponent: 8, bytesPerRow: 0, space: space,
+                                  bitmapInfo: CGImageAlphaInfo.noneSkipLast.rawValue) else { return nil }
+        pen.interpolationQuality = .high
+        let side = max(size.height, 1), from = start(size).rounded()
+        // La pochette, puis ses reflets de part et d'autre : ils se touchent sans couture.
+        let left = Int((from / side).rounded(.up)), right = Int(((size.width - from) / side).rounded(.up))
+        for step in -left..<max(1, right) {
+            let x = from + CGFloat(step) * side
+            pen.saveGState()
+            if step % 2 != 0 { pen.translateBy(x: 2 * x + side, y: 0); pen.scaleBy(x: -1, y: 1) }
+            pen.clip(to: CGRect(x: x, y: 0, width: side, height: side))
+            let fit = side / CGFloat(min(cover.width, cover.height))
+            let w = CGFloat(cover.width) * fit, h = CGFloat(cover.height) * fit
+            pen.draw(cover, in: CGRect(x: x + (side - w) / 2, y: (side - h) / 2, width: w, height: h))
+            pen.restoreGState()
+        }
+        guard let plain = pen.makeImage() else { return nil }
+        // Net sur la pochette, de plus en plus flou en s'en éloignant.
+        let reach = side * 0.42
+        func ramp(_ x0: CGFloat, _ x1: CGFloat) -> CIImage? {
+            let made = CIFilter(name: "CISmoothLinearGradient")
+            made?.setValue(CIVector(x: x0, y: 0), forKey: "inputPoint0")
+            made?.setValue(CIVector(x: x1, y: 0), forKey: "inputPoint1")
+            made?.setValue(CIColor.black, forKey: "inputColor0")
+            made?.setValue(CIColor.white, forKey: "inputColor1")
+            return made?.outputImage
+        }
+        let end = from + side, frame = CGRect(x: 0, y: 0, width: wide, height: tall)
+        guard let before = ramp(from, from - reach), let after = ramp(end, end + reach),
+              let blur = CIFilter(name: "CIMaskedVariableBlur") else { return plain }
+        let mask = after.applyingFilter("CIMaximumCompositing", parameters: [kCIInputBackgroundImageKey: before])
+        blur.setValue(CIImage(cgImage: plain).clampedToExtent(), forKey: kCIInputImageKey)
+        blur.setValue(mask, forKey: "inputMask")
+        blur.setValue(side * 0.2, forKey: kCIInputRadiusKey)
+        return blur.outputImage.flatMap { studio.createCGImage($0.cropped(to: frame), from: frame) } ?? plain
+    }
 }
 
-final class DriftView: LayerView {
+struct StretchLayer: NSViewRepresentable {
+    let image: CGImage?
+    func makeNSView(context: Context) -> StretchView { StretchView(frame: .zero) }
+    func updateNSView(_ view: StretchView, context: Context) { view.set(image) }
+}
+
+final class StretchView: LayerView {
+    /// Les derniers dessins, pour que la carte soit prête à chaque ouverture.
+    private static var made: [(cover: CGImage, size: CGSize, image: CGImage)] = []
+    private static var lastSize: CGSize?
     private let sheet = CALayer()
-    private var shown: CGImage?
-    private var moving = true
-    private var placed = CGSize.zero
+    private var cover: CGImage?
+    private var drawn: (cover: CGImage, size: CGSize)?
+    private var work: Task<Void, Never>?
 
     override init(frame: NSRect) {
         super.init(frame: frame)
         layer?.masksToBounds = true
         sheet.contentsGravity = .resizeAspectFill
-        sheet.minificationFilter = .trilinear
-        sheet.masksToBounds = true
         layer?.addSublayer(sheet)
     }
 
     required init?(coder: NSCoder) { nil }
 
-    func set(image: CGImage?, moving: Bool) {
-        if image !== shown {
-            if let old = shown, let new = image, window != nil {
-                let fade = CABasicAnimation(keyPath: "contents")
-                fade.fromValue = old
-                fade.toValue = new
-                fade.duration = 0.5
-                sheet.add(fade, forKey: "pochette")
-            }
-            shown = image
-            Self.still { sheet.contents = image }
-        }
-        guard moving != self.moving else { return }
-        self.moving = moving
-        moving ? resume() : hold()
+    func set(_ image: CGImage?) {
+        guard image !== cover else { return }
+        cover = image
+        refresh()
     }
 
     override func arrange() {
-        guard bounds.size != placed, bounds.width > 1, bounds.height > 1 else { return }
-        placed = bounds.size
-        // Un peu plus grande que la carte, même quand elle est presque carrée : il reste de quoi glisser.
-        let side = max(bounds.width, bounds.height) * 1.08
-        Self.still {
-            sheet.bounds = CGRect(x: 0, y: 0, width: side, height: side)
-            sheet.position = CGPoint(x: bounds.midX, y: bounds.midY)
+        Self.still { sheet.frame = bounds }
+        refresh()
+    }
+
+    private func refresh() {
+        guard let cover = cover, bounds.width > 1, bounds.height > 1 else { return }
+        let size = CGSize(width: (bounds.width * pixels).rounded(), height: (bounds.height * pixels).rounded())
+        guard drawn?.cover !== cover || drawn?.size != size else { return }
+        drawn = (cover, size)
+        Self.lastSize = size
+        work?.cancel()
+        if let ready = Self.found(cover, size) { put(ready); return }
+        work = Task { [weak self] in
+            let image = await Self.render(cover, size)
+            guard !Task.isCancelled, let image = image else { return }
+            self?.put(image)
         }
-        drift()
     }
 
-    /// Une vue retirée de l'écran perd ses animations.
-    override func viewDidMoveToWindow() {
-        super.viewDidMoveToWindow()
-        if window != nil { drift() }
+    private func put(_ image: CGImage) {
+        if window != nil {
+            let fade = CATransition()
+            fade.type = .fade
+            fade.duration = sheet.contents == nil ? 0.2 : 0.45
+            sheet.add(fade, forKey: "pochette")
+        }
+        Self.still { sheet.contents = image }
     }
 
-    private func drift() {
-        guard window != nil, placed.width > 1 else { return }
-        sheet.speed = 1; sheet.timeOffset = 0; sheet.beginTime = 0
-        sheet.removeAnimation(forKey: "glisse")
-        let room = (sheet.bounds.height - placed.height) / 2 * 0.82
-        guard room > 1 else { return }
-        let slide = CABasicAnimation(keyPath: "position.y")
-        slide.fromValue = placed.height / 2 + room * 0.35
-        slide.toValue = placed.height / 2 - room
-        slide.duration = 16
-        slide.autoreverses = true
-        slide.repeatCount = .infinity
-        slide.timingFunction = CAMediaTimingFunction(name: .easeInEaseOut)
-        slide.preferredFrameRateRange = CAFrameRateRange(minimum: 24, maximum: 60, preferred: 30)
-        sheet.add(slide, forKey: "glisse")
-        if !moving { hold() }
+    private static func found(_ cover: CGImage, _ size: CGSize) -> CGImage? {
+        made.first { $0.cover === cover && $0.size == size }?.image
     }
 
-    private func hold() {
-        let now = sheet.convertTime(CACurrentMediaTime(), from: nil)
-        sheet.speed = 0
-        sheet.timeOffset = now
+    private static func render(_ cover: CGImage, _ size: CGSize) async -> CGImage? {
+        guard let image = await Task.detached(priority: .userInitiated, operation: { Stretched.draw(cover, size: size) }).value else { return nil }
+        if found(cover, size) == nil { made.append((cover, size, image)) }
+        if made.count > 4 { made.removeFirst() }
+        return image
     }
 
-    private func resume() {
-        let stopped = sheet.timeOffset
-        sheet.speed = 1; sheet.timeOffset = 0; sheet.beginTime = 0
-        sheet.beginTime = sheet.convertTime(CACurrentMediaTime(), from: nil) - stopped
+    /// Une pochette vient d'arriver : sa carte est dessinée avant même qu'on ouvre l'encoche.
+    static func prepare(_ cover: CGImage) {
+        guard let size = lastSize, found(cover, size) == nil else { return }
+        Task {
+            try? await Task.sleep(nanoseconds: 700_000_000)
+            _ = await render(cover, size)
+        }
     }
 }
