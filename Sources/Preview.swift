@@ -254,6 +254,14 @@ struct AmbientThumb: View {
     let high: CGFloat
 
     var body: some View {
+        // Le dessin est plus large que sa place : il ne doit pas l'agrandir.
+        Color.clear.frame(maxWidth: .infinity).frame(height: high)
+            .overlay(drawing)
+            .clipped()
+            .contentShape(Rectangle())
+    }
+
+    private var drawing: some View {
         ZStack {
             if style == .colors {
                 art.frame(width: high * 2, height: high * 2).blur(radius: high * 0.3).saturation(1.3)
@@ -275,9 +283,6 @@ struct AmbientThumb: View {
             }
         }
         .foregroundColor(.white)
-        .frame(maxWidth: .infinity)
-        .frame(height: high)
-        .clipped()
     }
 
     @ViewBuilder private var art: some View {

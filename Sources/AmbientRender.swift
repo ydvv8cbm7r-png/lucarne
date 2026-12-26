@@ -151,7 +151,7 @@ final class BackdropView: NSView {
     func show(_ art: AmbientArt, at once: Bool = false) {
         guard let cover = texture(art.pixels, AmbientArt.side, .bgra8Unorm, 4, mipmaps: true) else { return }
         old = once ? nil : new
-        new = (cover, art.mask.flatMap { texture($0, AmbientArt.maskSide, .r8Unorm, 1, mipmaps: false) })
+        new = (cover, art.mask.flatMap { texture(ClockDepth.layers($0, side: AmbientArt.maskSide), AmbientArt.maskSide, .rg8Unorm, 2, mipmaps: false) })
         maskPixels = art.mask
         fade = old == nil ? 1 : 0
         judge()
@@ -198,7 +198,7 @@ final class BackdropView: NSView {
             line.draw(at: NSPoint(x: (size.width - line.size().width) / 2, y: base))
         }
         write(date, .systemFont(ofSize: high * 0.026, weight: .semibold), high * 0.262, 0.95)
-        let digits = NSFont.monospacedDigitSystemFont(ofSize: high * 0.235, weight: .semibold)
+        let digits = NSFont.systemFont(ofSize: high * 0.235, weight: .semibold)
         write(time, digits, high * 0.262 - digits.ascender + digits.ascender - digits.capHeight + digits.descender - high * 0.012, 1)
         NSGraphicsContext.restoreGraphicsState()
         let plan = MTLTextureDescriptor.texture2DDescriptor(pixelFormat: .bgra8Unorm, width: wide, height: tall, mipmapped: false)
@@ -319,8 +319,9 @@ final class BackdropView: NSView {
             float zoom = 1.035 + 0.02 * vie * sin(t * 0.17) + 0.018 * bas;
             float2 uv = p / zoom + 0.5 + f * (0.0022 + 0.05 * cote);
             // Le sujet glisse un peu devant son décor.
-            float avant = coupe > 0.5 && abs(p.x) < 0.5 ? masque.sample(net, uv).r : 0.0;
-            uv += pas * mix(-0.7, 1.0, avant);
+            // Le découpage adouci (canal vert) évite un double contour autour de lui.
+            float avant = coupe > 0.5 ? masque.sample(net, uv).g : 0.0;
+            uv += pas * mix(-0.6, 0.8, avant);
             sujet = coupe > 0.5 ? masque.sample(net, uv).r : 0.0;
             if (v.style.x > 0.003) total += v.style.x * flou(image, uv, 0.085 * cote * cote, grain);
             if (v.style.y > 0.003) total += v.style.y * flou(image, uv, 0.05 + 0.04 * cote, grain) * 0.6;

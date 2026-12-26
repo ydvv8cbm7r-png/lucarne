@@ -347,6 +347,9 @@ func subject(_ box: CGRect) -> [UInt8] {
 let place = CGRect(x: -0.4, y: 0.07, width: 0.8, height: 0.3)
 check("une tête qui dépasse passe devant l'heure", ClockDepth.behind(subject(CGRect(x: 0.42, y: 0.2, width: 0.16, height: 0.8)), side: 64, clock: place))
 check("un sujet qui cacherait l'heure reste derrière", !ClockDepth.behind(subject(CGRect(x: 0.1, y: 0, width: 0.8, height: 1)), side: 64, clock: place))
+let sharp = subject(CGRect(x: 0.4, y: 0.4, width: 0.2, height: 0.2)), pair = ClockDepth.layers(sharp, side: 64)
+check("découpage adouci", pair.count == 8192 && pair[2 * (32 * 64 + 32)] == 255 && pair[2 * (32 * 64 + 32) + 1] > 200
+      && pair[2 * (32 * 64 + 22) + 1] > 0 && pair[1] == 0)
 check("sujet trop petit ou trop grand ignoré", !ClockDepth.useful(subject(CGRect(x: 0, y: 0, width: 0.1, height: 0.1)))
       && !ClockDepth.useful(subject(CGRect(x: 0, y: 0, width: 1, height: 1))) && ClockDepth.useful(subject(CGRect(x: 0.3, y: 0.3, width: 0.4, height: 0.7))))
 

@@ -339,10 +339,11 @@ struct AmbientView: View {
         }
         .frame(width: 320)
         .padding(.horizontal, 22).padding(.vertical, 14)
-        .background(.ultraThinMaterial, in: RoundedRectangle(cornerRadius: 24, style: .continuous))
+        // Un verre clair plutôt qu'un flou de macOS, qui ne voit pas le fond dessiné par la carte graphique.
+        .background(RoundedRectangle(cornerRadius: 24, style: .continuous)
+            .fill(LinearGradient(colors: [Color.white.opacity(0.24), Color.white.opacity(0.11)], startPoint: .top, endPoint: .bottom)))
         .overlay(RoundedRectangle(cornerRadius: 24, style: .continuous).strokeBorder(Color.white.opacity(0.22), lineWidth: 0.75))
         .clipShape(RoundedRectangle(cornerRadius: 24, style: .continuous))
-        .shadow(color: .black.opacity(0.3), radius: 20, y: 8)
     }
 
     private var controls: some View {
@@ -366,7 +367,7 @@ struct AmbientView: View {
             }
         }
         .padding(5)
-        .background(.ultraThinMaterial, in: Capsule())
+        .background(Capsule().fill(Color.white.opacity(0.17)))
         .overlay(Capsule().strokeBorder(Color.white.opacity(0.2), lineWidth: 0.75))
     }
 

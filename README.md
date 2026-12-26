@@ -25,6 +25,18 @@ En **plein écran** (vidéo, jeu, présentation), rien ne s'affiche autour de l'
 
 **Pause café** : la tasse, à côté de la batterie, garde l'écran allumé jusqu'à ce que tu la coupes. Elle s'arrête aussi à l'alerte de batterie faible.
 
+## Écran d'ambiance
+
+La pochette remplit tout l'écran et vit avec la musique. Pour l'ouvrir : la flèche qui apparaît sur la pochette au survol, l'onglet **Ambiance** des réglages, ou un clic droit sur l'icône de la barre des menus. Trois styles :
+
+- **Étirée** : la pochette prend toute la hauteur, ses bords se prolongent en miroir et ondulent. Quand macOS reconnaît un sujet, il se détache et passe devant l'heure ;
+- **Encadrée** : la pochette au centre, sur elle-même en grand et floutée ;
+- **Couleurs** : ses couleurs qui se mélangent, avec ton tourne-disque en géant.
+
+Échap le ferme, espace met en pause, les flèches changent de morceau. Il peut s'ouvrir tout seul quand la musique joue et que tu ne touches plus au Mac. Il **ne verrouille pas** le Mac. Le découpage du sujet se fait sur ton Mac : rien n'est envoyé.
+
+## Le reste
+
 Chaque élément se coupe dans les réglages, et le panneau se réorganise : les cartes gardées se partagent toute la largeur (la musique seule passe en grand lecteur).
 
 ## Installer

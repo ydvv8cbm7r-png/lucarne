@@ -673,6 +673,33 @@ enum ClockDepth {
         return part > 0.03 && part < 0.85
     }
 
+    /// Le découpage net et le même, élargi puis adouci, côte à côte pour la carte graphique.
+    static func layers(_ mask: [UInt8], side: Int) -> [UInt8] {
+        let reach = max(1, side / 18)
+        // Deux moyennes glissantes par sens, à partir d'un sujet un peu grossi.
+        var soft = mask.map { Float($0) / 255 }
+        for pass in 0..<4 {
+            let across = pass % 2 == 0
+            var next = soft
+            for line in 0..<side {
+                func at(_ i: Int) -> Int { let j = min(side - 1, max(0, i)); return across ? line * side + j : j * side + line }
+                var sum: Float = 0
+                for i in -reach...reach { sum += soft[at(i)] }
+                for i in 0..<side {
+                    next[at(i)] = sum / Float(2 * reach + 1)
+                    sum += soft[at(i + reach + 1)] - soft[at(i - reach)]
+                }
+            }
+            soft = next
+        }
+        var result = [UInt8](repeating: 0, count: mask.count * 2)
+        for i in mask.indices {
+            result[2 * i] = mask[i]
+            result[2 * i + 1] = UInt8(min(1, soft[i] * 1.8) * 255)
+        }
+        return result
+    }
+
     /// `clock` : la place de l'heure, en parts de la hauteur d'écran (x compté depuis le milieu).
     static func behind(_ mask: [UInt8], side: Int, clock: CGRect) -> Bool {
         guard side > 0, mask.count == side * side else { return false }
