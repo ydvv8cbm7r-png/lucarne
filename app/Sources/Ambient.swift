@@ -35,7 +35,7 @@ final class AmbientController: NSObject {
     private var fading: Task<Void, Never>?
     private var preparing: Task<Void, Never>?
     private var watching: Task<Void, Never>?
-    private var picture: ObjectIdentifier?
+    private var picture: Int?
     private var filmKey: String?
     private var vigil: NSObjectProtocol?
     private var alone = false          // ouvert de lui-même : le moindre geste le referme
@@ -66,6 +66,7 @@ final class AmbientController: NSObject {
         backdrop?.moving = !NSWorkspace.shared.accessibilityDisplayShouldReduceMotion
         backdrop?.style = model.ambientStyle
         backdrop?.force = model.ambientMotion.force
+        economize()
         filmKey = nil
         state.minute = Date()
         picture = nil
@@ -85,6 +86,14 @@ final class AmbientController: NSObject {
         NotificationCenter.default.addObserver(self, selector: #selector(screensChanged),
                                                name: NSApplication.didChangeScreenParametersNotification, object: nil)
         changed(true)
+    }
+
+    /// Suit la batterie : moins d'images et un calcul plus petit.
+    func economize() {
+        clock.cap = model.plan.ambientRate
+        backdrop?.fineness = model.plan.ambientHeight
+        if model.asleep { close() }
+        if isOpen, weak { letSleep() }
     }
 
     func close() {
@@ -177,8 +186,8 @@ final class AmbientController: NSObject {
 
     /// Prépare la pochette hors du fil principal quand elle change.
     private func refreshArt(at once: Bool) {
-        let cover = model.cover
-        let identity = cover.map { ObjectIdentifier($0) } ?? ObjectIdentifier(AmbientController.self)
+        let cover = model.coverLarge
+        let identity = cover == nil ? -1 : model.coverMark
         guard identity != picture else { return }
         picture = identity
         preparing?.cancel()
@@ -249,14 +258,17 @@ final class AmbientController: NSObject {
     }
 
     /// Sur batterie faible, l'écran s'éteint comme d'habitude.
-    private var weak: Bool { model.battery.map { !$0.plugged && $0.percent <= 20 } ?? false }
+    private var weak: Bool { model.plan == .minimal || model.battery.map { !$0.plugged && $0.percent <= 20 } ?? false }
 
     /// S'ouvre de lui-même quand la musique joue et que personne ne touche au Mac.
     private func watchIdle() {
         watching = Task { [weak self] in
             while !Task.isCancelled {
-                try? await Task.sleep(nanoseconds: 5_000_000_000)
+                // Réglage coupé ou écran éteint : un regard toutes les 30 secondes suffit.
+                let useful = (self?.model.ambientIdle ?? 0) > 0 && self?.model.asleep == false
+                try? await Task.sleep(for: .seconds(useful ? 5 : 30), tolerance: .seconds(useful ? 1 : 5))
                 guard let self = self else { return }
+                guard !self.model.asleep else { continue }
                 if self.isOpen, self.weak { self.letSleep() }
                 guard self.model.ambientIdle > 0, !self.isOpen, !self.model.isOpen, self.model.track?.playing == true,
                       !self.model.fullScreen, let any = CGEventType(rawValue: ~0) else { continue }

@@ -18,11 +18,23 @@ final class FullScreenWatcher: NSObject {
             center.addObserver(self, selector: #selector(soon), name: name, object: nil)
         }
         // Un plein écran « maison » (certains lecteurs, jeux) ne s'annonce pas : on revérifie.
-        let made = Timer(timeInterval: 1, target: self, selector: #selector(check), userInfo: nil, repeats: true)
-        made.tolerance = 0.3
+        started = true
+        rhythm()
+        check()
+    }
+
+    private var started = false
+    /// Secondes entre deux vérifications ; nil : seulement quand macOS annonce un changement.
+    var pause: Double? = 1 { didSet { if pause != oldValue { rhythm() } } }
+
+    private func rhythm() {
+        timer?.invalidate()
+        timer = nil
+        guard started, let pause = pause else { return }
+        let made = Timer(timeInterval: pause, target: self, selector: #selector(check), userInfo: nil, repeats: true)
+        made.tolerance = pause * 0.3
         RunLoop.main.add(made, forMode: .common)
         timer = made
-        check()
     }
 
     /// Tout de suite, puis après l'animation de changement de bureau.

@@ -200,6 +200,12 @@ final class NotchController: NSObject {
         model.lookForFullScreen = { [weak self] in self?.fullScreen.check() }
         NotchController.journal("suivi du plein écran démarré")
         fullScreen.start()
+        listenPlan()
+    }
+
+    /// Écran éteint, ou rien à cacher en plein écran : inutile de regarder les fenêtres.
+    func listenPlan() {
+        fullScreen.pause = model.asleep || !model.quietInFullScreen ? nil : model.plan.fullScreenPause
     }
 
     // MARK: Ouverture

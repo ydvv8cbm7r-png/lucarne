@@ -30,6 +30,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMe
     private var testStarted = 0.0
     private var failures = 0
     private var patience = 12
+    private var weighed = (used: 0.0, at: 0.0)
     private var measured = (frames: 0, at: 0.0)
     private var player: Process?      // essai : un son joué par le Mac
     private var listener: AnyObject?  // essai : l'écoute de ce son
@@ -65,6 +66,10 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMe
         drop.changed = { [weak self] in self?.updatePreview() }
         model.dockChanged = { [weak self] in
             self?.perform(#selector(AppDelegate.applyDockPolicy), with: nil, afterDelay: 0, inModes: [.common])
+        }
+        model.planChanged = { [weak self] in
+            self?.notch.listenPlan()
+            self?.ambient.economize()
         }
         updater.availableChanged = { [weak self] version in
             self?.model.updateReady = version != nil
@@ -459,6 +464,21 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMe
         photograph(name, size: model.geometry.screen.size)
     }
 
+    /// Essai : le processeur utilisé par l'app jusqu'ici, en secondes.
+    private var effort: Double {
+        var use = rusage()
+        getrusage(RUSAGE_SELF, &use)
+        return Double(use.ru_utime.tv_sec + use.ru_stime.tv_sec) + Double(use.ru_utime.tv_usec + use.ru_stime.tv_usec) / 1e6
+    }
+
+    private func weigh(_ what: String) {
+        let now = ProcessInfo.processInfo.systemUptime
+        if weighed.at > 0 {
+            print("SONDE mesure \(what) : \(String(format: "%.1f", (effort - weighed.used) / (now - weighed.at) * 100)) % d'un cœur")
+        }
+        weighed = (effort, now)
+    }
+
     /// Essai : deux secondes de vidéo unie, en 16:9.
     private func testClip() async -> URL? {
         let url = FileManager.default.temporaryDirectory.appendingPathComponent("lucarne-essai-\(UUID().uuidString).mp4")
@@ -534,6 +554,10 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMe
     private func tryStore() {
         let known = [("Get Lucky", "Daft Punk", "Random Access Memories"),
                      ("Blinding Lights", "The Weeknd", "After Hours"),
+                     ("No Idea", "Don Toliver", "Heaven Or Hell"), ("Bandit", "Don Toliver", "HARDSTONE PSYCHO"),
+                     ("4 Me (feat. Kali Uchis)", "Don Toliver", "Love Sick"), ("Drugs N Hella Melodies (feat. Kali Uchis)", "Don Toliver", "Life of a DON"),
+                     ("Don't Stop", "Fleetwood Mac", "Rumours"), ("Ne reviens pas", "Gradur & Heuss L'enfoiré", "Zone 59"),
+                     ("Au DD", "PNL", "Deux frères"), ("Morceau connu seulement par son album", "Tame Impala", "Currents"),
                      ("Yellow", "Coldplay", "Parachutes")]
         for (title, artist, album) in known {
             Task {
@@ -552,7 +576,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMe
                     if high > 0.2 && (high - low) / high > 0.25 { vivid += 1 }
                 }
                 let tint = String(format: "%.2f %.2f %.2f", found.tint.r, found.tint.g, found.tint.b)
-                print("SONDE info pochette en ligne, \(title) : \(Int(found.image.size.width)) px, couleur \(tint), \(vivid * 400 / pixels.count) % de points colorés")
+                print("SONDE info pochette en ligne, \(title) : \(found.side) px, couleur \(tint), \(vivid * 400 / pixels.count) % de points colorés")
             }
         }
     }
@@ -1126,6 +1150,27 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMe
         case 156:
             check("à jour : plus de point", updater.available == nil && !model.updateReady
                   && item.button?.subviews.contains { $0 is MenuBarDot } == false)
+        case 157:
+            // Ce que coûtent les barres au fil de la batterie, encoche fermée.
+            model.saving = .never
+        case 158: weighed = (effort, ProcessInfo.processInfo.systemUptime)
+        case 159, 160, 161, 162, 163, 164, 165: break
+        case 166:
+            weigh("barres, pleine vitesse")
+            measured = (model.meter.clock.rate, 0)
+            model.saving = .always
+            check("les barres ralentissent sur batterie", model.meter.clock.rate <= 30 && model.meter.clock.running, "(\(measured.frames) puis \(model.meter.clock.rate))")
+        case 167, 168, 169, 170, 171, 172, 173: break
+        case 174:
+            weigh("barres, économie")
+            model.rehearseSleep(true)
+            check("écran éteint : plus rien ne tourne", !model.meter.clock.running && !model.discTurningSoon)
+        case 175, 176, 177, 178, 179, 180, 181: break
+        case 182:
+            weigh("écran éteint")
+            model.rehearseSleep(false)
+            check("l'écran se rallume : les barres repartent", model.meter.clock.running)
+            model.saving = .auto
         default:
             model.clearShelf()
             try? FileManager.default.removeItem(at: sample)

@@ -18,6 +18,7 @@ final class MusicTap: @unchecked Sendable {
     private var latest = [Float](repeating: 0, count: Spectrum.count)
     private var heard: TimeInterval = 0
     private var received = 0
+    private var step = 1
     private var stage = "rien"
 
     // Sur la file `audio` seulement.
@@ -47,6 +48,13 @@ final class MusicTap: @unchecked Sendable {
             close()
             done(open(Self.processes(bundlePrefix: prefix)))
         }
+    }
+
+    /// N'analyse qu'un paquet sur `count` : moins de calcul sur batterie.
+    func setStep(_ count: Int) {
+        lock.lock()
+        step = max(1, count)
+        lock.unlock()
     }
 
     func stop() {
@@ -166,7 +174,10 @@ final class MusicTap: @unchecked Sendable {
         var result: [Float]?
         var loud = false
         fresh += frames
-        if samples.count >= Spectrum.size && fresh >= Spectrum.hop {
+        lock.lock()
+        let every = step
+        lock.unlock()
+        if samples.count >= Spectrum.size && fresh >= Spectrum.hop * every {
             loud = samples.suffix(fresh).contains { abs($0) > 0.0005 }
             let fall = 0.15 * Float(min(fresh, Spectrum.size)) / Float(Spectrum.size)
             result = scale.heights(Spectrum.levels(samples, sampleRate: sampleRate), fall: fall)

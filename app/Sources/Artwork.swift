@@ -4,15 +4,45 @@ import AppKit
 @MainActor
 final class ArtworkLoader {
     struct Found {
+        /// Pour l'encoche et les réglages : une copie de taille raisonnable.
         let image: NSImage
+        /// Telle qu'elle a été reçue, pour l'écran d'ambiance.
+        let large: NSImage
         let tint: RGB
+        /// Le plus petit côté, en points d'image.
+        let side: Int
+        fileprivate let glance: [UInt8]
 
         init?(_ image: NSImage) {
             guard let picture = image.cgImage(forProposedRect: nil, context: nil, hints: nil) else { return nil }
-            self.image = image
-            tint = Palette.accent(pixels: Palette.pixels(of: picture))
+            large = image
+            side = min(picture.width, picture.height)
+            self.image = side > 800 ? Self.reduced(picture, to: 640) ?? image : image
+            glance = Palette.pixels(of: picture)
+            tint = Palette.accent(pixels: glance)
+        }
+
+        private static func reduced(_ picture: CGImage, to side: Int) -> NSImage? {
+            let scale = CGFloat(side) / CGFloat(min(picture.width, picture.height))
+            let wide = Int(CGFloat(picture.width) * scale), tall = Int(CGFloat(picture.height) * scale)
+            guard let space = CGColorSpace(name: CGColorSpace.sRGB),
+                  let context = CGContext(data: nil, width: wide, height: tall, bitsPerComponent: 8, bytesPerRow: 0, space: space,
+                                          bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue) else { return nil }
+            context.interpolationQuality = .high
+            context.draw(picture, in: CGRect(x: 0, y: 0, width: wide, height: tall))
+            return context.makeImage().map { NSImage(cgImage: $0, size: NSSize(width: wide, height: tall)) }
+        }
+
+        /// La même pochette, en plus ou moins grand.
+        func resembles(_ other: Found) -> Bool {
+            guard glance.count == other.glance.count, !glance.isEmpty else { return false }
+            let gap = zip(glance, other.glance).reduce(0) { $0 + abs(Int($1.0) - Int($1.1)) }
+            return Double(gap) / Double(glance.count) < 22
         }
     }
+
+    /// En dessous, elle serait floue étirée sur tout l'écran.
+    static let sharp = 1000
 
     /// Musique a refusé à Lucarne le droit de lire la pochette.
     private(set) var refused = false
@@ -43,12 +73,20 @@ final class ArtworkLoader {
         return found
     }
 
-    /// Garde les vingt dernières pochettes, pour ne pas les redemander.
+    /// La même pochette en plus grand, si celle du lecteur est petite.
+    func enlarge(_ found: Found, for track: NowPlaying) async -> Found? {
+        guard found.side < Self.sharp, let image = await Self.fromStore(track), let bigger = Found(image),
+              bigger.side > found.side, bigger.resembles(found) else { return nil }
+        remember(bigger, for: track)
+        return bigger
+    }
+
+    /// Garde les douze dernières pochettes, pour ne pas les redemander.
     func remember(_ found: Found, for track: NowPlaying) {
         let key = Self.key(track)
         if memory[key] == nil { order.append(key) }
         memory[key] = found
-        if order.count > 20 { memory[order.removeFirst()] = nil }
+        if order.count > 12 { memory[order.removeFirst()] = nil }
     }
 
     /// Le morceau en cours, si Musique joue déjà et que Lucarne a déjà le droit de demander.
@@ -101,14 +139,47 @@ final class ArtworkLoader {
         return NSImage(data: data)
     }
 
-    /// Envoie le titre et l'artiste à la recherche d'Apple, et rapporte la pochette.
+    /// Envoie le titre, l'artiste et l'album à la recherche d'Apple, et rapporte la pochette.
+    /// Elle est gardée sur le Mac : le même album n'est pas redemandé.
     static func fromStore(_ track: NowPlaying) async -> NSImage? {
+        let shelf = CoverShelf.file(for: track)
+        if let shelf = shelf, let kept = try? Data(contentsOf: shelf), let image = NSImage(data: kept) { return image }
         let country = Locale.current.region?.identifier.lowercased() ?? "fr"
-        guard let search = StoreSearch.url(title: track.title, artist: track.artist, country: country),
-              let (answer, _) = try? await URLSession.shared.data(from: search),
-              let address = StoreSearch.artwork(in: answer, title: track.title, artist: track.artist,
-                                                album: track.album),
-              let (data, _) = try? await URLSession.shared.data(from: address) else { return nil }
-        return NSImage(data: data)
+        for search in StoreSearch.searches(title: track.title, artist: track.artist, main: track.mainArtist,
+                                           album: track.album, country: country) {
+            if Task.isCancelled { return nil }
+            guard let (answer, _) = try? await URLSession.shared.data(from: search),
+                  let address = StoreSearch.artwork(in: answer, title: track.title, artist: track.artist, album: track.album)
+                    ?? StoreSearch.artwork(in: answer, title: track.title, artist: track.mainArtist, album: track.album),
+                  let (data, reply) = try? await URLSession.shared.data(from: address),
+                  (reply as? HTTPURLResponse)?.statusCode == 200, let image = NSImage(data: data) else { continue }
+            if let shelf = shelf { CoverShelf.keep(data, at: shelf) }
+            return image
+        }
+        return nil
+    }
+}
+
+/// Les pochettes déjà trouvées chez Apple, gardées sur le Mac.
+enum CoverShelf {
+    private static let folder = FileManager.default.urls(for: .cachesDirectory, in: .userDomainMask).first?
+        .appendingPathComponent("local.lucarne.app/Pochettes", isDirectory: true)
+
+    static func file(for track: NowPlaying) -> URL? {
+        let album = track.album.isEmpty ? track.title : track.album
+        guard !track.mainArtist.isEmpty else { return nil }
+        return folder?.appendingPathComponent(AlbumFilm.digest("\(track.mainArtist)|\(album)"))
+    }
+
+    static func keep(_ data: Data, at url: URL) {
+        guard let folder = folder else { return }
+        let files = FileManager.default
+        try? files.createDirectory(at: folder, withIntermediateDirectories: true)
+        try? data.write(to: url, options: .atomic)
+        // Cent cinquante albums au plus : les plus anciens s'en vont.
+        let kept = (try? files.contentsOfDirectory(at: folder, includingPropertiesForKeys: [.contentModificationDateKey])) ?? []
+        guard kept.count > 150 else { return }
+        func age(_ url: URL) -> Date { (try? url.resourceValues(forKeys: [.contentModificationDateKey]).contentModificationDate) ?? .distantPast }
+        for old in kept.sorted(by: { age($0) < age($1) }).prefix(kept.count - 150) { try? files.removeItem(at: old) }
     }
 }

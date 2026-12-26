@@ -10,6 +10,6 @@ jobs:
       - shell: bash
         run: |
           bash app/build.sh 2>&1 | grep -E "error|Compil"
-          mkdir -p out; swiftc probe.swift -o probe; ./probe
+          mkdir -p out; swiftc probe.swift -o probe; ./probe; sips -g pixelWidth out/*.png | grep pixelWidth
           LUCARNE_VIE="$PWD/out" app/build/Lucarne.app/Contents/MacOS/Lucarne
-          for f in out/*-00[02].jpg; do sips -Z 800 "$f" >/dev/null; for e in a b; do echo "IMAGE $(basename $f .jpg)$e"; base64 -i $f | fold -w 200; echo FIN; done; done
+          for f in out/*-000.jpg; do sips -Z 640 "$f" --out s.jpg >/dev/null; sips -c 560 860 "$f" --out c.jpg >/dev/null; for e in a b; do for k in s c; do echo "IMAGE $(basename $f .jpg)$k$e"; base64 -i $k.jpg | fold -w 200; echo FIN; done; done; done

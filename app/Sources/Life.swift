@@ -162,8 +162,9 @@ enum LifeMap {
         for i in 0..<count { shapes.at[i] = smooth(0.06, 0.18, abs(luma.at[i] - around.at[i])) }
         shapes = shapes.blurred(max(2, side / 32))
         // Rien ne dérive à portée d'un bord franc, sinon ce bord se verrait deux fois.
-        var rims = edge.map { smooth(0.05, 0.11, $0) }.blurred(max(2, side / 40))
-        for i in 0..<count { rims.at[i] = min(1, rims.at[i] * 7) }
+        let reach = max(2, side / 32)
+        var rims = edge.map { smooth(0.05, 0.11, $0) }.blurred(reach)
+        for i in 0..<count { rims.at[i] = min(1, rims.at[i] * 2.5 * Float(2 * reach + 1)) }
         // Une lumière : un point bien plus clair que ce qui l'entoure.
         var spots = Field(side: side)
         for i in 0..<count { spots.at[i] = smooth(0.16, 0.42, luma.at[i] - around.at[i]) * smooth(0.55, 0.85, luma.at[i]) }

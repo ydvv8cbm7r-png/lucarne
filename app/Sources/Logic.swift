@@ -77,6 +77,39 @@ struct BatteryState: Equatable {
     var plugged: Bool
 }
 
+/// Le réglage « Économie de batterie ».
+enum PowerSaving: Int, CaseIterable, Identifiable {
+    case auto = 0, always, never
+    var id: Int { rawValue }
+    var name: String { ["Automatique", "Toujours", "Jamais"][rawValue] }
+}
+
+/// Ce que Lucarne s'autorise selon la batterie. Les ouvertures et les alertes restent à pleine vitesse :
+/// elles durent moins d'une seconde. Ce qui bouge en continu, lui, ralentit.
+enum PowerPlan: Int, Comparable {
+    case full = 0, saver, minimal
+    static func < (a: PowerPlan, b: PowerPlan) -> Bool { a.rawValue < b.rawValue }
+
+    static func current(_ setting: PowerSaving, battery: BatteryState?, lowPower: Bool) -> PowerPlan {
+        if setting == .never { return .full }
+        let away = battery.map { !$0.plugged } ?? false
+        if lowPower || (away && (battery?.percent ?? 100) <= 20) { return .minimal }
+        return away || setting == .always ? .saver : .full
+    }
+
+    /// Images par seconde des barres et du disque, encoche fermée. nil : la vitesse de l'écran.
+    var barRate: Int? { [nil, 30, 15][rawValue] }
+    /// L'écran d'ambiance : sa cadence, et la hauteur à laquelle il est calculé.
+    var ambientRate: Int? { [nil, 30, 24][rawValue] }
+    var ambientHeight: Int { [1000, 800, 600][rawValue] }
+    /// Analyses du son : une sur combien.
+    var soundStep: Int { [1, 3, 6][rawValue] }
+    /// Secondes entre deux regards : plein écran, position du morceau, agenda.
+    var fullScreenPause: Double { [1, 2.5, 5][rawValue] }
+    var positionPause: Double { [3, 8, 15][rawValue] }
+    var agendaPause: Double { [30, 60, 60][rawValue] }
+}
+
 /// Ce qui s'affiche de chaque côté de l'encoche fermée.
 enum Activity: Equatable {
     case level(LevelNotice)

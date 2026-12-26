@@ -45,7 +45,11 @@ final class AlbumFilm {
     /// Le même nom pour tous les morceaux d'un album.
     static func name(_ track: NowPlaying) -> String {
         let album = track.album.isEmpty ? track.title : track.album
-        let digest = SHA256.hash(data: Data("\(track.mainArtist)|\(album)".lowercased().utf8))
+        return digest("\(track.mainArtist)|\(album)")
+    }
+
+    nonisolated static func digest(_ text: String) -> String {
+        let digest = SHA256.hash(data: Data(text.lowercased().utf8))
         return digest.prefix(12).map { String(format: "%02x", $0) }.joined()
     }
 
