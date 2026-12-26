@@ -279,25 +279,16 @@ struct ActivityStrip: View {
 
 /// La lumière de la pochette, qui bat autour de l'encoche avec les graves.
 struct Halo: View {
-    @ObservedObject var meter: LevelMeter
+    let meter: LevelMeter
     let tint: RGB
     let shape: NotchShape
     let shown: Bool
 
     var body: some View {
-        let low = meter.bars.prefix(2).reduce(0, +) / 2
-        let beat = pow(Double(low), 1.5)     // les temps forts se détachent du reste
-        let edge = NotchShape(top: shape.top, bottom: shape.bottom, closed: false)
-        let color = Color(tint.lighter(0.1))
-        // Trois traits de plus en plus larges et pâles : une lueur, sans flou, qui coûte cher.
-        ZStack {
-            edge.stroke(color.opacity(0.05 + 0.13 * beat), lineWidth: 6 + 16 * beat)
-            edge.stroke(color.opacity(0.08 + 0.22 * beat), lineWidth: 4 + 8 * beat)
-            edge.stroke(color.opacity(0.22 + 0.6 * beat), lineWidth: 2 + 1.6 * beat)
-        }
-        .animation(.easeOut(duration: shown ? 0.5 : 0.15)) { $0.opacity(shown ? 1 : 0) }
-        .allowsHitTesting(false)
-        .accessibilityHidden(true)
+        GlowLayer(meter: meter, tint: tint, shape: shape)
+            .animation(.easeOut(duration: shown ? 0.5 : 0.15)) { $0.opacity(shown ? 1 : 0) }
+            .allowsHitTesting(false)
+            .accessibilityHidden(true)
     }
 }
 

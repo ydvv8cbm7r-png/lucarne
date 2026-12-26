@@ -81,10 +81,11 @@ private struct Record: View {
     let visible: Bool
 
     var body: some View {
-        TimelineView(.animation(minimumInterval: model.plan.barRate.map { 1 / Double($0) }, paused: !(visible && model.discTurning))) { timeline in
+        let cover = model.cover.map { "\(ObjectIdentifier($0).hashValue)" } ?? "\(model.tint)"
+        DiscLayer(image: DiscPress.shared.image("\(cover) \(size) \(picture)") {
             RecordFace(image: model.cover, tint: model.tint, size: size, picture: picture)
-                .rotationEffect(.degrees(model.platter.angle(at: timeline.date.timeIntervalSinceReferenceDate)))
-        }
+        }, platter: model.platter, moving: visible && model.discTurning, rate: model.plan.barRate)
+            .frame(width: size, height: size)
         // Les reflets ne tournent pas avec le disque.
         .overlay(Glint().frame(width: size, height: size))
         .frame(width: size, height: size)
@@ -203,7 +204,7 @@ private struct Tonearm: View {
 
 /// Le spectre du son, dessiné dans le style choisi, aux couleurs de la pochette.
 struct Equalizer: View {
-    @ObservedObject var meter: LevelMeter
+    let meter: LevelMeter
     let style: SpectrumStyle
     let tint: RGB
     /// Vrai pendant la lecture, et tant qu'il est à l'écran : l'onde ne défile qu'alors.
@@ -219,58 +220,49 @@ struct Equalizer: View {
         ZStack {
             switch style {
             case .bars:
-                bars(meter.bars, width: large ? 5 : 2.5, spacing: large ? 3 : 2)
+                bars(Spectrum.count, mirrored: false, width: large ? 5 : 2.5, spacing: large ? 3 : 2)
             case .pulse:
                 // Les graves au milieu, les aigus vers les bords.
-                bars(Array(meter.bars.reversed()) + Array(meter.bars.dropFirst()),
+                bars(2 * Spectrum.count - 1, mirrored: true,
                      width: large ? 3.5 : 1.75, spacing: large ? 2.5 : 1)
             case .wave:
-                TimelineView(.animation(minimumInterval: meter.clock.cap.map { 1 / Double($0) }, paused: !moving)) { timeline in
-                    wave(timeline.date.timeIntervalSinceReferenceDate)
+                // Ces deux styles se redessinent à chaque mesure ; les barres, non.
+                Following(meter: meter) { levels in
+                    TimelineView(.animation(minimumInterval: 1 / Double(min(meter.clock.cap ?? 60, 60)), paused: !moving)) { timeline in
+                        wave(levels, timeline.date.timeIntervalSinceReferenceDate)
+                    }
                 }
             case .dots:
-                dots
+                Following(meter: meter) { dots($0) }
             }
         }
         .frame(height: height)
         .animation(Springs.content, value: style)
     }
 
-    private func bars(_ levels: [Float], width: CGFloat, spacing: CGFloat) -> some View {
-        // Un seul dessin par image : replacer chaque barre dans la mise en page coûtait trop
-        // cher à 120 images par seconde.
-        Canvas { context, size in
-            let colors = Gradient(colors: [Color(tint.lighter(0.4)), Color(tint)])
-            for (index, level) in levels.enumerated() {
-                let tall = max(width, size.height * CGFloat(min(1, max(0, level))))
-                let box = CGRect(x: CGFloat(index) * (width + spacing), y: (size.height - tall) / 2,
-                                 width: width, height: tall)
-                context.fill(Path(roundedRect: box, cornerRadius: width / 2),
-                             with: .linearGradient(colors, startPoint: CGPoint(x: box.midX, y: box.minY),
-                                                   endPoint: CGPoint(x: box.midX, y: box.maxY)))
-            }
-        }
-        .frame(width: CGFloat(levels.count) * (width + spacing) - spacing, height: height)
+    private func bars(_ count: Int, mirrored: Bool, width: CGFloat, spacing: CGFloat) -> some View {
+        BarsLayer(meter: meter, tint: tint, width: width, spacing: spacing, mirrored: mirrored)
+            .frame(width: CGFloat(count) * (width + spacing) - spacing, height: height)
     }
 
-    private func wave(_ time: Double) -> some View {
+    private func wave(_ levels: [Float], _ time: Double) -> some View {
         let width: CGFloat? = large ? nil : 30
         return ZStack {
-            Wave(levels: meter.bars, cycles: large ? 2.8 : 1.6, phase: time * 1.9 + 0.35)
+            Wave(levels: levels, cycles: large ? 2.8 : 1.6, phase: time * 1.9 + 0.35)
                 .stroke(Color(tint).opacity(0.45), style: StrokeStyle(lineWidth: 1, lineCap: .round))
-            Wave(levels: meter.bars, cycles: large ? 2 : 1.2, phase: time * 1.3)
+            Wave(levels: levels, cycles: large ? 2 : 1.2, phase: time * 1.3)
                 .stroke(gradient, style: StrokeStyle(lineWidth: large ? 2 : 1.6, lineCap: .round, lineJoin: .round))
         }
         .frame(width: width, height: height)
     }
 
     /// Des colonnes de points, comme les diodes d'une chaîne hi-fi.
-    private var dots: some View {
+    private func dots(_ levels: [Float]) -> some View {
         let rows = large ? 5 : 4
         let dot: CGFloat = large ? 3.2 : 3
         return HStack(spacing: large ? 3.5 : 2) {
-            ForEach(meter.bars.indices, id: \.self) { band in
-                let lit = Int((Double(meter.bars[band]) * Double(rows)).rounded(.up))
+            ForEach(levels.indices, id: \.self) { band in
+                let lit = Int((Double(levels[band]) * Double(rows)).rounded(.up))
                 VStack(spacing: large ? 1 : 1.3) {
                     ForEach(0..<rows, id: \.self) { row in
                         Circle()
@@ -282,6 +274,13 @@ struct Equalizer: View {
             }
         }
     }
+}
+
+/// Redessine son contenu à chaque nouvelle mesure du son.
+private struct Following<Content: View>: View {
+    @ObservedObject var meter: LevelMeter
+    @ViewBuilder let content: ([Float]) -> Content
+    var body: some View { content(meter.bars) }
 }
 
 /// Une onde dont la hauteur suit les bandes, graves à gauche, calme aux deux bords.
