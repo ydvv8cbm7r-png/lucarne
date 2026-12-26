@@ -29,6 +29,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMe
     private var testStep = 0
     private var testStarted = 0.0
     private var failures = 0
+    private var patience = 12
     private var measured = (frames: 0, at: 0.0)
     private var player: Process?      // essai : un son joué par le Mac
     private var listener: AnyObject?  // essai : l'écoute de ce son
@@ -672,9 +673,12 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMe
             post(NowPlaying.musicNotice, ["Player State": "Playing", "Name": "Morceau d'essai",
                                           "Artist": "Lucarne", "Album": "Essais"])
         case 3:
+            // Sur un Mac d'essai chargé, l'annonce du morceau met parfois plusieurs secondes.
+            if model.track?.title != "Morceau d'essai", patience > 0 { patience -= 1; testStep -= 1; break }
             check("titre reçu", model.track?.title == "Morceau d'essai", model.track?.title ?? "rien")
             tapSound()
         case 4:
+            if model.cover == nil, patience > 0 { patience -= 1; testStep -= 1; break }
             check("pochette affichée avec le morceau", model.cover != nil)
             check("couleur tirée de la pochette", model.tint.r > model.tint.b, "\(model.tint)")
             check("barres en mouvement", (model.meter.bars.max() ?? 0) > 0.05, "\(model.meter.bars)")
