@@ -254,7 +254,8 @@ enum StoreSearch {
     private static func deezer(_ term: String) -> URL? {
         var parts = URLComponents(string: "https://api.deezer.com/search")
         parts?.queryItems = [URLQueryItem(name: "q", value: term), URLQueryItem(name: "limit", value: "25")]
-        parts?.percentEncodedQuery = parts?.percentEncodedQuery?.replacingOccurrences(of: "+", with: "%2B")
+        let query = parts?.percentEncodedQuery?.replacingOccurrences(of: "+", with: "%2B")
+        parts?.percentEncodedQuery = query
         return parts?.url
     }
 
