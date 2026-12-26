@@ -616,14 +616,72 @@ struct MusicCard: View {
     /// Elle a plus que sa place habituelle : la pochette prend toute la hauteur.
     var wide = false
 
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+
     var body: some View {
         Group {
-            if wide { large } else { compact }
+            if model.coverFull, model.track != nil, let cover = model.cover {
+                full(cover).transition(.opacity)
+            } else {
+                Group {
+                    if wide { large } else { compact }
+                }
+                .card(tint: model.track == nil ? nil : model.tint)
+                .transition(.opacity)
+            }
         }
         .animation(.easeOut(duration: 0.25), value: model.playback == nil)
-        .card(tint: model.track == nil ? nil : model.tint)
+        .animation(.easeInOut(duration: 0.35), value: model.coverFull)
         // La lumière de la pochette ne déborde pas sur le noir du panneau.
         .clipShape(RoundedRectangle(cornerRadius: 14, style: .continuous))
+    }
+
+    /// La pochette sur toute la carte, le titre et les boutons posés dessus.
+    private func full(_ cover: NSImage) -> some View {
+        VStack(alignment: .leading, spacing: 0) {
+            HStack(alignment: .top, spacing: 8) {
+                if wide {
+                    VStack(alignment: .leading, spacing: 1) {
+                        Text(subtitle).font(.system(size: 12.5, weight: .semibold)).lineLimit(1)
+                        if let album = model.track?.album, !album.isEmpty {
+                            Text(album).font(.system(size: 11)).foregroundStyle(Color.white.opacity(0.8)).lineLimit(1)
+                        }
+                    }
+                }
+                Spacer(minLength: 0)
+                if wide { spectrum(height: 18, tint: model.tint.lighter(0.45)).padding(.top, 3) }
+                RoundButton(symbol: "arrow.up.left.and.arrow.down.right", help: "Écran d'ambiance", size: 22) { model.openAmbient() }
+            }
+            Spacer(minLength: 2)
+            Text(model.track?.title ?? "")
+                .font(.system(size: wide ? 19 : 13, weight: .bold)).lineLimit(wide ? 1 : 2)
+                .minimumScaleFactor(0.75)
+                .contentTransition(.opacity)
+            if !wide {
+                Text(subtitle).font(.system(size: 10.5, weight: .medium)).foregroundStyle(Color.white.opacity(0.8)).lineLimit(1)
+            }
+            if let playback = model.playback {
+                SeekBar(model: model, playback: playback, clear: true).padding(.top, 3).transition(.opacity)
+            }
+            VStack(spacing: 2) { controls }
+                .frame(maxWidth: .infinity)
+                .padding(.top, 4)
+        }
+        .shadow(color: .black.opacity(0.45), radius: 4, y: 1)
+        .padding(.horizontal, 13).padding(.vertical, 10)
+        .frame(maxWidth: .infinity, maxHeight: .infinity)
+        .background {
+            ZStack {
+                DriftLayer(image: cover.cgImage(forProposedRect: nil, context: nil, hints: nil),
+                           moving: model.track?.playing == true && !reduceMotion)
+                // Le texte reste lisible, même sur une pochette blanche.
+                LinearGradient(stops: [.init(color: .black.opacity(wide ? 0.5 : 0.25), location: 0), .init(color: .black.opacity(0.12), location: 0.34),
+                                       .init(color: .black.opacity(0.5), location: 0.62), .init(color: .black.opacity(0.82), location: 1)],
+                               startPoint: .top, endPoint: .bottom)
+            }
+        }
+        .overlay(RoundedRectangle(cornerRadius: 14, style: .continuous).strokeBorder(Color.white.opacity(0.12), lineWidth: 0.75))
+        .animation(.easeInOut(duration: 0.3), value: model.track?.title)
     }
 
     private var large: some View {
@@ -658,8 +716,8 @@ struct MusicCard: View {
         }
     }
 
-    private func spectrum(height: CGFloat) -> some View {
-        Equalizer(meter: model.meter, style: model.spectrumStyle, tint: model.tint,
+    private func spectrum(height: CGFloat, tint: RGB? = nil) -> some View {
+        Equalizer(meter: model.meter, style: model.spectrumStyle, tint: tint ?? model.tint,
                   moving: model.track?.playing == true, height: height, large: true)
             .contentShape(Rectangle())
             .onTapGesture { model.spectrumStyle = model.spectrumStyle.next }
@@ -731,6 +789,8 @@ struct MusicCard: View {
 struct SeekBar: View {
     @ObservedObject var model: NotchModel
     let playback: Playback
+    /// Posée sur une image : les temps en blanc.
+    var clear = false
     @LocalState private var held: Double? = nil     // la part tenue sous la souris
     @LocalState private var hovering = false
 
@@ -751,7 +811,7 @@ struct SeekBar: View {
         }
         .font(.system(size: 9, weight: .medium).monospacedDigit())
         .lineLimit(1).minimumScaleFactor(0.7)
-        .foregroundStyle(secondary)
+        .foregroundStyle(clear ? Color.white.opacity(0.85) : secondary)
     }
 
     /// Entre deux lectures, la ligne avance sans à-coups ; tenue, elle suit la souris.

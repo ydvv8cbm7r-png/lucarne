@@ -903,7 +903,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMe
             model.clearShelf()
             model.add([sample] + extraSamples())
             model.coverStyle = .turntable; model.spectrumStyle = .bars
-            if let cover = ArtworkLoader.Found(testCover()) { model.rememberCover(cover, for: longSong) }
+            if let cover = ArtworkLoader.Found(balloonCover()) { model.rememberCover(cover, for: longSong) }
             post(NowPlaying.musicNotice, ["Player State": "Playing", "Name": longSong.title,
                                           "Artist": longSong.artist, "Album": longSong.album])
             model.showFiles = false; model.showAgenda = false; model.showMirror = false
@@ -921,6 +921,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMe
         case 62: break
         case 63:
             snapshot(notch.content, "22-musique-agenda", scale: 2)
+            photograph("56-pochette-et-agenda", size: model.geometry.openedSize)
+            model.coverFull = false
             model.mirrorOn = true
         case 64: break
         case 65:
@@ -950,10 +952,12 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMe
         case 76: break
         case 77:
             snapshot(notch.content, "29-rien", scale: 2)
+            model.coverFull = true
             model.showMusic = true; model.showFiles = true
         case 78: break
         case 79:
             snapshot(notch.content, "30-musique-fichiers", scale: 2)
+            photograph("57-pochette-et-fichiers", size: model.geometry.openedSize)
             model.showAgenda = true; model.showMirror = true
             model.rehearseAgenda(nil)
             model.setOpen(false)

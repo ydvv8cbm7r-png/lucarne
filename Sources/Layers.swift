@@ -374,3 +374,97 @@ enum DiscPress {
         return image
     }
 }
+
+// MARK: La pochette en grand
+
+/// La pochette remplit la carte et glisse lentement de haut en bas : on finit par la voir en entier.
+struct DriftLayer: NSViewRepresentable {
+    let image: CGImage?
+    let moving: Bool
+
+    func makeNSView(context: Context) -> DriftView { DriftView(frame: .zero) }
+    func updateNSView(_ view: DriftView, context: Context) { view.set(image: image, moving: moving) }
+}
+
+final class DriftView: LayerView {
+    private let sheet = CALayer()
+    private var shown: CGImage?
+    private var moving = true
+    private var placed = CGSize.zero
+
+    override init(frame: NSRect) {
+        super.init(frame: frame)
+        layer?.masksToBounds = true
+        sheet.contentsGravity = .resizeAspectFill
+        sheet.minificationFilter = .trilinear
+        sheet.masksToBounds = true
+        layer?.addSublayer(sheet)
+    }
+
+    required init?(coder: NSCoder) { nil }
+
+    func set(image: CGImage?, moving: Bool) {
+        if image !== shown {
+            if let old = shown, let new = image, window != nil {
+                let fade = CABasicAnimation(keyPath: "contents")
+                fade.fromValue = old
+                fade.toValue = new
+                fade.duration = 0.5
+                sheet.add(fade, forKey: "pochette")
+            }
+            shown = image
+            Self.still { sheet.contents = image }
+        }
+        guard moving != self.moving else { return }
+        self.moving = moving
+        moving ? resume() : hold()
+    }
+
+    override func arrange() {
+        guard bounds.size != placed, bounds.width > 1, bounds.height > 1 else { return }
+        placed = bounds.size
+        // Un peu plus grande que la carte, même quand elle est presque carrée : il reste de quoi glisser.
+        let side = max(bounds.width, bounds.height) * 1.08
+        Self.still {
+            sheet.bounds = CGRect(x: 0, y: 0, width: side, height: side)
+            sheet.position = CGPoint(x: bounds.midX, y: bounds.midY)
+        }
+        drift()
+    }
+
+    /// Une vue retirée de l'écran perd ses animations.
+    override func viewDidMoveToWindow() {
+        super.viewDidMoveToWindow()
+        if window != nil { drift() }
+    }
+
+    private func drift() {
+        guard window != nil, placed.width > 1 else { return }
+        sheet.speed = 1; sheet.timeOffset = 0; sheet.beginTime = 0
+        sheet.removeAnimation(forKey: "glisse")
+        let room = (sheet.bounds.height - placed.height) / 2 * 0.82
+        guard room > 1 else { return }
+        let slide = CABasicAnimation(keyPath: "position.y")
+        slide.fromValue = placed.height / 2 + room * 0.35
+        slide.toValue = placed.height / 2 - room
+        slide.duration = 16
+        slide.autoreverses = true
+        slide.repeatCount = .infinity
+        slide.timingFunction = CAMediaTimingFunction(name: .easeInEaseOut)
+        slide.preferredFrameRateRange = CAFrameRateRange(minimum: 24, maximum: 60, preferred: 30)
+        sheet.add(slide, forKey: "glisse")
+        if !moving { hold() }
+    }
+
+    private func hold() {
+        let now = sheet.convertTime(CACurrentMediaTime(), from: nil)
+        sheet.speed = 0
+        sheet.timeOffset = now
+    }
+
+    private func resume() {
+        let stopped = sheet.timeOffset
+        sheet.speed = 1; sheet.timeOffset = 0; sheet.beginTime = 0
+        sheet.beginTime = sheet.convertTime(CACurrentMediaTime(), from: nil) - stopped
+    }
+}

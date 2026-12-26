@@ -19,7 +19,7 @@ final class ArtworkLoader {
             guard let picture = image.cgImage(forProposedRect: nil, context: nil, hints: nil) else { return nil }
             large = picture
             side = min(picture.width, picture.height)
-            self.image = side > 800 ? Self.reduced(picture, to: 640) ?? image : image
+            self.image = side > 1100 ? Self.reduced(picture, to: 900) ?? image : image
             glance = Palette.pixels(of: picture)
             tint = Palette.accent(pixels: glance)
             let small = self.image.cgImage(forProposedRect: nil, context: nil, hints: nil) ?? picture, color = tint
