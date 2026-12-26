@@ -3,7 +3,7 @@ on: [push]
 permissions: {contents: read}
 jobs:
   sonde:
-    runs-on: macos-15
+    runs-on: macos-26-intel
     timeout-minutes: 15
     steps:
       - uses: actions/checkout@v4
@@ -12,4 +12,4 @@ jobs:
           bash app/build.sh 2>&1 | grep -E "error|Compil"
           swiftc film.swift -o film
           LUCARNE_IMAGES=180 LUCARNE_VIE="$PWD/dessins" app/build/Lucarne.app/Contents/MacOS/Lucarne
-          for n in voiture voilier feu; do ./film dessins $n; done; for e in a b c; do for n in voiture voilier feu; do echo "IMAGE film-$n-$e"; base64 -i dessins/$n.mp4 | fold -w 200; echo FIN; done; done
+          for n in voiture voilier feu collines; do ./film dessins $n; done; for e in a b c; do for n in voiture voilier feu collines; do echo "IMAGE film-$n-$e"; base64 -i dessins/$n.mp4 | fold -w 200; echo FIN; done; done
