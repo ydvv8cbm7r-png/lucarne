@@ -229,6 +229,8 @@ final class BackdropView: NSView {
     }
     private var old: Scene?
     private var new: Scene?
+    /// Pochettes affichées depuis le début, pour l'essai.
+    private(set) var shows = 0
     /// Le réglage « Mouvement ».
     var force: Float = 1
     /// Une vidéo choisie pour cet album : elle remplace la pochette.
@@ -280,6 +282,7 @@ final class BackdropView: NSView {
     func show(_ art: AmbientArt, at once: Bool = false) {
         guard let cover = texture(art.pixels, art.side, .bgra8Unorm, 4, mipmaps: true) else { return }
         old = once ? nil : new
+        shows += 1
         new = Scene(cover: cover,
                     mask: art.mask.flatMap { texture(ClockDepth.layers($0, side: AmbientArt.maskSide), AmbientArt.maskSide, .rg8Unorm, 2, mipmaps: false) },
                     zones: art.zones.flatMap { texture($0, AmbientArt.maskSide, .rgba8Unorm, 4, mipmaps: true) }, life: art.life)

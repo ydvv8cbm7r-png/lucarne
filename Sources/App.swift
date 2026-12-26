@@ -29,7 +29,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMe
     private var testStep = 0
     private var testStarted = 0.0
     private var failures = 0
-    private var patience = 12
+    private var patience = 24
+    private var showsBefore = 0
     private var weighed = (used: 0.0, at: 0.0)
     private var measured = (frames: 0, at: 0.0)
     private var player: Process?      // essai : un son joué par le Mac
@@ -1104,8 +1105,16 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMe
             check("le fond bouge", ambient.backdrop?.ready != true || ambient.frames > 10, "(\(ambient.frames))")
             photographAll("45-ambiance-etiree")
             model.ambientStyle = .framed
-        case 123, 124, 125: break
+        case 123:
+            // La même pochette en plus grand : l'animation ne doit pas repartir de zéro.
+            if !ambient.lively, patience > 0 { patience -= 1; testStep -= 1; break }
+            showsBefore = ambient.backdrop?.shows ?? 0
+            if let bigger = ArtworkLoader.Found(balloonCover()) { model.enlargeCover(bigger) }
+        case 124: break
+        case 125: if !ambient.lively, patience > 0 { patience -= 1; testStep -= 1 }
         case 126:
+            check("en plus grand, sans relancer l'animation", ambient.lively && (ambient.backdrop?.shows ?? 0) == showsBefore + 1,
+                  "(\((ambient.backdrop?.shows ?? 0) - showsBefore) affichage)")
             photographAll("46-ambiance-encadree")
             model.ambientStyle = .colors
         case 127: break

@@ -35,7 +35,7 @@ final class AmbientController: NSObject {
     private var fading: Task<Void, Never>?
     private var watching: Task<Void, Never>?
     private var picture: Int?
-    private var ready: (mark: Int, art: AmbientArt, awake: Bool)?
+    private var ready: (mark: Int, family: Int, art: AmbientArt, awake: Bool)?
     private var cooking: Task<Void, Never>?
     private var filmKey: String?
     private var vigil: NSObjectProtocol?
@@ -72,31 +72,37 @@ final class AmbientController: NSObject {
     /// Dès qu'une pochette arrive, elle est mise au format de la carte graphique, puis analysée.
     private func prepare() {
         guard let source = model.coverLarge, useful || isOpen else { return }
-        let mark = model.coverMark, slow = !isOpen
+        let mark = model.coverMark, family = model.coverFamily, slow = !isOpen
+        // La même, en plus grand : celle qui bouge déjà reste à l'écran jusqu'à ce que la nouvelle soit tout à fait prête.
+        let lively = ready?.family == family && ready?.awake == true
         cooking?.cancel()
         cooking = Task { [weak self] in
             // On laisse passer l'animation du changement de morceau.
             if slow { try? await Task.sleep(nanoseconds: 900_000_000) }
             guard !Task.isCancelled else { return }
-            let first = await Task.detached(priority: .userInitiated) { AmbientArt(source, asleep: true) }.value
-            guard !Task.isCancelled, let first = first else { return }
-            self?.keep(first, mark, awake: false)
+            if !lively {
+                let first = await Task.detached(priority: .userInitiated) { AmbientArt(source, asleep: true) }.value
+                guard !Task.isCancelled, let first = first else { return }
+                self?.keep(first, mark, family, awake: false)
+            }
             // Batterie basse : l'analyse attendra l'ouverture.
             guard let plan = self?.model.plan, plan < .minimal || self?.isOpen == true else { return }
             let full = await Task.detached(priority: slow ? .utility : .userInitiated) { AmbientArt(source) }.value
             guard !Task.isCancelled, let full = full else { return }
-            self?.keep(full, mark, awake: true)
+            self?.keep(full, mark, family, awake: true)
         }
     }
 
-    private func keep(_ art: AmbientArt, _ mark: Int, awake: Bool) {
-        ready = (mark, art, awake)
+    private func keep(_ art: AmbientArt, _ mark: Int, _ family: Int, awake: Bool) {
+        ready = (mark, family, art, awake)
         guard isOpen, picture == mark, backdrop?.film?.started != true else { return }
         backdrop?.show(art)
     }
 
     /// La pochette du moment est prête à s'afficher sans attendre.
     var prepared: Bool { ready?.mark == model.coverMark }
+    /// Et l'analyse est finie : elle bouge.
+    var lively: Bool { prepared && ready?.awake == true }
 
     var isOpen: Bool { state.shown }
     var frames: Int { backdrop?.frames ?? 0 }

@@ -255,6 +255,8 @@ final class NotchModel: ObservableObject {
     /// La pochette en grand, pour l'écran d'ambiance ; le numéro change avec elle.
     private(set) var coverLarge: CGImage?
     private(set) var coverMark = 0
+    /// Ne change pas quand la même pochette arrive en plus grand.
+    private(set) var coverFamily = 0
     private(set) var discs: [DiscArt.Kind: CGImage] = [:]
     /// Une grande pochette est arrivée : l'écran d'ambiance la prépare d'avance.
     var coverReady: () -> Void = {}
@@ -638,8 +640,10 @@ final class NotchModel: ObservableObject {
             playback = playback?.moved(to: Self.time, playing: now.playing)
             followPlayback(after: 0.35)
         }
-        if let now = track, now.playing, key != announced {
-            announced = key
+        // L'album ou l'invité arrivent parfois quelques secondes après le titre : c'est le même morceau.
+        let song = track.map { "\($0.source)|\($0.mainArtist)|\($0.title)" }
+        if let now = track, now.playing, song != announced {
+            announced = song
             // Le titre et la pochette arrivent ensemble : on l'attend un peu, sans exagérer.
             late?.cancel()
             waiting = nil
@@ -792,13 +796,15 @@ final class NotchModel: ObservableObject {
                   let bigger = await self.artwork.enlarge(small, for: track),
                   !Task.isCancelled, self.coverKey == key else { return }
             // La même en plus grand : l'écran d'ambiance en profite, l'encoche ne bouge pas.
-            self.setCover(bigger, quietly: small.side >= 300)
+            self.setCover(bigger, quietly: small.side >= 300, same: true)
         }
     }
 
-    private func setCover(_ found: ArtworkLoader.Found?, quietly: Bool = false) {
+    /// `same` : la même pochette, dans une autre taille.
+    private func setCover(_ found: ArtworkLoader.Found?, quietly: Bool = false, same: Bool = false) {
         if found?.large !== coverLarge {
             coverMark += 1
+            if !same { coverFamily += 1 }
             coverLarge = found?.large
             defer { coverReady() }
         }
@@ -808,6 +814,9 @@ final class NotchModel: ObservableObject {
         tint = found?.tint ?? Palette.neutral
         if found != nil { announceWaiting() }
     }
+
+    /// Pour l'essai automatique : la même pochette arrive en plus grand.
+    func enlargeCover(_ found: ArtworkLoader.Found) { setCover(found, quietly: true, same: true) }
 
     /// Pour l'essai automatique.
     func knowsCover(of track: NowPlaying) -> Bool { artwork.known(track) != nil }
