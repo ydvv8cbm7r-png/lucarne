@@ -1085,11 +1085,15 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMe
                                           "Artist": song.artist, "Album": song.album])
         case 115: UserDefaults.standard.set(true, forKey: "ambientUsed"); model.coverReady()
         case 116:
+            // Comme à l'usage : la pochette est là depuis quelques secondes.
+            if !ambient.prepared, patience > 0 { patience -= 1; testStep -= 1; break }
             model.ambientStyle = .stretched
             print("SONDE info ambiance préparée avant l'ouverture : \(ambient.prepared)")
             let began = ProcessInfo.processInfo.systemUptime
             model.openAmbient()
-            print("SONDE mesure ouverture de l'ambiance : \(Int((ProcessInfo.processInfo.systemUptime - began) * 1000)) ms")
+            let spent = (ProcessInfo.processInfo.systemUptime - began) * 1000
+            print("SONDE mesure ouverture de l'ambiance : \(Int(spent)) ms")
+            check("l'écran d'ambiance s'ouvre sans attente", spent < 400 && ambient.prepared)
             // Le morceau suivant du même album : la pochette est là tout de suite.
             let next = NowPlaying(title: "Une autre piste", artist: "Lucarne", album: "Ambiance", playing: true, source: "Musique")
             check("même album, pochette immédiate", model.knowsCover(of: next))

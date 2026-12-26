@@ -56,15 +56,15 @@ final class AmbientController: NSObject {
     // MARK: Prête d'avance
 
     /// L'écran d'ambiance a déjà servi : il vaut la peine de le préparer.
-    private var useful: Bool { UserDefaults.standard.bool(forKey: "ambientUsed") || model.ambientIdle > 0 }
+    private var useful: Bool { ["ambientUsed", "ambientStyle", "ambientMotion"].contains { UserDefaults.standard.object(forKey: $0) != nil } || model.ambientIdle > 0 }
 
     /// Au calme, après le lancement : les programmes de la carte graphique, puis l'écran lui-même.
     private func warmUp() {
-        guard useful else { return }
         Task { [weak self] in
-            try? await Task.sleep(nanoseconds: 4_000_000_000)
+            try? await Task.sleep(nanoseconds: 3_000_000_000)
+            // Sans cela, la première ouverture bloquait l'app près d'une seconde.
             await Task.detached(priority: .utility) { _ = Engine.shared }.value
-            guard let self = self, self.panel == nil else { return }
+            guard let self = self, self.useful, self.panel == nil, !self.model.isOpen else { return }
             self.panel = self.make()
         }
     }
