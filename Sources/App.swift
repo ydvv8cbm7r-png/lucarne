@@ -1083,10 +1083,16 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMe
             if let cover = ArtworkLoader.Found(balloonCover()) { model.rememberCover(cover, for: song) }
             post(NowPlaying.musicNotice, ["Player State": "Playing", "Name": song.title,
                                           "Artist": song.artist, "Album": song.album])
-        case 115: break
+        case 115: UserDefaults.standard.set(true, forKey: "ambientUsed"); model.coverReady()
         case 116:
             model.ambientStyle = .stretched
+            print("SONDE info ambiance préparée avant l'ouverture : \(ambient.prepared)")
+            let began = ProcessInfo.processInfo.systemUptime
             model.openAmbient()
+            print("SONDE mesure ouverture de l'ambiance : \(Int((ProcessInfo.processInfo.systemUptime - began) * 1000)) ms")
+            // Le morceau suivant du même album : la pochette est là tout de suite.
+            let next = NowPlaying(title: "Une autre piste", artist: "Lucarne", album: "Ambiance", playing: true, source: "Musique")
+            check("même album, pochette immédiate", model.knowsCover(of: next))
             check("écran d'ambiance ouvert", ambient.isOpen && model.activity == nil)
         case 117, 118, 119, 120, 121: break
         case 122:

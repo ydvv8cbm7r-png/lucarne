@@ -170,6 +170,34 @@ struct AmbientArt: @unchecked Sendable {
     }
 }
 
+/// Les programmes de la carte graphique, compilés une seule fois. Peut se faire hors du fil principal.
+final class Engine: @unchecked Sendable {
+    static let shared = Engine()
+    let device: MTLDevice
+    let scene: MTLRenderPipelineState
+    let finish: MTLRenderPipelineState
+
+    private init?() {
+        guard let device = MTLCreateSystemDefaultDevice() else { return nil }
+        self.device = device
+        do {
+            let library = try device.makeLibrary(source: ambientShader, options: nil)
+            let plan = MTLRenderPipelineDescriptor()
+            plan.vertexFunction = library.makeFunction(name: "plein")
+            plan.fragmentFunction = library.makeFunction(name: "ambiance")
+            plan.colorAttachments[0].pixelFormat = .bgra8Unorm
+            finish = try device.makeRenderPipelineState(descriptor: plan)
+            plan.fragmentFunction = library.makeFunction(name: "vivante")
+            plan.colorAttachments[0].pixelFormat = .rgba16Float
+            plan.colorAttachments[1].pixelFormat = .rgba16Float
+            scene = try device.makeRenderPipelineState(descriptor: plan)
+        } catch {
+            NSLog("Lucarne, écran d'ambiance : \(error)")
+            return nil
+        }
+    }
+}
+
 /// Le fond de l'écran d'ambiance, dessiné par la carte graphique à chaque image.
 @MainActor
 final class BackdropView: NSView {
@@ -181,7 +209,8 @@ final class BackdropView: NSView {
     private(set) var depth = false        // l'heure passe derrière le sujet
 
     private let metal = CAMetalLayer()
-    private let device = MTLCreateSystemDefaultDevice()
+    private let engine = Engine.shared
+    private var device: MTLDevice? { engine?.device }
     private var queue: MTLCommandQueue?
     private var pipeline: MTLRenderPipelineState?
     private var finish: MTLRenderPipelineState?
@@ -228,21 +257,9 @@ final class BackdropView: NSView {
         metal.colorspace = CGColorSpace(name: CGColorSpace.sRGB)
         metal.isOpaque = true
         queue = device.makeCommandQueue()
-        do {
-            let library = try device.makeLibrary(source: Self.shader, options: nil)
-            let plan = MTLRenderPipelineDescriptor()
-            plan.vertexFunction = library.makeFunction(name: "plein")
-            plan.fragmentFunction = library.makeFunction(name: "ambiance")
-            plan.colorAttachments[0].pixelFormat = .bgra8Unorm
-            finish = try device.makeRenderPipelineState(descriptor: plan)
-            plan.fragmentFunction = library.makeFunction(name: "vivante")
-            plan.colorAttachments[0].pixelFormat = .rgba16Float
-            plan.colorAttachments[1].pixelFormat = .rgba16Float
-            pipeline = try device.makeRenderPipelineState(descriptor: plan)
-            haze = Haze.pixels().withUnsafeBytes { texture([UInt8]($0), Haze.side, .r16Unorm, 2, mipmaps: false) }
-        } catch {
-            NSLog("Lucarne, écran d'ambiance : \(error)")
-        }
+        pipeline = engine?.scene
+        finish = engine?.finish
+        if engine != nil { haze = Haze.pixels().withUnsafeBytes { texture([UInt8]($0), Haze.side, .r16Unorm, 2, mipmaps: false) } }
     }
 
     required init?(coder: NSCoder) { nil }
@@ -482,267 +499,267 @@ final class BackdropView: NSView {
                                   provider: source, decode: nil, shouldInterpolate: false, intent: .defaultIntent) else { return nil }
         return (image, order.gpuEndTime - order.gpuStartTime)
     }
-
-    /// Compilé au premier affichage : les outils Apple sans Xcode n'ont pas de compilateur Metal.
-    private static let shader = """
-    #include <metal_stdlib>
-    using namespace metal;
-
-    struct Vie { float4 a; float4 b; float4 c; };   // l'ordre de `Living`
-    struct Valeurs { float4 size; float4 style; float4 clock; float4 extra; float4 motion; Vie avant; Vie apres; };
-    struct Point { float4 position [[position]]; };
-
-    vertex Point plein(uint i [[vertex_id]]) {
-        float2 p = float2((i << 1) & 2, i & 2);
-        return { float4(p * 2.0 - 1.0, 0.0, 1.0) };
-    }
-
-    // Au-delà de ses bords, la pochette se prolonge en miroir.
-    constexpr sampler miroir(filter::linear, mip_filter::linear, address::mirrored_repeat);
-    constexpr sampler bis(filter::linear, address::repeat);
-    constexpr sampler tendu(filter::linear, address::clamp_to_edge);
-    constexpr sampler net(filter::linear, address::clamp_to_zero);
-
-    // Un courant lent, comme sous l'eau.
-    float2 courant(float2 p, float t) {
-        return 0.5 * float2(sin(p.y * 4.1 + t * 0.53) + sin(p.y * 7.3 - t * 0.37 + p.x * 3.0),
-                            sin(p.x * 3.7 - t * 0.45) + sin(p.x * 6.1 + t * 0.31 + p.y * 2.3));
-    }
-
-    // La pochette peut faire 1024 ou 2048 points : les étages de flou se comptent à partir de 1024.
-    float cran(texture2d<float> image) { return log2(float(image.get_height()) / 1024.0); }
-    // L'étage qui convient à une image dessinée sur `haut` points.
-    float etage(texture2d<float> image, float haut) { return max(0.0, log2(float(image.get_height()) / max(1.0, haut))); }
-
-    // Un flou d'autant plus large que `r` est grand, en part de la pochette.
-    float3 flou(texture2d<float> image, float2 uv, float r, float grain, float base) {
-        if (r < 0.0012) return image.sample(miroir, uv, level(base)).rgb;
-        float etage = max(base, log2(r * 1024.0 * 0.42) + cran(image));
-        float3 somme = image.sample(miroir, uv, level(etage)).rgb;
-        for (int i = 1; i <= 20; i++) {
-            float angle = float(i) * 2.399963 + grain, loin = r * sqrt(float(i) / 20.0);
-            somme += image.sample(miroir, uv + loin * float2(cos(angle), sin(angle)), level(etage)).rgb;
-        }
-        return somme / 21.0;
-    }
-
-    float hasard(float2 p) {
-        p = fract(p * float2(123.34, 456.21));
-        p += dot(p, p + 45.32);
-        return fract(p.x * p.y);
-    }
-
-    float bruit(float2 p) {
-        float2 i = floor(p), f = fract(p);
-        f = f * f * (3.0 - 2.0 * f);
-        return mix(mix(hasard(i), hasard(i + float2(1, 0)), f.x), mix(hasard(i + float2(0, 1)), hasard(i + float2(1, 1)), f.x), f.y);
-    }
-
-    // Une volute : une brume qui se tord sur elle-même en montant.
-    float volute(texture2d<float> voile, float2 p, float t) {
-        float2 q = p * float2(1.5, 2.3) + float2(-t * 0.10, t * 0.16);
-        float2 tord = float2(voile.sample(bis, (q + float2(t * 0.09, 0.0)) / 16.0).r, voile.sample(bis, (q + float2(5.2, -t * 0.07)) / 16.0).r);
-        float masse = smoothstep(0.34, 0.74, voile.sample(bis, (q * 0.9 + 1.9 * tord) / 16.0).r);
-        // Des filets clairs dans la masse, là où la brume se replie.
-        float pli = 1.0 - abs(2.0 * voile.sample(bis, (q * 1.5 + 3.4 * tord.yx + 4.1) / 16.0).r - 1.0);
-        return masse * (0.30 + 0.95 * smoothstep(0.62, 1.0, pli));
-    }
-
-    // Le décor : ce qui est doux dérive, l'eau ondule, les flammes montent, la route défile.
-    float3 decor(texture2d<float> image, texture2d<float> zones, float2 uv, float r, constant Vie &vie, float t, float grain, float base, thread float2 &decale) {
-        float4 z = zones.sample(miroir, uv, level(0));
-        float2 d = z.g * vie.a.z * float2(0.0075 * sin(uv.y * 95.0 + t * 1.9 + 3.0 * sin(uv.x * 8.0 + t * 0.6)),
-                                          0.004 * sin(uv.y * 58.0 - t * 1.5 + uv.x * 19.0));
-        d += z.g * vie.a.w * float2(0.004 * sin(uv.x * 16.0 + t * 1.1 + uv.y * 9.0), 0.002 * sin(uv.x * 12.0 + t * 0.8));
-        float feu = z.a * min(1.0, vie.b.y);
-        d += feu * 0.006 * float2(sin(uv.y * 42.0 + t * 7.0), 0.6 * sin(uv.x * 37.0 + t * 9.0));
-        decale = d;
-        if (r >= 0.0012) return flou(image, uv + d, r, grain, base);
-
-        // Deux copies décalées dans le temps se relaient : le courant avance sans jamais s'étirer.
-        // Le signe est celui du mouvement : vers la droite, un peu vers le haut.
-        float2 v = z.r * vie.a.y * (float2(0.07, -0.015) + 0.035 * courant(uv * 1.6 + 2.0, t * 0.4)) - feu * float2(0.0, 0.09);
-        // Vers les côtés flous, le courant s'éteint : sans cela, une cassure se voyait au bord de la pochette.
-        float franc = 1.0 - smoothstep(0.0, 0.0012, r);
-        v *= franc;
-        float allure = 0.17;
-        float un = fract(t * allure), deux = fract(t * allure + 0.5);
-        float3 c = mix(image.sample(miroir, uv + d - v * (un - 0.5), level(base)).rgb,
-                       image.sample(miroir, uv + d - v * (deux - 0.5), level(base)).rgb, abs(2.0 * un - 1.0));
-        return c;
-    }
-
-    // Des points de lumière dans l'air ; `sens` : vers où ils vont.
-    float grains(float2 p, float t, float2 sens, float taille, float serre) {
-        float somme = 0.0;
-        for (int k = 0; k < 3; k++) {
-            float loin = serre * (1.0 + 0.55 * float(k));
-            float2 q = p * loin - sens * t * loin * (1.0 - 0.2 * float(k)) + float(k) * 17.3;
-            q.x += 0.35 * sin(t * 0.7 + q.y * 0.9 + float(k));
-            float2 i = floor(q), f = fract(q) - 0.5;
-            float h = hasard(i), g = hasard(i + 31.7);
-            float2 place = 0.62 * (float2(h, g) - 0.5);
-            float vif = h > 0.45 ? 0.35 + 0.65 * pow(0.5 + 0.5 * sin(t * (0.6 + 1.7 * g) + h * 40.0), 2.0) : 0.0;
-            somme += vif * smoothstep(taille * loin * (0.6 + 0.8 * g), 0.0, length(f - place));
-        }
-        return somme;
-    }
-
-    struct Vue { float3 couleur; float sujet; float2 lieu; float net; };
-
-    Vue scene(texture2d<float> voile, texture2d<float> image, texture2d<float> masque, texture2d<float> zones,
-              float coupe, float forme, constant Vie &vie, float2 p, constant Valeurs &v, float grain) {
-        float t = v.size.z, bas = v.size.w, bouge = v.motion.x;
-        float3 total = float3(0.0);
-        float sujet = 0.0, nettete = 0.0, base = etage(image, v.motion.w), pas2 = cran(image);
-        float2 lieu = float2(0.0);
-        float2 f = courant(p, t) * bouge;
-        float cote = smoothstep(0.34, 0.85, abs(p.x) - 0.5 * forme + 0.5);
-        float2 pas = bouge * float2(sin(t * 0.31), 0.6 * cos(t * 0.23)) * 0.017;
-        bool vivante = dot(vie.a, float4(1.0)) + dot(vie.b, float4(1.0)) > 0.001;
-
-        if (v.style.x > 0.003) {
-            // La pochette occupe toute la hauteur et respire avec les graves.
-            float zoom = 1.035 + 0.02 * bouge * sin(t * 0.17) + 0.018 * bas;
-            float2 uv = p / float2(forme, 1.0) / zoom + 0.5 + f * 0.05 * cote;
-            // Passé le bord de la pochette, il ne reste vite que ses couleurs : aucun reflet reconnaissable.
-            float r = 0.17 * smoothstep(0.465, 0.66, abs(p.x) - 0.5 * forme + 0.5);
-            // La pochette reste d'un seul morceau. Le relief est une déformation douce et continue :
-            // aucun bord ne se voit deux fois, même quand le découpage est imparfait.
-            float avant = coupe > 0.5 ? masque.sample(miroir, uv, level(0)).g : 0.0;
-            uv += f * 0.0022 + pas * mix(-0.6, 0.8, avant);
-            if (vie.b.y > 0.01) {
-                // Les flammes dansent, la pointe plus que la base.
-                float feu = min(1.0, vie.b.y) * smoothstep(0.03, 0.5, zones.sample(miroir, uv, level(2.5)).a);
-                float cime = 1.0 - smoothstep(0.0, 0.35, zones.sample(miroir, uv - float2(0.0, 0.10), level(3.0)).a);
-                feu *= 0.35 + 0.65 * cime;
-                uv += feu * float2(0.013 * sin(uv.y * 24.0 + t * 6.3) + 0.006 * sin(uv.y * 47.0 + t * 11.0),
-                                   0.012 * (bruit(float2(uv.x * 14.0, t * 4.5)) - 0.5));
-            }
-            sujet = coupe > 0.5 ? masque.sample(net, uv).r : 0.0;
-            float2 decale = float2(0.0);
-            float3 c = vivante ? decor(image, zones, uv, r, vie, t, grain, base, decale) : flou(image, uv, r, grain, base);
-            // Ce que la dernière étape rendra net : la pochette, pas les côtés flous ni ce qui dérive.
-            nettete = v.style.x * (1.0 - smoothstep(0.0, 0.004, r));
-            if (vivante) nettete *= 1.0 - min(1.0, 1.5 * zones.sample(miroir, uv, level(0)).r * vie.a.y);
-            lieu = uv + decale - (p / float2(forme, 1.0) + 0.5);
-
-            if (vivante) {
-                // La fumée s'écarte en douceur du sujet : pas de bord net, donc pas de silhouette découpée.
-                float ouvert = 1.0 - 0.8 * avant;
-                float3 ton = image.sample(miroir, float2(0.5), level(10.0 + pas2)).rgb;
-                // Sur une pochette noire, la fumée prend la couleur de l'ensemble, éclaircie.
-                ton *= 0.34 / max(0.10, max(ton.r, max(ton.g, ton.b)));
-                float3 teinte = image.sample(miroir, uv, level(7.0 + pas2)).rgb * 0.9 + ton * 0.6 + 0.02;
-                teinte *= 1.0 + 0.5 * bas;
-                float dense = volute(voile, p + 0.4 * pas, t) * vie.a.x * mix(0.4, 1.0, smoothstep(-0.45, 0.4, p.y)) * ouvert;
-                c = mix(c, teinte, min(0.6, 0.62 * dense));
-                nettete *= 1.0 - min(0.6, 0.62 * dense);
-
-                // Phares, néons, étoiles : une respiration douce, sans frontière au milieu d'un objet.
-                float4 z = zones.sample(miroir, uv, level(0));
-                float halo = zones.sample(miroir, uv, level(3.5)).b;
-                float vif = bruit(uv * 2.2 + float2(t * 0.55, -t * 0.4));
-                float force = vie.b.x * (0.15 + 0.6 * vif + 0.8 * bas);
-                c *= 1.0 + z.b * vie.b.x * (0.45 * vif - 0.2 + 0.35 * bas);
-                c += image.sample(miroir, uv, level(4.5 + pas2)).rgb * halo * force * 0.8;
-                // Une lumière passe de temps en temps, comme des phares sur un mur.
-                float balai = fract(t / 13.0) * 3.4 - 1.7;
-                float rai = smoothstep(0.5, 0.0, abs(p.x + 0.35 * p.y - balai)) * min(1.0, vie.b.x);
-                c += c * rai * 0.45 + teinte * rai * 0.05;
-                // La lueur des flammes tremble.
-                float lueur = zones.sample(miroir, uv, level(4.0)).a * min(1.0, vie.b.y);
-                c *= 1.0 + lueur * 0.5 * (bruit(float2(t * 6.0, 3.0)) - 0.35);
-                float air = 1.0 - 0.7 * avant;
-                if (vie.c.w > 0.01) c += float3(1.0, 0.95, 0.86) * grains(p, t, float2(0.02, -0.014), 0.0032, 7.0) * vie.c.w * 0.3 * air;
-                if (vie.c.x > 0.01) c += float3(1.0, 0.45, 0.12) * grains(p, t, float2(0.02, -0.11), 0.004, 6.0) * vie.c.x * 0.8;
-                if (vie.c.y > 0.01) c += float3(0.95, 0.97, 1.0) * grains(p, t, float2(0.02, 0.075), 0.0055, 7.0) * vie.c.y * 0.6;
-                if (vie.c.z > 0.01) {
-                    float2 q = float2(p.x + 0.12 * p.y, p.y) * float2(70.0, 3.2);
-                    float colonne = hasard(float2(floor(q.x), 4.0));
-                    float goutte = fract(q.y - t * (3.0 + 2.0 * colonne) + colonne * 9.0);
-                    c += 0.14 * vie.c.z * step(0.55, colonne) * smoothstep(0.75, 1.0, goutte) * smoothstep(0.5, 0.1, abs(fract(q.x) - 0.5));
-                }
-            }
-            total += v.style.x * c;
-        }
-        if (v.style.y > 0.003) {
-            float2 uv = p / float2(forme, 1.0) / 1.035 + 0.5 + f * (0.0022 + 0.05 * cote) - 0.6 * pas;
-            float3 c = flou(image, uv, 0.05 + 0.04 * cote, grain, base) * 0.6;
-            if (vivante) {
-                c = mix(c, image.sample(miroir, uv, level(6.0 + pas2)).rgb * 0.9 + 0.05, min(0.6, 0.55 * volute(voile, p, t) * vie.a.x));
-                c += float3(1.0, 0.95, 0.86) * grains(p, t, float2(0.02, -0.014), 0.0036, 7.0) * vie.c.w * 0.45;
-            }
-            total += v.style.y * c;
-        }
-        if (v.style.z > 0.003) {
-            // Ses couleurs seules, qui se mélangent.
-            float2 q = p * 0.5 + f * 0.17;
-            float tour = t * 0.05 * bouge + length(p) * 0.7;
-            q = float2x2(cos(tour), sin(tour), -sin(tour), cos(tour)) * q;
-            q += courant(q * 1.7 + 3.0, t * 0.8) * 0.12 * bouge;
-            float3 c = flou(image, q + 0.5, 0.2, grain, base);
-            float gris = dot(c, float3(0.2126, 0.7152, 0.0722));
-            c = max(float3(0.0), mix(float3(gris), c, 1.35)) * (0.74 + 0.16 * bas);
-            total += v.style.z * c;
-        }
-        return { total, sujet, lieu, nettete };
-    }
-
-    // La scène, sans l'heure ; le sujet est gardé à part.
-    struct Toiles { float4 scene [[color(0)]]; float4 lieu [[color(1)]]; };
-
-    fragment Toiles vivante(Point point [[stage_in]], constant Valeurs &v [[buffer(0)]],
-                            texture2d<float> avant [[texture(0)]], texture2d<float> apres [[texture(1)]],
-                            texture2d<float> masqueAvant [[texture(2)]], texture2d<float> masqueApres [[texture(3)]],
-                            texture2d<float> voile [[texture(4)]],
-                            texture2d<float> zonesAvant [[texture(5)]], texture2d<float> zonesApres [[texture(6)]]) {
-        float2 pixel = point.position.xy;
-        float2 p = (pixel - 0.5 * v.size.xy) / v.size.y;
-        float grain = fract(52.9829189 * fract(dot(pixel, float2(0.06711056, 0.00583715)))) * 6.2831853;
-        Vue vue = scene(voile, apres, masqueApres, zonesApres, v.extra.w, v.motion.z, v.apres, p, v, grain);
-        if (v.style.w < 0.999) {
-            Vue ancienne = scene(voile, avant, masqueAvant, zonesAvant, v.extra.z, v.motion.y, v.avant, p, v, grain);
-            vue.couleur = mix(ancienne.couleur, vue.couleur, v.style.w);
-            vue.sujet = mix(ancienne.sujet, vue.sujet, v.style.w);
-            vue.net *= v.style.w;
-        }
-        return { float4(vue.couleur, vue.sujet), float4(vue.lieu, vue.net, 1.0) };
-    }
-
-    fragment float4 ambiance(Point point [[stage_in]], constant Valeurs &v [[buffer(0)]],
-                             texture2d<float> toile [[texture(0)]], texture2d<float> heure [[texture(1)]],
-                             texture2d<float> trace [[texture(2)]], texture2d<float> image [[texture(3)]]) {
-        float2 pixel = point.position.xy;
-        float2 p = (pixel - 0.5 * v.size.xy) / v.size.y;
-        float grain = fract(52.9829189 * fract(dot(pixel, float2(0.06711056, 0.00583715)))) * 6.2831853;
-        float4 vue = toile.sample(tendu, pixel / v.size.xy);
-        float3 c = vue.rgb;
-        // La scène est calculée en plus petit : on lui rend les détails fins de la pochette, à la taille de l'écran.
-        float4 repere = trace.sample(tendu, pixel / v.size.xy);
-        if (repere.z > 0.01) {
-            float2 uv = p / float2(v.motion.z, 1.0) + 0.5 + repere.xy;
-            float3 fin = image.sample(miroir, uv, level(etage(image, v.size.y))).rgb;
-            float3 gros = image.sample(miroir, uv, level(etage(image, v.motion.w) + 0.45)).rgb;
-            c = max(float3(0.0), c + (fin - gros) * repere.z);
-        }
-        // Les bords s'assombrissent, le bas un peu plus : le lecteur reste lisible.
-        float2 coin = p / float2(v.size.x / v.size.y, 1.0);
-        c *= 1.0 - 0.42 * smoothstep(0.32, 0.78, length(coin));
-        c *= 1.0 - 0.38 * smoothstep(0.12, 0.5, p.y);
-
-        if (v.extra.x > 0.003) {
-            c *= 1.0 - 0.2 * v.extra.x * smoothstep(-0.12, -0.5, p.y);
-            float2 q = (float2(p.x, p.y + 0.5) - v.clock.xy) / v.clock.zw;
-            float4 chiffres = heure.sample(net, q);
-            // Le sujet passe devant l'heure.
-            float place = v.extra.x * (1.0 - v.extra.y * smoothstep(0.35, 0.65, vue.a));
-            float3 blanc = mix(float3(1.0), c, 0.1);
-            c = mix(c, blanc, chiffres.a * place * 0.94);
-        }
-        // Un grain invisible, contre les bandes dans les dégradés.
-        c += (grain / 6.2831853 - 0.5) / 255.0;
-        return float4(c, 1.0);
-    }
-    """
 }
+
+/// Compilé au premier affichage : les outils Apple sans Xcode n'ont pas de compilateur Metal.
+private let ambientShader = """
+#include <metal_stdlib>
+using namespace metal;
+
+struct Vie { float4 a; float4 b; float4 c; };   // l'ordre de `Living`
+struct Valeurs { float4 size; float4 style; float4 clock; float4 extra; float4 motion; Vie avant; Vie apres; };
+struct Point { float4 position [[position]]; };
+
+vertex Point plein(uint i [[vertex_id]]) {
+    float2 p = float2((i << 1) & 2, i & 2);
+    return { float4(p * 2.0 - 1.0, 0.0, 1.0) };
+}
+
+// Au-delà de ses bords, la pochette se prolonge en miroir.
+constexpr sampler miroir(filter::linear, mip_filter::linear, address::mirrored_repeat);
+constexpr sampler bis(filter::linear, address::repeat);
+constexpr sampler tendu(filter::linear, address::clamp_to_edge);
+constexpr sampler net(filter::linear, address::clamp_to_zero);
+
+// Un courant lent, comme sous l'eau.
+float2 courant(float2 p, float t) {
+    return 0.5 * float2(sin(p.y * 4.1 + t * 0.53) + sin(p.y * 7.3 - t * 0.37 + p.x * 3.0),
+                        sin(p.x * 3.7 - t * 0.45) + sin(p.x * 6.1 + t * 0.31 + p.y * 2.3));
+}
+
+// La pochette peut faire 1024 ou 2048 points : les étages de flou se comptent à partir de 1024.
+float cran(texture2d<float> image) { return log2(float(image.get_height()) / 1024.0); }
+// L'étage qui convient à une image dessinée sur `haut` points.
+float etage(texture2d<float> image, float haut) { return max(0.0, log2(float(image.get_height()) / max(1.0, haut))); }
+
+// Un flou d'autant plus large que `r` est grand, en part de la pochette.
+float3 flou(texture2d<float> image, float2 uv, float r, float grain, float base) {
+    if (r < 0.0012) return image.sample(miroir, uv, level(base)).rgb;
+    float etage = max(base, log2(r * 1024.0 * 0.42) + cran(image));
+    float3 somme = image.sample(miroir, uv, level(etage)).rgb;
+    for (int i = 1; i <= 20; i++) {
+        float angle = float(i) * 2.399963 + grain, loin = r * sqrt(float(i) / 20.0);
+        somme += image.sample(miroir, uv + loin * float2(cos(angle), sin(angle)), level(etage)).rgb;
+    }
+    return somme / 21.0;
+}
+
+float hasard(float2 p) {
+    p = fract(p * float2(123.34, 456.21));
+    p += dot(p, p + 45.32);
+    return fract(p.x * p.y);
+}
+
+float bruit(float2 p) {
+    float2 i = floor(p), f = fract(p);
+    f = f * f * (3.0 - 2.0 * f);
+    return mix(mix(hasard(i), hasard(i + float2(1, 0)), f.x), mix(hasard(i + float2(0, 1)), hasard(i + float2(1, 1)), f.x), f.y);
+}
+
+// Une volute : une brume qui se tord sur elle-même en montant.
+float volute(texture2d<float> voile, float2 p, float t) {
+    float2 q = p * float2(1.5, 2.3) + float2(-t * 0.10, t * 0.16);
+    float2 tord = float2(voile.sample(bis, (q + float2(t * 0.09, 0.0)) / 16.0).r, voile.sample(bis, (q + float2(5.2, -t * 0.07)) / 16.0).r);
+    float masse = smoothstep(0.34, 0.74, voile.sample(bis, (q * 0.9 + 1.9 * tord) / 16.0).r);
+    // Des filets clairs dans la masse, là où la brume se replie.
+    float pli = 1.0 - abs(2.0 * voile.sample(bis, (q * 1.5 + 3.4 * tord.yx + 4.1) / 16.0).r - 1.0);
+    return masse * (0.30 + 0.95 * smoothstep(0.62, 1.0, pli));
+}
+
+// Le décor : ce qui est doux dérive, l'eau ondule, les flammes montent, la route défile.
+float3 decor(texture2d<float> image, texture2d<float> zones, float2 uv, float r, constant Vie &vie, float t, float grain, float base, thread float2 &decale) {
+    float4 z = zones.sample(miroir, uv, level(0));
+    float2 d = z.g * vie.a.z * float2(0.0075 * sin(uv.y * 95.0 + t * 1.9 + 3.0 * sin(uv.x * 8.0 + t * 0.6)),
+                                      0.004 * sin(uv.y * 58.0 - t * 1.5 + uv.x * 19.0));
+    d += z.g * vie.a.w * float2(0.004 * sin(uv.x * 16.0 + t * 1.1 + uv.y * 9.0), 0.002 * sin(uv.x * 12.0 + t * 0.8));
+    float feu = z.a * min(1.0, vie.b.y);
+    d += feu * 0.006 * float2(sin(uv.y * 42.0 + t * 7.0), 0.6 * sin(uv.x * 37.0 + t * 9.0));
+    decale = d;
+    if (r >= 0.0012) return flou(image, uv + d, r, grain, base);
+
+    // Deux copies décalées dans le temps se relaient : le courant avance sans jamais s'étirer.
+    // Le signe est celui du mouvement : vers la droite, un peu vers le haut.
+    float2 v = z.r * vie.a.y * (float2(0.07, -0.015) + 0.035 * courant(uv * 1.6 + 2.0, t * 0.4)) - feu * float2(0.0, 0.09);
+    // Vers les côtés flous, le courant s'éteint : sans cela, une cassure se voyait au bord de la pochette.
+    float franc = 1.0 - smoothstep(0.0, 0.0012, r);
+    v *= franc;
+    float allure = 0.17;
+    float un = fract(t * allure), deux = fract(t * allure + 0.5);
+    float3 c = mix(image.sample(miroir, uv + d - v * (un - 0.5), level(base)).rgb,
+                   image.sample(miroir, uv + d - v * (deux - 0.5), level(base)).rgb, abs(2.0 * un - 1.0));
+    return c;
+}
+
+// Des points de lumière dans l'air ; `sens` : vers où ils vont.
+float grains(float2 p, float t, float2 sens, float taille, float serre) {
+    float somme = 0.0;
+    for (int k = 0; k < 3; k++) {
+        float loin = serre * (1.0 + 0.55 * float(k));
+        float2 q = p * loin - sens * t * loin * (1.0 - 0.2 * float(k)) + float(k) * 17.3;
+        q.x += 0.35 * sin(t * 0.7 + q.y * 0.9 + float(k));
+        float2 i = floor(q), f = fract(q) - 0.5;
+        float h = hasard(i), g = hasard(i + 31.7);
+        float2 place = 0.62 * (float2(h, g) - 0.5);
+        float vif = h > 0.45 ? 0.35 + 0.65 * pow(0.5 + 0.5 * sin(t * (0.6 + 1.7 * g) + h * 40.0), 2.0) : 0.0;
+        somme += vif * smoothstep(taille * loin * (0.6 + 0.8 * g), 0.0, length(f - place));
+    }
+    return somme;
+}
+
+struct Vue { float3 couleur; float sujet; float2 lieu; float net; };
+
+Vue scene(texture2d<float> voile, texture2d<float> image, texture2d<float> masque, texture2d<float> zones,
+          float coupe, float forme, constant Vie &vie, float2 p, constant Valeurs &v, float grain) {
+    float t = v.size.z, bas = v.size.w, bouge = v.motion.x;
+    float3 total = float3(0.0);
+    float sujet = 0.0, nettete = 0.0, base = etage(image, v.motion.w), pas2 = cran(image);
+    float2 lieu = float2(0.0);
+    float2 f = courant(p, t) * bouge;
+    float cote = smoothstep(0.34, 0.85, abs(p.x) - 0.5 * forme + 0.5);
+    float2 pas = bouge * float2(sin(t * 0.31), 0.6 * cos(t * 0.23)) * 0.017;
+    bool vivante = dot(vie.a, float4(1.0)) + dot(vie.b, float4(1.0)) > 0.001;
+
+    if (v.style.x > 0.003) {
+        // La pochette occupe toute la hauteur et respire avec les graves.
+        float zoom = 1.035 + 0.02 * bouge * sin(t * 0.17) + 0.018 * bas;
+        float2 uv = p / float2(forme, 1.0) / zoom + 0.5 + f * 0.05 * cote;
+        // Passé le bord de la pochette, il ne reste vite que ses couleurs : aucun reflet reconnaissable.
+        float r = 0.17 * smoothstep(0.465, 0.66, abs(p.x) - 0.5 * forme + 0.5);
+        // La pochette reste d'un seul morceau. Le relief est une déformation douce et continue :
+        // aucun bord ne se voit deux fois, même quand le découpage est imparfait.
+        float avant = coupe > 0.5 ? masque.sample(miroir, uv, level(0)).g : 0.0;
+        uv += f * 0.0022 + pas * mix(-0.6, 0.8, avant);
+        if (vie.b.y > 0.01) {
+            // Les flammes dansent, la pointe plus que la base.
+            float feu = min(1.0, vie.b.y) * smoothstep(0.03, 0.5, zones.sample(miroir, uv, level(2.5)).a);
+            float cime = 1.0 - smoothstep(0.0, 0.35, zones.sample(miroir, uv - float2(0.0, 0.10), level(3.0)).a);
+            feu *= 0.35 + 0.65 * cime;
+            uv += feu * float2(0.013 * sin(uv.y * 24.0 + t * 6.3) + 0.006 * sin(uv.y * 47.0 + t * 11.0),
+                               0.012 * (bruit(float2(uv.x * 14.0, t * 4.5)) - 0.5));
+        }
+        sujet = coupe > 0.5 ? masque.sample(net, uv).r : 0.0;
+        float2 decale = float2(0.0);
+        float3 c = vivante ? decor(image, zones, uv, r, vie, t, grain, base, decale) : flou(image, uv, r, grain, base);
+        // Ce que la dernière étape rendra net : la pochette, pas les côtés flous ni ce qui dérive.
+        nettete = v.style.x * (1.0 - smoothstep(0.0, 0.004, r));
+        if (vivante) nettete *= 1.0 - min(1.0, 1.5 * zones.sample(miroir, uv, level(0)).r * vie.a.y);
+        lieu = uv + decale - (p / float2(forme, 1.0) + 0.5);
+
+        if (vivante) {
+            // La fumée s'écarte en douceur du sujet : pas de bord net, donc pas de silhouette découpée.
+            float ouvert = 1.0 - 0.8 * avant;
+            float3 ton = image.sample(miroir, float2(0.5), level(10.0 + pas2)).rgb;
+            // Sur une pochette noire, la fumée prend la couleur de l'ensemble, éclaircie.
+            ton *= 0.34 / max(0.10, max(ton.r, max(ton.g, ton.b)));
+            float3 teinte = image.sample(miroir, uv, level(7.0 + pas2)).rgb * 0.9 + ton * 0.6 + 0.02;
+            teinte *= 1.0 + 0.5 * bas;
+            float dense = volute(voile, p + 0.4 * pas, t) * vie.a.x * mix(0.4, 1.0, smoothstep(-0.45, 0.4, p.y)) * ouvert;
+            c = mix(c, teinte, min(0.6, 0.62 * dense));
+            nettete *= 1.0 - min(0.6, 0.62 * dense);
+
+            // Phares, néons, étoiles : une respiration douce, sans frontière au milieu d'un objet.
+            float4 z = zones.sample(miroir, uv, level(0));
+            float halo = zones.sample(miroir, uv, level(3.5)).b;
+            float vif = bruit(uv * 2.2 + float2(t * 0.55, -t * 0.4));
+            float force = vie.b.x * (0.15 + 0.6 * vif + 0.8 * bas);
+            c *= 1.0 + z.b * vie.b.x * (0.45 * vif - 0.2 + 0.35 * bas);
+            c += image.sample(miroir, uv, level(4.5 + pas2)).rgb * halo * force * 0.8;
+            // Une lumière passe de temps en temps, comme des phares sur un mur.
+            float balai = fract(t / 13.0) * 3.4 - 1.7;
+            float rai = smoothstep(0.5, 0.0, abs(p.x + 0.35 * p.y - balai)) * min(1.0, vie.b.x);
+            c += c * rai * 0.45 + teinte * rai * 0.05;
+            // La lueur des flammes tremble.
+            float lueur = zones.sample(miroir, uv, level(4.0)).a * min(1.0, vie.b.y);
+            c *= 1.0 + lueur * 0.5 * (bruit(float2(t * 6.0, 3.0)) - 0.35);
+            float air = 1.0 - 0.7 * avant;
+            if (vie.c.w > 0.01) c += float3(1.0, 0.95, 0.86) * grains(p, t, float2(0.02, -0.014), 0.0032, 7.0) * vie.c.w * 0.3 * air;
+            if (vie.c.x > 0.01) c += float3(1.0, 0.45, 0.12) * grains(p, t, float2(0.02, -0.11), 0.004, 6.0) * vie.c.x * 0.8;
+            if (vie.c.y > 0.01) c += float3(0.95, 0.97, 1.0) * grains(p, t, float2(0.02, 0.075), 0.0055, 7.0) * vie.c.y * 0.6;
+            if (vie.c.z > 0.01) {
+                float2 q = float2(p.x + 0.12 * p.y, p.y) * float2(70.0, 3.2);
+                float colonne = hasard(float2(floor(q.x), 4.0));
+                float goutte = fract(q.y - t * (3.0 + 2.0 * colonne) + colonne * 9.0);
+                c += 0.14 * vie.c.z * step(0.55, colonne) * smoothstep(0.75, 1.0, goutte) * smoothstep(0.5, 0.1, abs(fract(q.x) - 0.5));
+            }
+        }
+        total += v.style.x * c;
+    }
+    if (v.style.y > 0.003) {
+        float2 uv = p / float2(forme, 1.0) / 1.035 + 0.5 + f * (0.0022 + 0.05 * cote) - 0.6 * pas;
+        float3 c = flou(image, uv, 0.05 + 0.04 * cote, grain, base) * 0.6;
+        if (vivante) {
+            c = mix(c, image.sample(miroir, uv, level(6.0 + pas2)).rgb * 0.9 + 0.05, min(0.6, 0.55 * volute(voile, p, t) * vie.a.x));
+            c += float3(1.0, 0.95, 0.86) * grains(p, t, float2(0.02, -0.014), 0.0036, 7.0) * vie.c.w * 0.45;
+        }
+        total += v.style.y * c;
+    }
+    if (v.style.z > 0.003) {
+        // Ses couleurs seules, qui se mélangent.
+        float2 q = p * 0.5 + f * 0.17;
+        float tour = t * 0.05 * bouge + length(p) * 0.7;
+        q = float2x2(cos(tour), sin(tour), -sin(tour), cos(tour)) * q;
+        q += courant(q * 1.7 + 3.0, t * 0.8) * 0.12 * bouge;
+        float3 c = flou(image, q + 0.5, 0.2, grain, base);
+        float gris = dot(c, float3(0.2126, 0.7152, 0.0722));
+        c = max(float3(0.0), mix(float3(gris), c, 1.35)) * (0.74 + 0.16 * bas);
+        total += v.style.z * c;
+    }
+    return { total, sujet, lieu, nettete };
+}
+
+// La scène, sans l'heure ; le sujet est gardé à part.
+struct Toiles { float4 scene [[color(0)]]; float4 lieu [[color(1)]]; };
+
+fragment Toiles vivante(Point point [[stage_in]], constant Valeurs &v [[buffer(0)]],
+                        texture2d<float> avant [[texture(0)]], texture2d<float> apres [[texture(1)]],
+                        texture2d<float> masqueAvant [[texture(2)]], texture2d<float> masqueApres [[texture(3)]],
+                        texture2d<float> voile [[texture(4)]],
+                        texture2d<float> zonesAvant [[texture(5)]], texture2d<float> zonesApres [[texture(6)]]) {
+    float2 pixel = point.position.xy;
+    float2 p = (pixel - 0.5 * v.size.xy) / v.size.y;
+    float grain = fract(52.9829189 * fract(dot(pixel, float2(0.06711056, 0.00583715)))) * 6.2831853;
+    Vue vue = scene(voile, apres, masqueApres, zonesApres, v.extra.w, v.motion.z, v.apres, p, v, grain);
+    if (v.style.w < 0.999) {
+        Vue ancienne = scene(voile, avant, masqueAvant, zonesAvant, v.extra.z, v.motion.y, v.avant, p, v, grain);
+        vue.couleur = mix(ancienne.couleur, vue.couleur, v.style.w);
+        vue.sujet = mix(ancienne.sujet, vue.sujet, v.style.w);
+        vue.net *= v.style.w;
+    }
+    return { float4(vue.couleur, vue.sujet), float4(vue.lieu, vue.net, 1.0) };
+}
+
+fragment float4 ambiance(Point point [[stage_in]], constant Valeurs &v [[buffer(0)]],
+                         texture2d<float> toile [[texture(0)]], texture2d<float> heure [[texture(1)]],
+                         texture2d<float> trace [[texture(2)]], texture2d<float> image [[texture(3)]]) {
+    float2 pixel = point.position.xy;
+    float2 p = (pixel - 0.5 * v.size.xy) / v.size.y;
+    float grain = fract(52.9829189 * fract(dot(pixel, float2(0.06711056, 0.00583715)))) * 6.2831853;
+    float4 vue = toile.sample(tendu, pixel / v.size.xy);
+    float3 c = vue.rgb;
+    // La scène est calculée en plus petit : on lui rend les détails fins de la pochette, à la taille de l'écran.
+    float4 repere = trace.sample(tendu, pixel / v.size.xy);
+    if (repere.z > 0.01) {
+        float2 uv = p / float2(v.motion.z, 1.0) + 0.5 + repere.xy;
+        float3 fin = image.sample(miroir, uv, level(etage(image, v.size.y))).rgb;
+        float3 gros = image.sample(miroir, uv, level(etage(image, v.motion.w) + 0.45)).rgb;
+        c = max(float3(0.0), c + (fin - gros) * repere.z);
+    }
+    // Les bords s'assombrissent, le bas un peu plus : le lecteur reste lisible.
+    float2 coin = p / float2(v.size.x / v.size.y, 1.0);
+    c *= 1.0 - 0.42 * smoothstep(0.32, 0.78, length(coin));
+    c *= 1.0 - 0.38 * smoothstep(0.12, 0.5, p.y);
+
+    if (v.extra.x > 0.003) {
+        c *= 1.0 - 0.2 * v.extra.x * smoothstep(-0.12, -0.5, p.y);
+        float2 q = (float2(p.x, p.y + 0.5) - v.clock.xy) / v.clock.zw;
+        float4 chiffres = heure.sample(net, q);
+        // Le sujet passe devant l'heure.
+        float place = v.extra.x * (1.0 - v.extra.y * smoothstep(0.35, 0.65, vue.a));
+        float3 blanc = mix(float3(1.0), c, 0.1);
+        c = mix(c, blanc, chiffres.a * place * 0.94);
+    }
+    // Un grain invisible, contre les bandes dans les dégradés.
+    c += (grain / 6.2831853 - 0.5) / 255.0;
+    return float4(c, 1.0);
+}
+"""
