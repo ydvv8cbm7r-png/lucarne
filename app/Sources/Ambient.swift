@@ -33,9 +33,10 @@ final class AmbientController: NSObject {
     private(set) var backdrop: BackdropView?
     private lazy var clock = FrameClock { [weak self] elapsed in self?.tick(elapsed) }
     private var fading: Task<Void, Never>?
-    private var preparing: Task<Void, Never>?
     private var watching: Task<Void, Never>?
     private var picture: Int?
+    private var ready: (mark: Int, art: AmbientArt, awake: Bool)?
+    private var cooking: Task<Void, Never>?
     private var filmKey: String?
     private var vigil: NSObjectProtocol?
     private var alone = false          // ouvert de lui-même : le moindre geste le referme
@@ -48,7 +49,54 @@ final class AmbientController: NSObject {
         self.model = model
         super.init()
         watchIdle()
+        model.coverReady = { [weak self] in self?.prepare() }
+        warmUp()
     }
+
+    // MARK: Prête d'avance
+
+    /// L'écran d'ambiance a déjà servi : il vaut la peine de le préparer.
+    private var useful: Bool { UserDefaults.standard.bool(forKey: "ambientUsed") || model.ambientIdle > 0 }
+
+    /// Au calme, après le lancement : les programmes de la carte graphique, puis l'écran lui-même.
+    private func warmUp() {
+        guard useful else { return }
+        Task { [weak self] in
+            try? await Task.sleep(nanoseconds: 4_000_000_000)
+            await Task.detached(priority: .utility) { _ = Engine.shared }.value
+            guard let self = self, self.panel == nil else { return }
+            self.panel = self.make()
+        }
+    }
+
+    /// Dès qu'une pochette arrive, elle est mise au format de la carte graphique, puis analysée.
+    private func prepare() {
+        guard let source = model.coverLarge, useful || isOpen else { return }
+        let mark = model.coverMark, slow = !isOpen
+        cooking?.cancel()
+        cooking = Task { [weak self] in
+            // On laisse passer l'animation du changement de morceau.
+            if slow { try? await Task.sleep(nanoseconds: 900_000_000) }
+            guard !Task.isCancelled else { return }
+            let first = await Task.detached(priority: .userInitiated) { AmbientArt(source, asleep: true) }.value
+            guard !Task.isCancelled, let first = first else { return }
+            self?.keep(first, mark, awake: false)
+            // Batterie basse : l'analyse attendra l'ouverture.
+            guard let plan = self?.model.plan, plan < .minimal || self?.isOpen == true else { return }
+            let full = await Task.detached(priority: slow ? .utility : .userInitiated) { AmbientArt(source) }.value
+            guard !Task.isCancelled, let full = full else { return }
+            self?.keep(full, mark, awake: true)
+        }
+    }
+
+    private func keep(_ art: AmbientArt, _ mark: Int, awake: Bool) {
+        ready = (mark, art, awake)
+        guard isOpen, picture == mark, backdrop?.film?.started != true else { return }
+        backdrop?.show(art)
+    }
+
+    /// La pochette du moment est prête à s'afficher sans attendre.
+    var prepared: Bool { ready?.mark == model.coverMark }
 
     var isOpen: Bool { state.shown }
     var frames: Int { backdrop?.frames ?? 0 }
@@ -57,6 +105,7 @@ final class AmbientController: NSObject {
 
     func open(byItself: Bool = false) {
         guard !isOpen, let screen = NotchController.screen() else { return }
+        UserDefaults.standard.set(true, forKey: "ambientUsed")
         alone = byItself
         openedAt = ProcessInfo.processInfo.systemUptime
         start = NSEvent.mouseLocation
@@ -75,6 +124,7 @@ final class AmbientController: NSObject {
         backdrop?.settle()
         state.shown = true
         state.controls = false
+        if ready?.mark != model.coverMark || ready?.awake != true { prepare() }
         model.ambient = true
         if !byItself || model.ambientAwake { hold() }
         shown.alphaValue = 0
@@ -101,7 +151,6 @@ final class AmbientController: NSObject {
         state.shown = false
         state.controls = false
         fading?.cancel()
-        preparing?.cancel()
         model.ambient = false
         letSleep()
         NotificationCenter.default.removeObserver(self)
@@ -190,21 +239,12 @@ final class AmbientController: NSObject {
         let identity = cover == nil ? -1 : model.coverMark
         guard identity != picture else { return }
         picture = identity
-        preparing?.cancel()
-        let tint = model.tint
-        let source = cover?.cgImage(forProposedRect: nil, context: nil, hints: nil)
-        if once, let plain = AmbientArt.plain(tint) { backdrop?.show(plain, at: true) }
-        preparing = Task { [weak self] in
-            if let source = source {
-                let first = await Task.detached(priority: .userInitiated) { AmbientArt(source, asleep: true) }.value
-                guard let self = self, !Task.isCancelled else { return }
-                if let first = first, self.backdrop?.film?.started != true { self.backdrop?.show(first) }
-            }
-            let art = await Task.detached(priority: .userInitiated) { source.flatMap { AmbientArt($0) } ?? AmbientArt.plain(tint) }.value
-            guard let self = self, !Task.isCancelled, let art = art else { return }
-            // La vidéo de l'album est déjà à l'écran : la pochette ne la remplace pas.
-            if self.backdrop?.film?.started != true { self.backdrop?.show(art) }
+        if let ready = ready, ready.mark == identity, backdrop?.film?.started != true {
+            backdrop?.show(ready.art, at: once)
+            return
         }
+        // Pas encore prête : sa couleur en attendant, et la préparation continue.
+        if (once || cover == nil), let plain = AmbientArt.plain(model.tint) { backdrop?.show(plain, at: once) }
     }
 
     // MARK: Clavier et souris

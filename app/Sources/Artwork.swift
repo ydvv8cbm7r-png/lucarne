@@ -3,11 +3,13 @@ import AppKit
 /// Va chercher la pochette du morceau : d'abord dans Musique, sinon chez Apple.
 @MainActor
 final class ArtworkLoader {
-    struct Found {
+    struct Found: @unchecked Sendable {
         /// Pour l'encoche et les réglages : une copie de taille raisonnable.
         let image: NSImage
         /// Telle qu'elle a été reçue, pour l'écran d'ambiance.
-        let large: NSImage
+        let large: CGImage
+        /// Les disques, déjà dessinés.
+        let discs: [DiscArt.Kind: CGImage]
         let tint: RGB
         /// Le plus petit côté, en points d'image.
         let side: Int
@@ -15,12 +17,24 @@ final class ArtworkLoader {
 
         init?(_ image: NSImage) {
             guard let picture = image.cgImage(forProposedRect: nil, context: nil, hints: nil) else { return nil }
-            large = image
+            large = picture
             side = min(picture.width, picture.height)
             self.image = side > 800 ? Self.reduced(picture, to: 640) ?? image : image
             glance = Palette.pixels(of: picture)
             tint = Palette.accent(pixels: glance)
+            let small = self.image.cgImage(forProposedRect: nil, context: nil, hints: nil) ?? picture, color = tint
+            discs = Dictionary(uniqueKeysWithValues: DiscArt.Kind.allCases.compactMap { kind in
+                DiscArt.draw(kind, cover: small, tint: color).map { (kind, $0) }
+            })
         }
+
+        /// Décoder et réduire une grande image prend du temps : jamais sur le fil des animations.
+        static func made(from image: NSImage) async -> Found? {
+            let box = Box(image: image)
+            return await Task.detached(priority: .userInitiated) { Found(box.image) }.value
+        }
+
+        private struct Box: @unchecked Sendable { let image: NSImage }
 
         private static func reduced(_ picture: CGImage, to side: Int) -> NSImage? {
             let scale = CGFloat(side) / CGFloat(min(picture.width, picture.height))
@@ -54,37 +68,45 @@ final class ArtworkLoader {
     }
 
     func load(_ track: NowPlaying, online: Bool) async -> Found? {
-        let key = Self.key(track)
-        if let found = memory[key] { return found }
+        if let found = known(track) { return found }
         var image: NSImage?
-        if track.source == "Musique" && Self.musicIsRunning {
+        if online { image = await Self.kept(track) }     // déjà trouvée un autre jour : tout de suite
+        if image == nil && track.source == "Musique" && Self.musicIsRunning {
             image = await fromMusic(title: track.title)
-            if image == nil && !refused {
+            if image == nil && online && !Task.isCancelled { image = await Self.fromStore(track) }
+            if image == nil && !refused && !Task.isCancelled {
                 // Au changement de morceau, Musique n'a pas toujours la pochette tout de suite.
-                try? await Task.sleep(nanoseconds: 900_000_000)
+                try? await Task.sleep(nanoseconds: 700_000_000)
                 if !Task.isCancelled { image = await fromMusic(title: track.title) }
             }
         }
-        if track.source == "Spotify" && online { image = await fromSpotify(title: track.title) }
-        if image == nil && online && !Task.isCancelled {
+        if image == nil && track.source == "Spotify" && online { image = await fromSpotify(title: track.title) }
+        if image == nil && track.source != "Musique" && online && !Task.isCancelled {
             image = await Self.fromStore(track)
         }
-        guard let image = image, let found = Found(image) else { return nil }
+        guard let image = image, let found = await Found.made(from: image) else { return nil }
         remember(found, for: track)
         return found
     }
 
     /// La même pochette en plus grand, si celle du lecteur est petite.
     func enlarge(_ found: Found, for track: NowPlaying) async -> Found? {
-        guard found.side < Self.sharp, let image = await Self.fromStore(track), let bigger = Found(image),
+        guard found.side < Self.sharp, let image = await Self.fromStore(track), let bigger = await Found.made(from: image),
               bigger.side > found.side, bigger.resembles(found) else { return nil }
         remember(bigger, for: track)
         return bigger
     }
 
+    /// Déjà en mémoire : ce morceau, ou un autre du même album.
+    func known(_ track: NowPlaying) -> Found? { memory[Self.key(track)] ?? Self.album(track).flatMap { memory[$0] } }
+
+    private static func album(_ track: NowPlaying) -> String? {
+        track.album.isEmpty || track.mainArtist.isEmpty ? nil : "\(track.source)|\(track.mainArtist)|\(track.album)"
+    }
+
     /// Garde les douze dernières pochettes, pour ne pas les redemander.
     func remember(_ found: Found, for track: NowPlaying) {
-        let key = Self.key(track)
+        let key = Self.album(track) ?? Self.key(track)
         if memory[key] == nil { order.append(key) }
         memory[key] = found
         if order.count > 12 { memory[order.removeFirst()] = nil }
@@ -138,6 +160,12 @@ final class ArtworkLoader {
               answer.numberOfItems == 2, answer.atIndex(1)?.stringValue == title,
               let data = answer.atIndex(2)?.data, !data.isEmpty else { return nil }
         return NSImage(data: data)
+    }
+
+    /// La pochette rangée sur le Mac, sans rien demander à personne.
+    private static func kept(_ track: NowPlaying) async -> NSImage? {
+        guard let file = CoverShelf.file(for: track) else { return nil }
+        return await Task.detached(priority: .userInitiated) { (try? Data(contentsOf: file)).flatMap { NSImage(data: $0) } }.value
     }
 
     /// Envoie le titre, l'artiste et l'album à la recherche d'Apple, et rapporte la pochette.

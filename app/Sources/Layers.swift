@@ -226,6 +226,7 @@ final class DiscView: LayerView {
     private var platter = Platter()
     private var moving = false
     private var rate: Int?
+    private var shown: CGImage?
 
     override init(frame: NSRect) {
         super.init(frame: frame)
@@ -235,8 +236,19 @@ final class DiscView: LayerView {
     required init?(coder: NSCoder) { nil }
 
     func set(image: CGImage?, platter: Platter, moving: Bool, rate: Int?) {
-        Self.still { disc.contents = image }
-        guard platter != self.platter || moving != self.moving || rate != self.rate || (moving && disc.animationKeys() == nil) else { return }
+        if image !== shown {
+            // La nouvelle pochette se fond dans l'ancienne, sans arrêter le disque.
+            if let old = shown, let new = image, window != nil {
+                let fade = CABasicAnimation(keyPath: "contents")
+                fade.fromValue = old
+                fade.toValue = new
+                fade.duration = 0.35
+                disc.add(fade, forKey: "pochette")
+            }
+            shown = image
+            Self.still { disc.contents = image }
+        }
+        guard platter != self.platter || moving != self.moving || rate != self.rate || (moving && disc.animation(forKey: "tours") == nil && disc.animation(forKey: "élan") == nil) else { return }
         (self.platter, self.moving, self.rate) = (platter, moving, rate)
         turn()
     }
@@ -256,7 +268,8 @@ final class DiscView: LayerView {
     }
 
     private func turn() {
-        disc.removeAllAnimations()
+        disc.removeAnimation(forKey: "élan")
+        disc.removeAnimation(forKey: "tours")
         let now = Date().timeIntervalSinceReferenceDate
         func radians(_ time: Double) -> Double { platter.angle(at: time) * .pi / 180 }
         Self.still { disc.setAffineTransform(CGAffineTransform(rotationAngle: CGFloat(radians(now + (platter.spinning ? 0 : 3))))) }
@@ -287,21 +300,77 @@ final class DiscView: LayerView {
     }
 }
 
-/// Le dessin du disque, fait une fois par pochette.
-@MainActor
-final class DiscPress {
-    static let shared = DiscPress()
-    private var made: [String: CGImage] = [:]
-    private var order: [String] = []
+/// Le dessin du disque : assez simple pour être fait loin du fil des animations.
+enum DiscArt {
+    enum Kind: CaseIterable, Hashable {
+        case vinyl, vinylSmall, picture, pictureSmall
+        init(size: CGFloat, picture: Bool) { self = picture ? (size < 40 ? .pictureSmall : .picture) : (size < 40 ? .vinylSmall : .vinyl) }
+        var whole: Bool { self == .picture || self == .pictureSmall }
+        /// Taille du dessin, et points d'image par point.
+        var size: CGFloat { self == .vinylSmall || self == .pictureSmall ? 22 : 110 }
+        static let scale: CGFloat = 3
+    }
 
-    func image(_ key: String, _ draw: () -> some View) -> CGImage? {
+    static func draw(_ kind: Kind, cover: CGImage?, tint: RGB) -> CGImage? {
+        let size = kind.size, side = Int(size * Kind.scale)
+        guard let space = CGColorSpace(name: CGColorSpace.sRGB),
+              let pen = CGContext(data: nil, width: side, height: side, bitsPerComponent: 8, bytesPerRow: 0, space: space,
+                                  bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue) else { return nil }
+        pen.scaleBy(x: Kind.scale, y: Kind.scale)
+        pen.interpolationQuality = .high
+        func circle(_ part: CGFloat) -> CGRect { CGRect(x: size * (1 - part) / 2, y: size * (1 - part) / 2, width: size * part, height: size * part) }
+        func gray(_ white: CGFloat, _ alpha: CGFloat = 1) -> CGColor { CGColor(srgbRed: white, green: white, blue: white, alpha: alpha) }
+        func fill(_ part: CGFloat, _ color: CGColor) { pen.setFillColor(color); pen.fillEllipse(in: circle(part)) }
+        func ring(_ part: CGFloat, _ color: CGColor, _ width: CGFloat) {
+            pen.setStrokeColor(color); pen.setLineWidth(width)
+            pen.strokeEllipse(in: circle(part).insetBy(dx: width / 2, dy: width / 2))
+        }
+        func label(_ part: CGFloat) {
+            let box = circle(part)
+            pen.saveGState()
+            pen.addEllipse(in: box); pen.clip()
+            if let cover = cover {
+                let fit = box.width / CGFloat(min(cover.width, cover.height))
+                let wide = CGFloat(cover.width) * fit, tall = CGFloat(cover.height) * fit
+                pen.draw(cover, in: CGRect(x: box.midX - wide / 2, y: box.midY - tall / 2, width: wide, height: tall))
+            } else {
+                let light = tint.lighter(0.25)
+                if let fade = CGGradient(colorsSpace: space, colors: [CGColor(srgbRed: light.r, green: light.g, blue: light.b, alpha: 1),
+                                                                     CGColor(srgbRed: tint.r, green: tint.g, blue: tint.b, alpha: 1)] as CFArray, locations: nil) {
+                    pen.drawLinearGradient(fade, start: CGPoint(x: box.minX, y: box.maxY), end: CGPoint(x: box.maxX, y: box.minY), options: [])
+                }
+            }
+            pen.restoreGState()
+        }
+        if kind.whole {
+            label(1)
+            ring(1, gray(0, 0.75), max(1, size * 0.045))
+            for part in [0.84, 0.7, 0.56] { ring(part, gray(0, 0.24), 0.5) }
+            fill(0.2, gray(0, 0.5))
+        } else {
+            fill(1, gray(0.06))
+            for part in [0.92, 0.83, 0.74, 0.66] { ring(part, gray(1, 0.12), 0.5) }
+            label(0.58)
+            ring(1, gray(1, 0.22), 0.5)
+        }
+        let hole = max(2, size * 0.075) / size
+        fill(hole, gray(0))
+        ring(hole, gray(1, 0.65), 0.5)
+        return pen.makeImage()
+    }
+}
+
+/// Les disques sans pochette, dessinés une fois par couleur.
+@MainActor
+enum DiscPress {
+    private static var made: [String: CGImage] = [:]
+
+    static func plain(_ kind: DiscArt.Kind, tint: RGB) -> CGImage? {
+        let key = "\(kind) \(tint)"
         if let found = made[key] { return found }
-        let press = ImageRenderer(content: draw())
-        press.scale = 3
-        guard let image = press.cgImage else { return nil }
+        if made.count > 16 { made = [:] }
+        let image = DiscArt.draw(kind, cover: nil, tint: tint)
         made[key] = image
-        order.append(key)
-        if order.count > 12 { made[order.removeFirst()] = nil }
         return image
     }
 }

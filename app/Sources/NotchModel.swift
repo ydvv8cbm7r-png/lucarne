@@ -251,8 +251,11 @@ final class NotchModel: ObservableObject {
     private let artwork = ArtworkLoader()
     private var coverKey: String?
     /// La pochette en grand, pour l'écran d'ambiance ; le numéro change avec elle.
-    private(set) var coverLarge: NSImage?
+    private(set) var coverLarge: CGImage?
     private(set) var coverMark = 0
+    private(set) var discs: [DiscArt.Kind: CGImage] = [:]
+    /// Une grande pochette est arrivée : l'écran d'ambiance la prépare d'avance.
+    var coverReady: () -> Void = {}
     private var coverTask: Task<Void, Never>?
     private var coastTimer: Task<Void, Never>?
     private var refreshed = Date.distantPast
@@ -748,6 +751,8 @@ final class NotchModel: ObservableObject {
         guard key != coverKey else { return }
         coverKey = key
         coverTask?.cancel()
+        // Le même album : la pochette est là avant même l'animation.
+        if let same = artwork.known(track) { setCover(same) }
         coverTask = Task { [weak self] in
             guard let self = self else { return }
             var found = await self.artwork.load(track, online: self.onlineCover)
@@ -766,13 +771,19 @@ final class NotchModel: ObservableObject {
             guard self.onlineCover, small.side < ArtworkLoader.sharp,
                   let bigger = await self.artwork.enlarge(small, for: track),
                   !Task.isCancelled, self.coverKey == key else { return }
-            self.setCover(bigger)
+            // La même en plus grand : l'écran d'ambiance en profite, l'encoche ne bouge pas.
+            self.setCover(bigger, quietly: small.side >= 300)
         }
     }
 
-    private func setCover(_ found: ArtworkLoader.Found?) {
-        if found?.large !== coverLarge { coverMark += 1 }
-        coverLarge = found?.large
+    private func setCover(_ found: ArtworkLoader.Found?, quietly: Bool = false) {
+        if found?.large !== coverLarge {
+            coverMark += 1
+            coverLarge = found?.large
+            defer { coverReady() }
+        }
+        guard !quietly, found?.image !== cover || found == nil else { return }
+        discs = found?.discs ?? [:]     // avant `cover`, qui redessine
         cover = found?.image
         tint = found?.tint ?? Palette.neutral
     }

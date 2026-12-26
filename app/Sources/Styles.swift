@@ -81,47 +81,13 @@ private struct Record: View {
     let visible: Bool
 
     var body: some View {
-        let cover = model.cover == nil ? "\(model.tint)" : "n° \(model.coverMark)"
-        DiscLayer(image: DiscPress.shared.image("\(cover) \(size) \(picture)") {
-            RecordFace(image: model.cover, tint: model.tint, size: size, picture: picture)
-        }, platter: model.platter, moving: visible && model.discTurning, rate: model.plan.barRate)
+        let kind = DiscArt.Kind(size: size, picture: picture)
+        DiscLayer(image: model.discs[kind] ?? DiscPress.plain(kind, tint: model.tint),
+                  platter: model.platter, moving: visible && model.discTurning, rate: model.plan.barRate)
             .frame(width: size, height: size)
         // Les reflets ne tournent pas avec le disque.
         .overlay(Glint().frame(width: size, height: size))
         .frame(width: size, height: size)
-    }
-}
-
-private struct RecordFace: View {
-    let image: NSImage?
-    let tint: RGB
-    let size: CGFloat
-    let picture: Bool
-
-    var body: some View {
-        ZStack {
-            if picture {
-                Cover(image: image, tint: tint, size: size, round: true, note: false)
-                Circle().strokeBorder(Color.black.opacity(0.75), lineWidth: max(1, size * 0.045))
-                grooves([0.84, 0.7, 0.56], Color.black.opacity(0.24))
-                Circle().fill(Color.black.opacity(0.5)).frame(width: size * 0.2, height: size * 0.2)
-            } else {
-                Circle().fill(Color(white: 0.06))
-                grooves([0.92, 0.83, 0.74, 0.66], Color.white.opacity(0.12))
-                Cover(image: image, tint: tint, size: size * 0.58, round: true, note: false)
-                Circle().strokeBorder(Color.white.opacity(0.22), lineWidth: 0.5)
-            }
-            Circle().fill(Color.black)
-                .overlay(Circle().strokeBorder(Color.white.opacity(0.65), lineWidth: 0.5))
-                .frame(width: max(2, size * 0.075), height: max(2, size * 0.075))
-        }
-        .frame(width: size, height: size)
-    }
-
-    private func grooves(_ parts: [CGFloat], _ color: Color) -> some View {
-        ForEach(parts, id: \.self) { part in
-            Circle().strokeBorder(color, lineWidth: 0.5).frame(width: size * part, height: size * part)
-        }
     }
 }
 
