@@ -108,6 +108,7 @@ struct AmbientArt: @unchecked Sendable {
         var names: [String: Float] = [:]
         for one in labels.results ?? [] where one.confidence > 0.05 { names[one.identifier] = one.confidence }
         life = Life(labels: names, facts: facts)
+        if ProcessInfo.processInfo.environment["LUCARNE_VIE"] != nil { print("SONDE info \(facts) \(names.sorted { $0.value > $1.value }.prefix(12).map { "\($0.key) \(Int($0.value * 100))" })") }
     }
 
     /// La pochette sans son sujet : le trou se remplit avec les couleurs du décor autour.
