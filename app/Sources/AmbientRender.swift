@@ -84,17 +84,15 @@ struct AmbientArt: @unchecked Sendable {
         facts.dark = areas.dark
         facts.warm = areas.warm
         if let mask = mask {
-            var count = 0, persons = 0, left = small, right = 0, top = small, low = 0
+            var count = 0, persons = 0
             for y in 0..<small {
                 for x in 0..<small where mask[y * small + x] > 127 {
                     count += 1
                     if body.at[y * small + x] > 0.5 { persons += 1 }
-                    left = min(left, x); right = max(right, x); top = min(top, y); low = max(low, y)
                 }
             }
             facts.subject = Float(count) / Float(small * small)
             facts.people = Float(persons) / Float(max(1, count))
-            facts.wide = Double(right - left) > 1.25 * Double(low - top)
         }
         // Un découpage douteux ne sert à rien d'autre qu'à faire des trous : on s'en passe.
         if let found = mask, !ClockDepth.trusted(found, side: small, pieces: pieces, people: facts.people) { mask = nil }
@@ -331,7 +329,7 @@ final class BackdropView: NSView {
         init() {}
         init(_ life: Life) {
             a = SIMD4(life.smoke, life.flow, life.ripple, life.sway)
-            b = SIMD4(life.lights, life.fire, life.drive, life.engine)
+            b = SIMD4(life.lights, life.fire, 0, 0)
             c = SIMD4(life.embers, life.snow, life.rain, life.dust)
         }
     }
@@ -586,10 +584,11 @@ final class BackdropView: NSView {
             // La pochette occupe toute la hauteur et respire avec les graves.
             float zoom = 1.035 + 0.02 * bouge * sin(t * 0.17) + 0.018 * bas;
             float2 uv = p / float2(forme, 1.0) / zoom + 0.5 + f * 0.05 * cote;
-            float r = 0.085 * cote * cote;
+            // Passé le bord de la pochette, il ne reste vite que ses couleurs : aucun reflet reconnaissable.
+            float r = 0.17 * smoothstep(0.465, 0.66, abs(p.x) - 0.5 * forme + 0.5);
             // La pochette reste d'un seul morceau. Le relief est une déformation douce et continue :
             // aucun bord ne se voit deux fois, même quand le découpage est imparfait.
-            float avant = coupe > 0.5 ? masque.sample(net, uv).g : 0.0;
+            float avant = coupe > 0.5 ? masque.sample(miroir, uv, level(0)).g : 0.0;
             uv += f * 0.0022 + pas * mix(-0.6, 0.8, avant);
             if (vie.b.y > 0.01) {
                 // Les flammes dansent, la pointe plus que la base.
@@ -627,17 +626,6 @@ final class BackdropView: NSView {
                 // La lueur des flammes tremble.
                 float lueur = zones.sample(miroir, uv, level(4.0)).a * min(1.0, vie.b.y);
                 c *= 1.0 + lueur * 0.5 * (bruit(float2(t * 6.0, 3.0)) - 0.35);
-                // Derrière un véhicule, des traînées de lumière filent au ras de la route.
-                if (vie.b.z > 0.01) {
-                    float file = 0.0;
-                    for (int k = 0; k < 3; k++) {
-                        float ligne = 0.10 + 0.13 * float(k) + 0.02 * sin(float(k) * 5.0 + t * 0.2);
-                        float x = p.x * 0.55 + t * (0.5 + 0.22 * float(k)) + float(k) * 0.37;
-                        file += smoothstep(0.75, 1.0, fract(x)) * (1.0 - smoothstep(0.985, 1.0, fract(x))) * smoothstep(0.012, 0.0, abs(p.y - ligne));
-                    }
-                    c += (teinte + 0.35) * file * vie.b.z * 0.55 * ouvert;
-                }
-
                 float air = 1.0 - 0.7 * avant;
                 if (vie.c.w > 0.01) c += float3(1.0, 0.95, 0.86) * grains(p, t, float2(0.02, -0.014), 0.0032, 7.0) * vie.c.w * 0.3 * air;
                 if (vie.c.x > 0.01) c += float3(1.0, 0.45, 0.12) * grains(p, t, float2(0.02, -0.11), 0.004, 6.0) * vie.c.x * 0.8;

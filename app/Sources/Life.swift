@@ -8,8 +8,6 @@ struct Life: Equatable {
     var sway: Float = 0       // feuillage
     var lights: Float = 0     // phares, néons, étoiles
     var fire: Float = 0
-    var drive: Float = 0      // des traînées de lumière sur la route
-    var engine: Float = 0     // un véhicule est là : davantage de fumée
     var embers: Float = 0     // braises qui montent
     var snow: Float = 0
     var rain: Float = 0
@@ -19,7 +17,6 @@ struct Life: Equatable {
     struct Facts {
         var dark: Float = 0.5        // part de l'image dans l'ombre
         var subject: Float = 0       // part prise par le sujet détaché
-        var wide = false             // sujet couché : un véhicule vu de côté
         var people: Float = 0        // part du sujet qui est une personne
         var warm: Float = 0          // part de l'image couleur de flamme
     }
@@ -29,10 +26,9 @@ struct Life: Equatable {
     /// Le réglage « Mouvement » : plus calme ou plus fort.
     func times(_ force: Float) -> Life {
         var made = self
-        for path in [\Life.smoke, \.flow, \.ripple, \.sway, \.lights, \.fire, \.drive, \.engine, \.embers, \.snow, \.rain, \.dust] {
+        for path in [\Life.smoke, \.flow, \.ripple, \.sway, \.lights, \.fire, \.embers, \.snow, \.rain, \.dust] {
             made[keyPath: path] = min(1.6, made[keyPath: path] * force)
         }
-        made.drive = min(1, made.drive)
         return made
     }
 
@@ -58,9 +54,7 @@ struct Life: Equatable {
         embers = fire
         dust = max(0, 0.55 * facts.dark + 0.15 - max(snow, rain, embers))
         if vehicle > 0 {
-            engine = vehicle
             smoke = max(smoke, 0.9 * vehicle)
-            if facts.people < 0.3, vehicle > 0.35 { drive = vehicle }
         }
     }
 
