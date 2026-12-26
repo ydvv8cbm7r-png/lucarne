@@ -49,7 +49,7 @@ Dans le Terminal :
 
 ## Les pochettes vivantes
 
-Sur l'écran d'ambiance (style « Étirée »), Lucarne regarde ce qu'il y a sur la pochette et l'anime : fumée, nuages, eau, flammes, néons et phares, route qui défile derrière une voiture. Le sujet est détaché du décor, qui est reconstitué derrière lui. Tout est calculé sur ton Mac. Réglage « Pochette vivante » : Aucun, Calme, Vivant ou Intense.
+Sur l'écran d'ambiance (style « Étirée »), Lucarne regarde ce qu'il y a sur la pochette et l'anime : fumée, nuages, eau, flammes, néons et phares, traînées de lumière autour d'une voiture. La pochette reste d'un seul morceau : rien n'est découpé ni dédoublé. Tout est calculé sur ton Mac. Réglage « Pochette vivante » : Aucun, Calme, Vivant ou Intense.
 
 Tu peux aussi donner ta propre vidéo à un album (mp4 ou mov) dans les réglages, onglet Ambiance : elle tourne en boucle à la place de la pochette. Elle est copiée dans `~/Library/Application Support/Lucarne/Vidéos`.
 
