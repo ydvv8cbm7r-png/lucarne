@@ -3,13 +3,13 @@ on: [push]
 permissions: {contents: read}
 jobs:
   sonde:
-    runs-on: macos-26-intel
+    runs-on: macos-15
     timeout-minutes: 15
     steps:
       - uses: actions/checkout@v4
       - shell: bash
         run: |
           bash app/build.sh 2>&1 | grep -E "error|Compil"
-          swiftc film.swift -o film
-          LUCARNE_IMAGES=180 LUCARNE_VIE="$PWD/dessins" app/build/Lucarne.app/Contents/MacOS/Lucarne
-          for n in voiture voilier feu collines; do ./film dessins $n; done; for e in a b c; do for n in voiture voilier feu collines; do echo "IMAGE film-$n-$e"; base64 -i dessins/$n.mp4 | fold -w 200; echo FIN; done; done
+          mkdir -p out; swiftc probe.swift -o probe; ./probe
+          LUCARNE_VIE="$PWD/out" app/build/Lucarne.app/Contents/MacOS/Lucarne
+          for f in out/*-00[02].jpg; do sips -Z 800 "$f" >/dev/null; for e in a b; do echo "IMAGE $(basename $f .jpg)$e"; base64 -i $f | fold -w 200; echo FIN; done; done

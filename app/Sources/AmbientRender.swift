@@ -9,12 +9,9 @@ struct AmbientArt: @unchecked Sendable {
     static let side = 1024
     static let maskSide = 256
     let pixels: [UInt8]      // BGRA, carré
-    let mask: [UInt8]?       // 0 : le fond ; 255 : le sujet
-    var front: [UInt8]?      // ce qui reste net devant : le sujet et les lettres du titre
-    var plate: [UInt8]?      // le décor seul, reconstitué derrière
+    private(set) var mask: [UInt8]?       // 0 : le fond ; 255 : le sujet
     var zones: [UInt8]?      // où ça bouge (`LifeMap.Zones`)
     var life = Life()
-    var alone = false        // le sujet ne touche pas les côtés : pas de reflet de lui à gauche et à droite
 
     init(pixels: [UInt8], mask: [UInt8]?) {
         self.pixels = pixels
@@ -36,14 +33,14 @@ struct AmbientArt: @unchecked Sendable {
         pixels = square.pixels
         guard !asleep else { mask = nil; return }
         let found = Self.subject(of: square.image)
-        mask = found
-        awaken(square.image)
+        mask = found?.mask
+        awaken(square.image, pieces: found?.pieces ?? 0)
     }
 
     // MARK: Lui donner vie
 
     /// Reconnaît ce qu'il y a sur l'image, puis prépare le décor et la carte des mouvements.
-    private mutating func awaken(_ image: CGImage) {
+    private mutating func awaken(_ image: CGImage, pieces: Int) {
         let small = Self.maskSide, step = Self.side / small
         let handler = VNImageRequestHandler(cgImage: image)
         let labels = VNClassifyImageRequest(), texts = VNDetectTextRectanglesRequest(), faces = VNDetectFaceRectanglesRequest()
@@ -99,43 +96,12 @@ struct AmbientArt: @unchecked Sendable {
             facts.people = Float(persons) / Float(max(1, count))
             facts.wide = Double(right - left) > 1.25 * Double(low - top)
         }
-        let letters = LifeMap.letters(red: channels[0], green: channels[1], blue: channels[2], words: words)
-        if mask != nil || letters.mean > 0.001 {
-            let front = letters.at.indices.map { max(mask?[$0] ?? 0, UInt8(letters.at[$0] * 255)) }
-            self.front = front
-            plate = Self.plate(pixels, channels, front)
-            let sides = (0..<small).filter { front[$0 * small + 2] > 127 || front[$0 * small + small - 3] > 127 }.count
-            alone = sides < small / 50
-        }
+        // Un découpage douteux ne sert à rien d'autre qu'à faire des trous : on s'en passe.
+        if let found = mask, !ClockDepth.trusted(found, side: small, pieces: pieces, people: facts.people) { mask = nil }
         var names: [String: Float] = [:]
         for one in labels.results ?? [] where one.confidence > 0.05 { names[one.identifier] = one.confidence }
         life = Life(labels: names, facts: facts)
         if ProcessInfo.processInfo.environment["LUCARNE_VIE"] != nil { print("SONDE info \(facts) \(names.sorted { $0.value > $1.value }.prefix(12).map { "\($0.key) \(Int($0.value * 100))" })") }
-    }
-
-    /// La pochette sans son sujet : le trou se remplit avec les couleurs du décor autour.
-    private static func plate(_ pixels: [UInt8], _ channels: [Field], _ mask: [UInt8]) -> [UInt8] {
-        let small = maskSide, step = side / small
-        // Le trou déborde un peu du sujet, sinon un liseré de sa couleur resterait.
-        let hole = Field(side: small, mask.map { Float($0) / 255 }).blurred(2).map { LifeMap.smooth(0.02, 0.25, $0) }
-        let fill = LifeMap.filled(channels, hole: hole).map { $0 }
-        var made = pixels
-        for y in 0..<side {
-            let v = max(0, min(Float(small - 1), (Float(y) + 0.5) / Float(step) - 0.5)), y0 = Int(v), y1 = min(small - 1, y0 + 1), fy = v - Float(y0)
-            for x in 0..<side {
-                let u = max(0, min(Float(small - 1), (Float(x) + 0.5) / Float(step) - 0.5)), x0 = Int(u), x1 = min(small - 1, x0 + 1), fx = u - Float(x0)
-                let a = y0 * small + x0, b = y0 * small + x1, c = y1 * small + x0, d = y1 * small + x1
-                let wa = (1 - fx) * (1 - fy), wb = fx * (1 - fy), wc = (1 - fx) * fy, wd = fx * fy
-                let gone = hole.at[a] * wa + hole.at[b] * wb + hole.at[c] * wc + hole.at[d] * wd
-                guard gone > 0.003 else { continue }
-                let i = (y * side + x) * 4
-                for k in 0..<3 {
-                    let tone = fill[k].at[a] * wa + fill[k].at[b] * wb + fill[k].at[c] * wc + fill[k].at[d] * wd
-                    made[i + 2 - k] = UInt8(min(255, max(0, Float(pixels[i + 2 - k]) * (1 - gone) + tone * 255 * gone)))
-                }
-            }
-        }
-        return made
     }
 
     private static func sampled(_ buffer: CVPixelBuffer) -> Field? {
@@ -180,7 +146,7 @@ struct AmbientArt: @unchecked Sendable {
     }
 
     /// Le sujet de l'image, découpé par macOS (la même technique que dans Photos).
-    private static func subject(of image: CGImage) -> [UInt8]? {
+    private static func subject(of image: CGImage) -> (mask: [UInt8], pieces: Int)? {
         let request = VNGenerateForegroundInstanceMaskRequest()
         let handler = VNImageRequestHandler(cgImage: image)
         guard (try? handler.perform([request])) != nil, let found = request.results?.first, !found.allInstances.isEmpty,
@@ -199,7 +165,7 @@ struct AmbientArt: @unchecked Sendable {
                 small[y * maskSide + x] = UInt8(min(1, max(0, line[x * width / maskSide])) * 255)
             }
         }
-        return ClockDepth.useful(small) ? small : nil
+        return ClockDepth.useful(small) ? (small, found.allInstances.count) : nil
     }
 }
 
@@ -224,9 +190,8 @@ final class BackdropView: NSView {
     private static let canvasHeight = 1000
     private struct Scene {
         var cover: MTLTexture
-        var mask, plate, zones: MTLTexture?
+        var mask, zones: MTLTexture?
         var life = Life()
-        var alone = false
         var aspect: Float = 1      // une vidéo peut être plus large que haute
     }
     private var old: Scene?
@@ -294,9 +259,8 @@ final class BackdropView: NSView {
         guard let cover = texture(art.pixels, AmbientArt.side, .bgra8Unorm, 4, mipmaps: true) else { return }
         old = once ? nil : new
         new = Scene(cover: cover,
-                    mask: art.front.flatMap { texture(ClockDepth.layers(art.mask, front: $0), AmbientArt.maskSide, .rg8Unorm, 2, mipmaps: false) },
-                    plate: art.plate.flatMap { texture($0, AmbientArt.side, .bgra8Unorm, 4, mipmaps: true) },
-                    zones: art.zones.flatMap { texture($0, AmbientArt.maskSide, .rgba8Unorm, 4, mipmaps: true) }, life: art.life, alone: art.alone)
+                    mask: art.mask.flatMap { texture(ClockDepth.layers($0, side: AmbientArt.maskSide), AmbientArt.maskSide, .rg8Unorm, 2, mipmaps: false) },
+                    zones: art.zones.flatMap { texture($0, AmbientArt.maskSide, .rgba8Unorm, 4, mipmaps: true) }, life: art.life)
         maskPixels = art.mask
         fade = old == nil ? 1 : 0
         judge()
@@ -455,8 +419,7 @@ final class BackdropView: NSView {
         values.size = SIMD4(Float(wide), Float(tall), time, pulse)
         values.style = SIMD4(weights.x, weights.y, weights.z, fade * fade * (3 - 2 * fade))
         values.clock = SIMD4(Float(clockBox.minX), Float(clockBox.minY), Float(clockBox.width), Float(clockBox.height))
-        values.extra = SIMD4(clock == nil ? 0 : weights.x, behind, old?.mask == nil ? 0 : old?.alone == true ? 2 : 1,
-                              new.mask == nil ? 0 : new.alone ? 2 : 1)
+        values.extra = SIMD4(clock == nil ? 0 : weights.x, behind, old?.mask == nil ? 0 : 1, new.mask == nil ? 0 : 1)
         values.motion = SIMD4(moving ? 1 : 0, old?.aspect ?? 1, new.aspect, 0)
         if moving {
             values.before = Living((old?.life ?? Life()).times(force))
@@ -467,7 +430,7 @@ final class BackdropView: NSView {
         // Une place vide ferait échouer le dessin : on y met la pochette, que le calcul ignore.
         let past = old ?? new
         for (index, image) in [past.cover, new.cover, past.mask ?? past.cover, new.mask ?? new.cover, haze,
-                               past.plate ?? past.cover, new.plate ?? new.cover, past.zones ?? past.cover, new.zones ?? new.cover].enumerated() {
+                               past.zones ?? past.cover, new.zones ?? new.cover].enumerated() {
             pen.setFragmentTexture(image, index: index)
         }
         pen.drawPrimitives(type: .triangle, vertexStart: 0, vertexCount: 3)
@@ -571,16 +534,16 @@ final class BackdropView: NSView {
     // Le décor : ce qui est doux dérive, l'eau ondule, les flammes montent, la route défile.
     float3 decor(texture2d<float> image, texture2d<float> zones, float2 uv, float r, constant Vie &vie, float t, float grain) {
         float4 z = zones.sample(miroir, uv, level(0));
-        float2 d = z.g * vie.a.z * float2(0.0125 * sin(uv.y * 95.0 + t * 1.9 + 3.0 * sin(uv.x * 8.0 + t * 0.6)),
-                                          0.0065 * sin(uv.y * 58.0 - t * 1.5 + uv.x * 19.0));
-        d += z.g * vie.a.w * float2(0.010 * sin(uv.x * 16.0 + t * 1.1 + uv.y * 9.0), 0.005 * sin(uv.x * 12.0 + t * 0.8));
+        float2 d = z.g * vie.a.z * float2(0.0075 * sin(uv.y * 95.0 + t * 1.9 + 3.0 * sin(uv.x * 8.0 + t * 0.6)),
+                                          0.004 * sin(uv.y * 58.0 - t * 1.5 + uv.x * 19.0));
+        d += z.g * vie.a.w * float2(0.004 * sin(uv.x * 16.0 + t * 1.1 + uv.y * 9.0), 0.002 * sin(uv.x * 12.0 + t * 0.8));
         float feu = z.a * min(1.0, vie.b.y);
         d += feu * 0.006 * float2(sin(uv.y * 42.0 + t * 7.0), 0.6 * sin(uv.x * 37.0 + t * 9.0));
         if (r >= 0.0012) return flou(image, uv + d, r, grain);
 
         // Deux copies décalées dans le temps se relaient : le courant avance sans jamais s'étirer.
         // Le signe est celui du mouvement : vers la droite, un peu vers le haut.
-        float2 v = z.r * vie.a.y * (1.0 + 0.8 * vie.b.w) * (float2(0.16, -0.035) + 0.10 * courant(uv * 1.6 + 2.0, t * 0.4)) - feu * float2(0.0, 0.09);
+        float2 v = z.r * vie.a.y * (float2(0.07, -0.015) + 0.035 * courant(uv * 1.6 + 2.0, t * 0.4)) - feu * float2(0.0, 0.09);
         // Vers les côtés flous, le courant s'éteint : sans cela, une cassure se voyait au bord de la pochette.
         float franc = 1.0 - smoothstep(0.0, 0.0012, r);
         v *= franc;
@@ -588,21 +551,6 @@ final class BackdropView: NSView {
         float un = fract(t * allure), deux = fract(t * allure + 0.5);
         float3 c = mix(image.sample(miroir, uv + d - v * (un - 0.5), level(0)).rgb,
                        image.sample(miroir, uv + d - v * (deux - 0.5), level(0)).rgb, abs(2.0 * un - 1.0));
-        if (vie.b.z > 0.01) {
-            // Le décor file vers l'arrière, plus vite près du sol, avec un flou de vitesse.
-            float3 file = float3(0.0);
-            float loin = 0.22 * (0.35 + uv.y);
-            for (int k = 0; k < 2; k++) {
-                float phase = fract(t * 0.55 + 0.5 * float(k)), poids = 1.0 - abs(2.0 * phase - 1.0);
-                float3 trace = float3(0.0);
-                for (int i = 0; i < 9; i++) {
-                    float x = (float(i) - 4.0 + grain / 6.2831853 - 0.5) / 9.0;
-                    trace += image.sample(miroir, uv + float2((phase - 0.5) * loin * 2.0 + x * loin * 0.8, 0.0), level(1.5)).rgb;
-                }
-                file += poids * trace / 9.0;
-            }
-            c = mix(c, file, vie.b.z * franc);
-        }
         return c;
     }
 
@@ -624,7 +572,7 @@ final class BackdropView: NSView {
 
     struct Vue { float3 couleur; float sujet; };
 
-    Vue scene(texture2d<float> voile, texture2d<float> image, texture2d<float> masque, texture2d<float> fond, texture2d<float> zones,
+    Vue scene(texture2d<float> voile, texture2d<float> image, texture2d<float> masque, texture2d<float> zones,
               float coupe, float forme, constant Vie &vie, float2 p, constant Valeurs &v, float grain) {
         float t = v.size.z, bas = v.size.w, bouge = v.motion.x;
         float3 total = float3(0.0);
@@ -639,83 +587,66 @@ final class BackdropView: NSView {
             float zoom = 1.035 + 0.02 * bouge * sin(t * 0.17) + 0.018 * bas;
             float2 uv = p / float2(forme, 1.0) / zoom + 0.5 + f * 0.05 * cote;
             float r = 0.085 * cote * cote;
-            // Le décor glisse d'un côté, le sujet de l'autre : le trou derrière lui est reconstitué.
-            float2 derriere = uv + f * 0.0022 - 0.9 * pas;
-            float2 devant = uv + 0.8 * pas;
-            if (coupe > 0.5) {
-                // La caméra avance et recule : le sujet grossit pendant que le décor s'éloigne.
-                float recul = bouge * sin(t * 0.21);
-                derriere = (derriere - 0.5) * (1.0 - 0.02 + 0.028 * recul) + 0.5;
-                devant = (devant - float2(0.5, 0.62)) * (1.0 - 0.012 - 0.026 * recul - 0.012 * bas) + float2(0.5, 0.62);
-            }
-            devant.y += vie.b.w * 0.0016 * sin(t * 24.0) * (0.6 + 0.4 * sin(t * 1.3));
-            devant.x += vie.b.z * 0.012 * sin(t * 0.6);
-            if (coupe > 1.5 && vie.a.z > 0.3) {
-                // Sur l'eau, il tangue.
-                float roulis = 0.03 * min(1.0, vie.a.z) * sin(t * 0.9);
-                float2 q = devant - float2(0.5, 0.62);
-                devant = float2(q.x - roulis * q.y, q.y + roulis * q.x + 0.006 * sin(t * 1.3)) + float2(0.5, 0.62);
-            }
-            float3 c = vivante ? decor(fond, zones, derriere, r, vie, t, grain) : flou(image, uv, r, grain);
-            float m = 0.0;
+            // La pochette reste d'un seul morceau. Le relief est une déformation douce et continue :
+            // aucun bord ne se voit deux fois, même quand le découpage est imparfait.
+            float avant = coupe > 0.5 ? masque.sample(net, uv).g : 0.0;
+            uv += f * 0.0022 + pas * mix(-0.6, 0.8, avant);
             if (vie.b.y > 0.01) {
-                // Les flammes dansent, la pointe plus que la base, et leur contour avec elles.
-                float feu = min(1.0, vie.b.y) * smoothstep(0.03, 0.5, zones.sample(miroir, devant, level(2.5)).a);
-                float cime = 1.0 - smoothstep(0.0, 0.35, zones.sample(miroir, devant - float2(0.0, 0.10), level(3.0)).a);
+                // Les flammes dansent, la pointe plus que la base.
+                float feu = min(1.0, vie.b.y) * smoothstep(0.03, 0.5, zones.sample(miroir, uv, level(2.5)).a);
+                float cime = 1.0 - smoothstep(0.0, 0.35, zones.sample(miroir, uv - float2(0.0, 0.10), level(3.0)).a);
                 feu *= 0.35 + 0.65 * cime;
-                devant += feu * float2(0.018 * sin(devant.y * 24.0 + t * 6.3) + 0.009 * sin(devant.y * 47.0 + t * 11.0),
-                                       0.018 * (bruit(float2(devant.x * 14.0, t * 4.5)) - 0.5) + 0.008 * sin(t * 9.0 + devant.x * 21.0));
+                uv += feu * float2(0.013 * sin(uv.y * 24.0 + t * 6.3) + 0.006 * sin(uv.y * 47.0 + t * 11.0),
+                                   0.012 * (bruit(float2(uv.x * 14.0, t * 4.5)) - 0.5));
             }
-            if (coupe > 0.5) {
-                sujet = masque.sample(net, devant).r;
-                m = smoothstep(0.5, 0.88, masque.sample(miroir, devant, level(0)).g);
-                // Un sujet entouré de décor n'a pas de reflet sur les côtés.
-                if (coupe > 1.5) m *= smoothstep(0.51, 0.495, abs(devant.x - 0.5));
-            }
-            float2 moi = mix(derriere, devant, m);
+            sujet = coupe > 0.5 ? masque.sample(net, uv).r : 0.0;
+            float3 c = vivante ? decor(image, zones, uv, r, vie, t, grain) : flou(image, uv, r, grain);
 
-            float3 teinte = float3(0.0);
             if (vivante) {
-                // La fumée passe derrière le sujet, avec la lumière de la pochette.
-                float dense = volute(voile, p + 0.4 * pas, t) * vie.a.x * mix(0.55, 1.0, smoothstep(-0.45, 0.4, p.y));
+                // La fumée s'écarte en douceur du sujet : pas de bord net, donc pas de silhouette découpée.
+                float ouvert = 1.0 - 0.8 * avant;
                 float3 ton = image.sample(miroir, float2(0.5), level(10.0)).rgb;
                 // Sur une pochette noire, la fumée prend la couleur de l'ensemble, éclaircie.
                 ton *= 0.34 / max(0.10, max(ton.r, max(ton.g, ton.b)));
-                teinte = fond.sample(miroir, derriere, level(6.0)).rgb * 0.9 + ton * 0.6 + 0.02;
-                teinte *= 1.0 + 0.7 * bas;
-                c = mix(c, teinte, min(0.82, 0.85 * dense));
-            }
-            if (m > 0.002) c = mix(c, flou(image, devant, r, grain), m);
+                float3 teinte = image.sample(miroir, uv, level(7.0)).rgb * 0.9 + ton * 0.6 + 0.02;
+                teinte *= 1.0 + 0.5 * bas;
+                float dense = volute(voile, p + 0.4 * pas, t) * vie.a.x * mix(0.4, 1.0, smoothstep(-0.45, 0.4, p.y)) * ouvert;
+                c = mix(c, teinte, min(0.6, 0.62 * dense));
 
-            if (vivante) {
-                // Phares, néons, étoiles : chacun a son rythme, et tous suivent les graves.
-                float4 z = zones.sample(miroir, moi, level(0));
-                float halo = zones.sample(miroir, moi, level(3.5)).b;
-                float vif = bruit(float2(t * 1.6, 0.0) + floor(moi * 5.0) * 3.7);
-                float coupure = 1.0 - 0.55 * smoothstep(0.80, 0.86, bruit(float2(t * 5.0, floor(moi.x * 2.0) * 9.1)));
-                float force = vie.b.x * (0.25 + 0.75 * vif + 0.9 * bas) * coupure;
-                c *= 1.0 + z.b * vie.b.x * (0.9 * vif * coupure - 0.5 + 0.5 * bas);
-                c += image.sample(miroir, moi, level(4.5)).rgb * halo * force * 1.1;
+                // Phares, néons, étoiles : une respiration douce, sans frontière au milieu d'un objet.
+                float4 z = zones.sample(miroir, uv, level(0));
+                float halo = zones.sample(miroir, uv, level(3.5)).b;
+                float vif = bruit(uv * 2.2 + float2(t * 0.55, -t * 0.4));
+                float force = vie.b.x * (0.15 + 0.6 * vif + 0.8 * bas);
+                c *= 1.0 + z.b * vie.b.x * (0.45 * vif - 0.2 + 0.35 * bas);
+                c += image.sample(miroir, uv, level(4.5)).rgb * halo * force * 0.8;
                 // Une lumière passe de temps en temps, comme des phares sur un mur.
-                float balai = fract(t / 11.0) * 3.4 - 1.7;
-                float rai = smoothstep(0.42, 0.0, abs(p.x + 0.35 * p.y - balai)) * min(1.0, vie.b.x);
-                c += c * rai * 0.75 + teinte * rai * 0.10;
+                float balai = fract(t / 13.0) * 3.4 - 1.7;
+                float rai = smoothstep(0.5, 0.0, abs(p.x + 0.35 * p.y - balai)) * min(1.0, vie.b.x);
+                c += c * rai * 0.45 + teinte * rai * 0.05;
                 // La lueur des flammes tremble.
-                float lueur = zones.sample(miroir, moi, level(4.0)).a * min(1.0, vie.b.y);
-                c *= 1.0 + lueur * 0.55 * (bruit(float2(t * 7.0, 3.0)) - 0.35);
-                // Un voile léger passe devant, au ras du sol.
-                float ras = volute(voile, p * 0.75 + float2(3.1, 1.7), t * 1.3) * vie.a.x * smoothstep(0.0, 0.5, p.y);
-                c = mix(c, teinte, min(0.6, 0.6 * ras));
+                float lueur = zones.sample(miroir, uv, level(4.0)).a * min(1.0, vie.b.y);
+                c *= 1.0 + lueur * 0.5 * (bruit(float2(t * 6.0, 3.0)) - 0.35);
+                // Derrière un véhicule, des traînées de lumière filent au ras de la route.
+                if (vie.b.z > 0.01) {
+                    float file = 0.0;
+                    for (int k = 0; k < 3; k++) {
+                        float ligne = 0.10 + 0.13 * float(k) + 0.02 * sin(float(k) * 5.0 + t * 0.2);
+                        float x = p.x * 0.55 + t * (0.5 + 0.22 * float(k)) + float(k) * 0.37;
+                        file += smoothstep(0.75, 1.0, fract(x)) * (1.0 - smoothstep(0.985, 1.0, fract(x))) * smoothstep(0.012, 0.0, abs(p.y - ligne));
+                    }
+                    c += (teinte + 0.35) * file * vie.b.z * 0.55 * ouvert;
+                }
 
-                float air = 1.0 - 0.6 * m;
-                if (vie.c.w > 0.01) c += float3(1.0, 0.95, 0.86) * grains(p, t, float2(0.02, -0.014), 0.0036, 7.0) * vie.c.w * 0.6 * air;
-                if (vie.c.x > 0.01) c += float3(1.0, 0.45, 0.12) * grains(p, t, float2(0.02, -0.11), 0.004, 6.0) * vie.c.x * 0.9;
-                if (vie.c.y > 0.01) c += float3(0.95, 0.97, 1.0) * grains(p, t, float2(0.02, 0.075), 0.0055, 7.0) * vie.c.y * 0.65;
+                float air = 1.0 - 0.7 * avant;
+                if (vie.c.w > 0.01) c += float3(1.0, 0.95, 0.86) * grains(p, t, float2(0.02, -0.014), 0.0032, 7.0) * vie.c.w * 0.3 * air;
+                if (vie.c.x > 0.01) c += float3(1.0, 0.45, 0.12) * grains(p, t, float2(0.02, -0.11), 0.004, 6.0) * vie.c.x * 0.8;
+                if (vie.c.y > 0.01) c += float3(0.95, 0.97, 1.0) * grains(p, t, float2(0.02, 0.075), 0.0055, 7.0) * vie.c.y * 0.6;
                 if (vie.c.z > 0.01) {
                     float2 q = float2(p.x + 0.12 * p.y, p.y) * float2(70.0, 3.2);
                     float colonne = hasard(float2(floor(q.x), 4.0));
                     float goutte = fract(q.y - t * (3.0 + 2.0 * colonne) + colonne * 9.0);
-                    c += 0.16 * vie.c.z * step(0.55, colonne) * smoothstep(0.75, 1.0, goutte) * smoothstep(0.5, 0.1, abs(fract(q.x) - 0.5));
+                    c += 0.14 * vie.c.z * step(0.55, colonne) * smoothstep(0.75, 1.0, goutte) * smoothstep(0.5, 0.1, abs(fract(q.x) - 0.5));
                 }
             }
             total += v.style.x * c;
@@ -748,14 +679,13 @@ final class BackdropView: NSView {
                             texture2d<float> avant [[texture(0)]], texture2d<float> apres [[texture(1)]],
                             texture2d<float> masqueAvant [[texture(2)]], texture2d<float> masqueApres [[texture(3)]],
                             texture2d<float> voile [[texture(4)]],
-                            texture2d<float> fondAvant [[texture(5)]], texture2d<float> fondApres [[texture(6)]],
-                            texture2d<float> zonesAvant [[texture(7)]], texture2d<float> zonesApres [[texture(8)]]) {
+                            texture2d<float> zonesAvant [[texture(5)]], texture2d<float> zonesApres [[texture(6)]]) {
         float2 pixel = point.position.xy;
         float2 p = (pixel - 0.5 * v.size.xy) / v.size.y;
         float grain = fract(52.9829189 * fract(dot(pixel, float2(0.06711056, 0.00583715)))) * 6.2831853;
-        Vue vue = scene(voile, apres, masqueApres, fondApres, zonesApres, v.extra.w, v.motion.z, v.apres, p, v, grain);
+        Vue vue = scene(voile, apres, masqueApres, zonesApres, v.extra.w, v.motion.z, v.apres, p, v, grain);
         if (v.style.w < 0.999) {
-            Vue ancienne = scene(voile, avant, masqueAvant, fondAvant, zonesAvant, v.extra.z, v.motion.y, v.avant, p, v, grain);
+            Vue ancienne = scene(voile, avant, masqueAvant, zonesAvant, v.extra.z, v.motion.y, v.avant, p, v, grain);
             vue.couleur = mix(ancienne.couleur, vue.couleur, v.style.w);
             vue.sujet = mix(ancienne.sujet, vue.sujet, v.style.w);
         }

@@ -692,12 +692,45 @@ enum ClockDepth {
         return part > 0.03 && part < 0.85
     }
 
-    /// Côte à côte pour la carte graphique : le sujet seul, puis tout ce qui reste net devant le décor.
-    static func layers(_ mask: [UInt8]?, front: [UInt8]) -> [UInt8] {
-        var result = [UInt8](repeating: 0, count: front.count * 2)
-        for i in front.indices {
-            result[2 * i] = mask?[i] ?? 0
-            result[2 * i + 1] = front[i]
+    /// Un découpage auquel se fier : une personne, ou un seul objet plein. Sinon, des morceaux au hasard
+    /// passeraient devant l'heure.
+    static func trusted(_ mask: [UInt8], side: Int, pieces: Int, people: Float) -> Bool {
+        guard useful(mask) else { return false }
+        if people > 0.6 { return pieces <= 3 }
+        guard pieces == 1 else { return false }
+        var count = 0, unsure = 0, left = side, right = 0, top = side, low = 0
+        for i in mask.indices where mask[i] > 40 {
+            if mask[i] < 215 { unsure += 1 }
+            count += 1
+            left = min(left, i % side); right = max(right, i % side); top = min(top, i / side); low = max(low, i / side)
+        }
+        let box = (right - left + 1) * (low - top + 1)
+        return Double(count) > 0.5 * Double(box) && Double(unsure) < 0.15 * Double(count)
+    }
+
+    /// Le découpage net et le même, élargi puis adouci, côte à côte pour la carte graphique.
+    static func layers(_ mask: [UInt8], side: Int) -> [UInt8] {
+        let reach = max(1, side / 18)
+        // Deux moyennes glissantes par sens, à partir d'un sujet un peu grossi.
+        var soft = mask.map { Float($0) / 255 }
+        for pass in 0..<4 {
+            let across = pass % 2 == 0
+            var next = soft
+            for line in 0..<side {
+                func at(_ i: Int) -> Int { let j = min(side - 1, max(0, i)); return across ? line * side + j : j * side + line }
+                var sum: Float = 0
+                for i in -reach...reach { sum += soft[at(i)] }
+                for i in 0..<side {
+                    next[at(i)] = sum / Float(2 * reach + 1)
+                    sum += soft[at(i + reach + 1)] - soft[at(i - reach)]
+                }
+            }
+            soft = next
+        }
+        var result = [UInt8](repeating: 0, count: mask.count * 2)
+        for i in mask.indices {
+            result[2 * i] = mask[i]
+            result[2 * i + 1] = UInt8(min(1, soft[i] * 1.8) * 255)
         }
         return result
     }

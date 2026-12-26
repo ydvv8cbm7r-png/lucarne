@@ -8,8 +8,8 @@ struct Life: Equatable {
     var sway: Float = 0       // feuillage
     var lights: Float = 0     // phares, néons, étoiles
     var fire: Float = 0
-    var drive: Float = 0      // le décor défile derrière le véhicule
-    var engine: Float = 0     // le véhicule vibre, moteur tournant
+    var drive: Float = 0      // des traînées de lumière sur la route
+    var engine: Float = 0     // un véhicule est là : davantage de fumée
     var embers: Float = 0     // braises qui montent
     var snow: Float = 0
     var rain: Float = 0
@@ -47,9 +47,10 @@ struct Life: Equatable {
         let sky = seen(["sky", "cloudy", "blue_sky", "sunset_sunrise", "storm", "thunderstorm"])
         let night = seen(["night_sky", "moon", "celestial_body", "celestial_body_other", "fireworks", "aurora"])
         fire = seen(["fire", "flame", "fireplace", "firecracker", "candle", "volcano", "lava"], from: 0.03, to: 0.15) * min(1, facts.warm * 40)
-        smoke = max(0.6, seen(["smoking_item", "smokestack", "haze", "volcano", "fireworks"]), fire * 0.7)
-        flow = max(0.5, sky, smoke)
-        ripple = max(boat, seen(["water", "water_body", "ocean", "lake", "river", "pool", "waterfall", "underwater", "beach", "waterways"], from: 0.05, to: 0.25))
+        let haze = seen(["smoking_item", "smokestack", "haze", "volcano", "fireworks"])
+        smoke = max(0.6, haze, fire * 0.7)
+        flow = max(sky, haze)
+        ripple = max(boat, seen(["water", "water_body", "ocean", "lake", "river", "pool", "waterfall", "underwater", "beach", "waterways"], from: 0.12, to: 0.45))
         sway = seen(["foliage", "tree", "forest", "plant", "flower", "grass", "palm_tree"]) * 0.8
         lights = max(0.25 + 0.75 * facts.dark, night)
         snow = seen(["snow", "blizzard", "ice", "iceberg"], from: 0.25) * 0.8
@@ -59,8 +60,7 @@ struct Life: Equatable {
         if vehicle > 0 {
             engine = vehicle
             smoke = max(smoke, 0.9 * vehicle)
-            // Le décor ne défile que derrière un véhicule bien détaché, et pas derrière une personne à pied.
-            if facts.subject > 0.04, facts.subject < 0.6, facts.wide, facts.people < 0.15, vehicle > 0.35 { drive = vehicle }
+            if facts.people < 0.3, vehicle > 0.35 { drive = vehicle }
         }
     }
 
@@ -139,63 +139,6 @@ enum LifeMap {
         return t * t * (3 - 2 * t)
     }
 
-    /// Comble les trous (`hole` à 1) avec les couleurs qui les bordent, de plus en plus loin.
-    static func filled(_ color: [Field], hole: Field) -> [Field] {
-        var levels = [(color: color, weight: hole.map { $0 > 0.02 ? 0 : 1 })]
-        levels[0].color = color.map { one in
-            var one = one
-            for i in one.at.indices { one.at[i] *= levels[0].weight.at[i] }
-            return one
-        }
-        while let last = levels.last, last.weight.side > 1 {
-            let side = last.weight.side / 2, wide = last.weight.side
-            var weight = Field(side: side), colors = color.map { _ in Field(side: side) }
-            for y in 0..<side {
-                for x in 0..<side {
-                    let i = 2 * y * wide + 2 * x, around = [i, i + 1, i + wide, i + wide + 1]
-                    let total = around.reduce(Float(0)) { $0 + last.weight.at[$1] }
-                    // Un point à moitié connu compte presque comme un point connu.
-                    let keep = min(1, total) / max(total, 0.0001)
-                    weight.at[y * side + x] = total * keep
-                    for c in colors.indices { colors[c].at[y * side + x] = around.reduce(Float(0)) { $0 + last.color[c].at[$1] } * keep }
-                }
-            }
-            levels.append((colors, weight))
-        }
-        var result = levels[levels.count - 1].color
-        for level in levels.dropLast().reversed() {
-            let side = level.weight.side, small = side / 2
-            var next = level.color
-            for c in next.indices {
-                for y in 0..<side {
-                    let v = max(0, min(Float(small - 1), (Float(y) - 0.5) / 2)), y0 = Int(v), y1 = min(small - 1, y0 + 1), fy = v - Float(y0)
-                    for x in 0..<side {
-                        let gap = 1 - level.weight.at[y * side + x]
-                        guard gap > 0 else { continue }
-                        let u = max(0, min(Float(small - 1), (Float(x) - 0.5) / 2)), x0 = Int(u), x1 = min(small - 1, x0 + 1), fx = u - Float(x0)
-                        let top = result[c].at[y0 * small + x0] * (1 - fx) + result[c].at[y0 * small + x1] * fx
-                        let low = result[c].at[y1 * small + x0] * (1 - fx) + result[c].at[y1 * small + x1] * fx
-                        next[c].at[y * side + x] += gap * (top * (1 - fy) + low * fy)
-                    }
-                }
-            }
-            result = next
-        }
-        return result
-    }
-
-    /// Les lettres d'un titre : dans son cadre, ce qui tranche avec ce qui l'entoure.
-    static func letters(red: Field, green: Field, blue: Field, words: Field) -> Field {
-        let side = red.side
-        var contrast = Field(side: side)
-        for tone in [red, green, blue] {
-            let around = tone.blurred(max(2, side / 24))
-            for i in contrast.at.indices { contrast.at[i] = max(contrast.at[i], abs(tone.at[i] - around.at[i])) }
-        }
-        for i in contrast.at.indices { contrast.at[i] = words.at[i] * smooth(0.10, 0.22, contrast.at[i]) }
-        return contrast.blurred(1).map { min(1, $0 * 2.2) }
-    }
-
     struct Zones {
         var bytes: [UInt8]      // par point : ce qui dérive, ce qui ondule, les lumières, le feu
         var dark: Float
@@ -224,6 +167,9 @@ enum LifeMap {
         var shapes = Field(side: side)
         for i in 0..<count { shapes.at[i] = smooth(0.06, 0.18, abs(luma.at[i] - around.at[i])) }
         shapes = shapes.blurred(max(2, side / 32))
+        // Rien ne dérive à portée d'un bord franc, sinon ce bord se verrait deux fois.
+        var rims = edge.map { smooth(0.05, 0.11, $0) }.blurred(max(2, side / 40))
+        for i in 0..<count { rims.at[i] = min(1, rims.at[i] * 7) }
         // Une lumière : un point bien plus clair que ce qui l'entoure.
         var spots = Field(side: side)
         for i in 0..<count { spots.at[i] = smooth(0.16, 0.42, luma.at[i] - around.at[i]) * smooth(0.55, 0.85, luma.at[i]) }
@@ -235,7 +181,7 @@ enum LifeMap {
         var bytes = [UInt8](repeating: 0, count: count * 4)
         for i in 0..<count {
             let free = 1 - smooth(0.05, 0.4, max(quiet.at[i], written.at[i]))
-            let soft = (1 - smooth(0.035, 0.11, busy.at[i])) * (1 - smooth(0.05, 0.35, shapes.at[i]))
+            let soft = (1 - smooth(0.035, 0.11, busy.at[i])) * (1 - smooth(0.05, 0.35, shapes.at[i])) * (1 - rims.at[i])
             let height = Float(i / side) / Float(side)
             func put(_ channel: Int, _ value: Float) { bytes[4 * i + channel] = UInt8(min(1, max(0, value * free)) * 255) }
             put(0, soft)
