@@ -181,7 +181,7 @@ struct SettingsView: View {
                 row("metronome.fill", .pink, "Suivre le vrai son", "Sinon, une simple animation", $model.followSound, .wings)
                 row("photo.fill", .teal, "Couleurs de la pochette", nil, $model.showCover, .style)
                 if model.showCover {
-                    row("magnifyingglass", .indigo, "Chercher la pochette chez Apple", "Si Musique ne la donne pas", $model.onlineCover, .style)
+                    row("magnifyingglass", .indigo, "Chercher la pochette en ligne", "Chez Apple puis Deezer, si elle manque ou si elle est floue", $model.onlineCover, .style)
                 }
                 Row("lock.shield.fill", .gray, "Rien ne bouge ?",
                     note: model.musicRefused ? "Lucarne n'est pas autorisée à lire Musique." : "Vérifie les deux autorisations") {

@@ -240,7 +240,8 @@ enum StoreSearch {
 
     /// Les recherches à faire, de la plus précise à la plus large.
     static func searches(title: String, artist: String, main: String, album: String, country: String) -> [URL] {
-        var made: [URL?] = [url(title: title, artist: artist, country: country)]
+        // Apple ne connaît ici que les morceaux vendus sur l'iTunes Store ; Deezer complète, surtout pour le rap français.
+        var made: [URL?] = [url(title: title, artist: artist, country: country), deezer("\(simple(main)) \(simple(title))")]
         if simple(main) != simple(artist) { made.append(url(title: title, artist: main, country: country)) }
         if !album.isEmpty { made.append(url(term: "\(simple(main)) \(simple(album))", entity: "album", country: country)) }
         if country != "us" {
@@ -248,6 +249,29 @@ enum StoreSearch {
             if !album.isEmpty { made.append(url(term: "\(simple(main)) \(simple(album))", entity: "album", country: "us")) }
         }
         return made.compactMap { $0 }
+    }
+
+    private static func deezer(_ term: String) -> URL? {
+        var parts = URLComponents(string: "https://api.deezer.com/search")
+        parts?.queryItems = [URLQueryItem(name: "q", value: term), URLQueryItem(name: "limit", value: "25")]
+        parts?.percentEncodedQuery = parts?.percentEncodedQuery?.replacingOccurrences(of: "+", with: "%2B")
+        return parts?.url
+    }
+
+    /// La réponse de Deezer, avec les mêmes informations rangées autrement.
+    private struct DeezerAnswer: Decodable {
+        struct Named: Decodable { let name: String }
+        struct Record: Decodable { let title: String; let cover_xl: String? }
+        struct Song: Decodable { let title: String; let artist: Named; let album: Record }
+        let data: [Song]
+    }
+
+    private static func items(in data: Data) -> [Item]? {
+        if let apple = try? JSONDecoder().decode(Answer.self, from: data) { return apple.results }
+        return (try? JSONDecoder().decode(DeezerAnswer.self, from: data))?.data.map {
+            Item(trackName: $0.title, artistName: $0.artist.name, collectionName: $0.album.title,
+                 artworkUrl100: $0.album.cover_xl?.replacingOccurrences(of: "1000x1000", with: "1400x1400"))
+        }
     }
 
     private struct Item: Decodable {
@@ -263,10 +287,15 @@ enum StoreSearch {
 
     /// Adresse de la pochette. L'artiste doit être le bon, et le titre ou l'album aussi ; l'album l'emporte.
     static func artwork(in data: Data, title: String, artist: String, album: String) -> URL? {
-        guard let answer = try? JSONDecoder().decode(Answer.self, from: data) else { return nil }
+        match(in: data, title: title, artist: artist, album: album)?.address
+    }
+
+    /// `exact` : c'est bien la pochette de cet album, pas celle d'un single ou d'une compilation.
+    static func match(in data: Data, title: String, artist: String, album: String) -> (address: URL, exact: Bool)? {
+        guard let results = items(in: data) else { return nil }
         let wantedTitle = plain(title), wantedArtist = plain(artist), wantedAlbum = plain(edition(album))
         var best: (score: Int, address: String)?
-        for item in answer.results {
+        for item in results {
             guard let address = item.artworkUrl100 else { continue }
             let foundTitle = plain(item.trackName ?? ""), foundArtist = plain(item.artistName ?? "")
             guard wantedArtist.isEmpty || foundArtist == wantedArtist
@@ -279,7 +308,9 @@ enum StoreSearch {
             let score = (sameAlbum ? 4 : 0) + (foundTitle == wantedTitle ? 2 : sameTitle ? 1 : 0)
             if score > (best?.score ?? -1) { best = (score, address) }
         }
-        return best.flatMap { URL(string: $0.address.replacingOccurrences(of: "100x100bb", with: size)) }
+        guard let found = best,
+              let address = URL(string: found.address.replacingOccurrences(of: "100x100bb", with: size)) else { return nil }
+        return (address, found.score >= 4 || wantedAlbum.isEmpty)
     }
 
     /// « Album - Single » et « Album - EP » : la même pochette que « Album ».

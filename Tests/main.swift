@@ -219,8 +219,12 @@ check("« feat. » sans parenthèses", StoreSearch.artwork(in: shop("Titre (feat
 check("le bon album suffit, avec le bon artiste", StoreSearch.artwork(in: shop("Autre titre", "Artiste", "Mon Album - Single"), title: "Titre", artist: "Artiste", album: "Mon Album") != nil
       && StoreSearch.artwork(in: shop("Autre titre", "Quelqu'un", "Mon Album"), title: "Titre", artist: "Artiste", album: "Mon Album") == nil)
 check("titres qui ne sont pas en alphabet latin", StoreSearch.artwork(in: shop("夜に駆ける", "YOASOBI", "X"), title: "夜に駆ける", artist: "YOASOBI", album: "") != nil)
-check("recherches de plus en plus larges", StoreSearch.searches(title: "T", artist: "A & B", main: "A", album: "L", country: "fr").count == 5
-      && StoreSearch.searches(title: "T", artist: "A", main: "A", album: "", country: "us").count == 1)
+check("recherches de plus en plus larges", StoreSearch.searches(title: "T", artist: "A & B", main: "A", album: "L", country: "fr").count == 6
+      && StoreSearch.searches(title: "T", artist: "A", main: "A", album: "", country: "us").count == 2)
+
+let deezer = Data(#"{"data":[{"title":"Au DD","artist":{"name":"PNL"},"album":{"title":"Au DD","cover_xl":"https://d/un/1000x1000-0.jpg"}},{"title":"Au DD","artist":{"name":"PNL"},"album":{"title":"Deux frères","cover_xl":"https://d/deux/1000x1000-0.jpg"}}]}"#.utf8)
+check("réponse de Deezer : le bon album d'abord", StoreSearch.match(in: deezer, title: "Au DD", artist: "PNL", album: "Deux frères")?.address.absoluteString == "https://d/deux/1400x1400-0.jpg")
+check("un autre album n'est pas exact", StoreSearch.match(in: deezer, title: "Au DD", artist: "PNL", album: "Inconnu")?.exact == false)
 
 // Vidéo annoncée par Rebord.
 let scrub = VideoNotice.parse(["jumps": 3, "current": 65.0, "duration": 600])
