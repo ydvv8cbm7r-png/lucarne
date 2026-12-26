@@ -108,6 +108,8 @@ final class NotchModel: ObservableObject {
     }
 
     var chooseFilm: () -> Void = {}
+    /// L'heure prend la couleur de la pochette ; sinon, blanche.
+    @Published var ambientInk = true { didSet { defaults.set(!ambientInk, forKey: "noAmbientInk") } }
     @Published var ambientAwake = true { didSet { defaults.set(!ambientAwake, forKey: "noAmbientAwake") } }
     @Published var ambientIdle = 0 { didSet { defaults.set(ambientIdle, forKey: "ambientIdle") } }
     /// Il est affiché : la musique est déjà en grand, l'encoche ne garde que les alertes.
@@ -288,6 +290,7 @@ final class NotchModel: ObservableObject {
         saving = PowerSaving(rawValue: defaults.integer(forKey: "powerSaving")) ?? .auto
         ambientStyle = defaults.string(forKey: "ambientStyle").flatMap(AmbientStyle.init) ?? .stretched
         ambientMotion = (defaults.object(forKey: "ambientMotion") as? Int).flatMap(AmbientMotion.init) ?? .alive
+        ambientInk = !defaults.bool(forKey: "noAmbientInk")
         ambientAwake = !defaults.bool(forKey: "noAmbientAwake")
         ambientIdle = defaults.integer(forKey: "ambientIdle")
         coverStyle = defaults.string(forKey: "coverStyle").flatMap(CoverStyle.init) ?? .turntable

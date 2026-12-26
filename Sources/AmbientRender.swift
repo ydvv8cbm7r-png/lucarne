@@ -13,6 +13,21 @@ struct AmbientArt: @unchecked Sendable {
     var zones: [UInt8]?      // où ça bouge (`LifeMap.Zones`)
     var life = Life()
 
+    /// La couleur moyenne là où se pose l'heure, telle qu'elle est à l'écran.
+    var ground: RGB {
+        var sum = (0, 0, 0), count = 0
+        for y in stride(from: side / 10, to: side * 2 / 5, by: 16) {
+            for x in stride(from: side / 5, to: side * 4 / 5, by: 16) {
+                let i = (y * side + x) * 4
+                sum = (sum.0 + Int(pixels[i + 2]), sum.1 + Int(pixels[i + 1]), sum.2 + Int(pixels[i]))
+                count += 1
+            }
+        }
+        // Le haut de l'écran est un peu assombri.
+        let share = 0.85 / Double(max(1, count) * 255)
+        return RGB(r: Double(sum.0) * share, g: Double(sum.1) * share, b: Double(sum.2) * share)
+    }
+
     init(side: Int, pixels: [UInt8], mask: [UInt8]?) {
         self.side = side
         self.pixels = pixels
@@ -229,6 +244,17 @@ final class BackdropView: NSView {
     }
     private var old: Scene?
     private var new: Scene?
+    /// La couleur de la pochette, pour l'heure ; nil : en blanc.
+    var tint: RGB? { didSet { if tint != oldValue { dip() } } }
+    private var ground = RGB(r: 0.15, g: 0.15, b: 0.15)
+    private var ink = SIMD3<Float>(repeating: 1)
+    private var inkShown = SIMD3<Float>(repeating: 1)
+
+    private func dip() {
+        let color = tint.map { $0.ink(on: ground) } ?? RGB(r: 1, g: 1, b: 1)
+        ink = SIMD3(Float(color.r), Float(color.g), Float(color.b))
+    }
+
     /// Pochettes affichées depuis le début, pour l'essai.
     private(set) var shows = 0
     /// Le réglage « Mouvement ».
@@ -287,6 +313,9 @@ final class BackdropView: NSView {
                     mask: art.mask.flatMap { texture(ClockDepth.layers($0, side: AmbientArt.maskSide), AmbientArt.maskSide, .rg8Unorm, 2, mipmaps: false) },
                     zones: art.zones.flatMap { texture($0, AmbientArt.maskSide, .rgba8Unorm, 4, mipmaps: true) }, life: art.life)
         maskPixels = art.mask
+        ground = art.ground
+        dip()
+        if once { inkShown = ink }
         fade = old == nil ? 1 : 0
         judge()
     }
@@ -349,6 +378,7 @@ final class BackdropView: NSView {
         var motion = SIMD4<Float>.zero      // en mouvement, proportions avant et après
         var before = Living()
         var after = Living()
+        var ink = SIMD4<Float>.zero         // la couleur de l'heure
     }
 
     private struct Living {
@@ -397,6 +427,7 @@ final class BackdropView: NSView {
 
     func step(_ elapsed: Double) {
         let dt = Float(elapsed)
+        inkShown += (ink - inkShown) * min(1, dt * 3)     // d'une pochette à l'autre, la couleur glisse
         readFilm()
         if moving { time += dt }
         let wanted = moving ? min(1, max(0, beat())) : 0
@@ -450,6 +481,7 @@ final class BackdropView: NSView {
         values.clock = SIMD4(Float(clockBox.minX), Float(clockBox.minY), Float(clockBox.width), Float(clockBox.height))
         values.extra = SIMD4(clock == nil ? 0 : weights.x, behind, old?.mask == nil ? 0 : 1, new.mask == nil ? 0 : 1)
         values.motion = SIMD4(moving ? 1 : 0, old?.aspect ?? 1, new.aspect, Float(tall))
+        values.ink = SIMD4(inkShown, 1)
         if moving {
             values.before = Living((old?.life ?? Life()).times(force))
             values.after = Living(new.life.times(force))
@@ -510,7 +542,7 @@ private let ambientShader = """
 using namespace metal;
 
 struct Vie { float4 a; float4 b; float4 c; };   // l'ordre de `Living`
-struct Valeurs { float4 size; float4 style; float4 clock; float4 extra; float4 motion; Vie avant; Vie apres; };
+struct Valeurs { float4 size; float4 style; float4 clock; float4 extra; float4 motion; Vie avant; Vie apres; float4 encre; };
 struct Point { float4 position [[position]]; };
 
 vertex Point plein(uint i [[vertex_id]]) {
@@ -758,8 +790,9 @@ fragment float4 ambiance(Point point [[stage_in]], constant Valeurs &v [[buffer(
         float4 chiffres = heure.sample(net, q);
         // Le sujet passe devant l'heure.
         float place = v.extra.x * (1.0 - v.extra.y * smoothstep(0.35, 0.65, vue.a));
-        float3 blanc = mix(float3(1.0), c, 0.1);
-        c = mix(c, blanc, chiffres.a * place * 0.94);
+        // La couleur de la pochette, un peu plus claire en haut des chiffres.
+        float3 encre = mix(v.encre.rgb, float3(1.0), 0.22 * smoothstep(0.75, 0.1, q.y) * step(0.4, dot(v.encre.rgb, float3(0.3333))));
+        c = mix(c, encre, chiffres.a * place * 0.96);
     }
     // Un grain invisible, contre les bandes dans les dégradés.
     c += (grain / 6.2831853 - 0.5) / 255.0;

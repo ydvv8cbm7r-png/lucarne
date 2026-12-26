@@ -121,6 +121,7 @@ final class AmbientController: NSObject {
         backdrop?.moving = !NSWorkspace.shared.accessibilityDisplayShouldReduceMotion
         backdrop?.style = model.ambientStyle
         backdrop?.force = model.ambientMotion.force
+        backdrop?.tint = model.ambientInk ? model.tint : nil
         economize()
         filmKey = nil
         state.minute = Date()
@@ -214,6 +215,7 @@ final class AmbientController: NSObject {
         guard let backdrop = backdrop else { return }
         backdrop.style = model.ambientStyle
         backdrop.force = model.ambientMotion.force
+        backdrop.tint = model.ambientInk ? model.tint : nil
         refreshFilm()
         refreshArt(at: false)
         let now = Date()
@@ -400,6 +402,9 @@ struct AmbientView: View {
             Text(AmbientText.date(state.minute)).opacity(0.85)
         }
         .font(.system(size: 19).monospacedDigit())
+        // Ces deux styles ont un fond assombri : une nuance claire suffit.
+        .foregroundStyle(model.ambientInk ? Color(model.tint.lighter(0.4)) : .white)
+        .animation(.easeInOut(duration: 0.8), value: model.tint)
         .shadow(color: .black.opacity(0.35), radius: 6)
     }
 

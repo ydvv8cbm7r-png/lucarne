@@ -220,7 +220,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMe
             guard let art = AmbientArt(picture) else { continue }
             let name = file.deletingPathExtension().lastPathComponent
             print("SONDE vie \(name) : analyse \(String(format: "%.2f", Date().timeIntervalSince(began))) s, \(art.life)")
+            backdrop.tint = ArtworkLoader.Found(NSImage(cgImage: picture, size: .zero))?.tint
             backdrop.show(art, at: true)
+            backdrop.setClock(time: "18:42", date: "Dimanche 27 décembre", top: 70)
             var cost = 0.0
             let count = Int(ProcessInfo.processInfo.environment["LUCARNE_IMAGES"] ?? "") ?? 4
             for k in 0..<count {

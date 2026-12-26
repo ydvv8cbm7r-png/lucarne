@@ -16,6 +16,37 @@ struct RGB: Equatable, Hashable {
     }
 }
 
+extension RGB {
+    /// 0 = inchangée, 1 = noir.
+    func darker(_ amount: Double) -> RGB { RGB(r: r * (1 - amount), g: g * (1 - amount), b: b * (1 - amount)) }
+
+    /// Écart de lumière entre deux couleurs, comme le mesurent les règles d'accessibilité : de 1 à 21.
+    func contrast(with other: RGB) -> Double {
+        func light(_ color: RGB) -> Double {
+            func line(_ x: Double) -> Double { x <= 0.04045 ? x / 12.92 : pow((x + 0.055) / 1.055, 2.4) }
+            return 0.2126 * line(color.r) + 0.7152 * line(color.g) + 0.0722 * line(color.b)
+        }
+        let a = light(self), b = light(other)
+        return (max(a, b) + 0.05) / (min(a, b) + 0.05)
+    }
+
+    /// La nuance de cette couleur qui se lit sur `ground` : un peu éclaircie, davantage s'il le faut,
+    /// ou foncée quand le fond est trop clair.
+    func ink(on ground: RGB, wanted: Double = 3.2) -> RGB {
+        for step in stride(from: 0.25, through: 0.85, by: 0.1) {
+            let tried = lighter(step)
+            if tried.contrast(with: ground) >= wanted { return tried }
+        }
+        for step in stride(from: 0.45, through: 0.9, by: 0.1) {
+            let tried = darker(step)
+            if tried.contrast(with: ground) >= wanted { return tried }
+        }
+        // Ni l'un ni l'autre : le plus lisible des deux.
+        let light = lighter(0.9), dark = darker(0.85)
+        return light.contrast(with: ground) >= dark.contrast(with: ground) ? light : dark
+    }
+}
+
 /// La couleur d'accent tirée d'une pochette.
 enum Palette {
     /// Sans pochette : le violet-bleu de Lucarne.

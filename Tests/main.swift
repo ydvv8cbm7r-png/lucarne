@@ -131,6 +131,14 @@ check("pas à la première lecture", !NotchRules.plugChanged(from: nil, to: batt
 check("pas pour un simple pourcentage",
       !NotchRules.plugChanged(from: unplugged, to: BatteryState(percent: 79, charging: false, plugged: false)))
 
+// L'heure à la couleur de la pochette.
+let pinkInk = RGB(r: 0.9, g: 0.35, b: 0.6)
+for ground in [RGB(r: 0, g: 0, b: 0), RGB(r: 0.9, g: 0.4, b: 0.65), RGB(r: 0.5, g: 0.5, b: 0.5), RGB(r: 1, g: 1, b: 1)] {
+    check("heure lisible sur \(ground)", pinkInk.ink(on: ground).contrast(with: ground) >= 3)
+}
+let inked = pinkInk.ink(on: RGB(r: 0, g: 0, b: 0))
+check("elle garde sa couleur", inked.r > inked.b && inked.b > inked.g && inked.r - inked.g > 0.3)
+
 // Batterie.
 func cell(_ percent: Int, _ plugged: Bool) -> BatteryState { BatteryState(percent: percent, charging: plugged, plugged: plugged) }
 check("branché : pleine vitesse", PowerPlan.current(.auto, battery: cell(10, true), lowPower: false) == .full)

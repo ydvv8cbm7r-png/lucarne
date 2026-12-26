@@ -277,6 +277,7 @@ struct AmbientThumb: View {
             }
             if style == .stretched {
                 Text(verbatim: "10:24").font(.system(size: high * 0.26, weight: .semibold)).offset(y: -high * 0.17)
+                    .foregroundColor(model.ambientInk ? Color(model.tint.lighter(0.35)) : .white)
             } else {
                 CoverArt(model: model, size: high * 0.48, style: style == .framed ? .square : nil)
                     .offset(x: style == .colors ? -high * 0.3 : 0)
