@@ -81,7 +81,7 @@ private struct Record: View {
     let visible: Bool
 
     var body: some View {
-        TimelineView(.animation(paused: !(visible && model.discTurning))) { timeline in
+        TimelineView(.animation(minimumInterval: model.plan.barRate.map { 1 / Double($0) }, paused: !(visible && model.discTurning))) { timeline in
             RecordFace(image: model.cover, tint: model.tint, size: size, picture: picture)
                 .rotationEffect(.degrees(model.platter.angle(at: timeline.date.timeIntervalSinceReferenceDate)))
         }
@@ -225,7 +225,7 @@ struct Equalizer: View {
                 bars(Array(meter.bars.reversed()) + Array(meter.bars.dropFirst()),
                      width: large ? 3.5 : 1.75, spacing: large ? 2.5 : 1)
             case .wave:
-                TimelineView(.animation(paused: !moving)) { timeline in
+                TimelineView(.animation(minimumInterval: meter.clock.cap.map { 1 / Double($0) }, paused: !moving)) { timeline in
                     wave(timeline.date.timeIntervalSinceReferenceDate)
                 }
             case .dots:

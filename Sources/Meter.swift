@@ -14,6 +14,8 @@ final class LevelMeter: ObservableObject {
     /// Identifiant de l'app écoutée, nil quand rien ne joue.
     private var player: String?
     private var listen = true
+    /// Une analyse du son sur combien (batterie).
+    var soundStep = 1 { didSet { if #available(macOS 14.2, *) { (tap as? MusicTap)?.setStep(soundStep) } } }
     /// L'écran qui donne la cadence.
     var screen: @MainActor () -> NSScreen? = { nil }
     private(set) lazy var clock = FrameClock { [weak self] elapsed in self?.tick(elapsed) }
@@ -68,6 +70,7 @@ final class LevelMeter: ObservableObject {
         guard #available(macOS 14.2, *), listen, let player = player else { return }
         let made = (tap as? MusicTap) ?? MusicTap()
         tap = made
+        made.setStep(soundStep)
         connected = true
         pending = true
         deaf = 0

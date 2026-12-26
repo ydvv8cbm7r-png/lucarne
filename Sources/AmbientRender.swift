@@ -185,7 +185,8 @@ final class BackdropView: NSView {
     private var haze: MTLTexture?
     /// La scène est dessinée à la taille de la pochette, puis agrandie : quatre fois moins de travail.
     private var canvas: MTLTexture?
-    private static let canvasHeight = 1000
+    /// La hauteur du calcul : plus petite sur batterie.
+    var fineness = 1000
     private struct Scene {
         var cover: MTLTexture
         var mask, zones: MTLTexture?
@@ -400,7 +401,7 @@ final class BackdropView: NSView {
 
     private func paint(on target: MTLTexture, with order: MTLCommandBuffer) -> Bool {
         guard let pipeline = pipeline, let finish = finish, let haze = haze, let new = new else { return false }
-        let tall = min(target.height, Self.canvasHeight), wide = max(1, target.width * tall / max(1, target.height))
+        let tall = min(target.height, fineness), wide = max(1, target.width * tall / max(1, target.height))
         if canvas?.width != wide || canvas?.height != tall {
             let plan = MTLTextureDescriptor.texture2DDescriptor(pixelFormat: .rgba16Float, width: wide, height: tall, mipmapped: false)
             plan.usage = [.renderTarget, .shaderRead]

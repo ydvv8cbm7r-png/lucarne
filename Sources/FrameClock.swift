@@ -11,6 +11,17 @@ final class FrameClock: NSObject {
     private let step: @MainActor (Double) -> Void
     private var link: CADisplayLink?
     private var last = 0.0
+    private weak var place: NSScreen?
+    /// Images par seconde au plus, pour ménager la batterie. nil : la vitesse de l'écran.
+    var cap: Int? {
+        didSet {
+            guard cap != oldValue, link != nil else { return }
+            let kept = frames
+            stop()
+            start(on: place)
+            frames = kept
+        }
+    }
     /// Images dessinées depuis le départ, pour l'essai automatique.
     private(set) var frames = 0
     /// La cadence demandée à l'écran.
@@ -32,7 +43,8 @@ final class FrameClock: NSObject {
 
     func start(on screen: NSScreen?) {
         guard link == nil, let screen = screen ?? NSScreen.main else { return }
-        rate = Self.wanted(screen)
+        place = screen
+        rate = min(Self.wanted(screen), cap ?? .max)
         let made = screen.displayLink(target: self, selector: #selector(tick(_:)))
         let top = Float(rate)
         made.preferredFrameRateRange = CAFrameRateRange(minimum: min(60, top), maximum: top, preferred: top)
@@ -50,7 +62,7 @@ final class FrameClock: NSObject {
     @objc private func tick(_ link: CADisplayLink) {
         let now = link.timestamp
         // Après une interruption (écran éteint), on ne rattrape pas le temps perdu.
-        let elapsed = last == 0 ? 1 / Double(max(1, rate)) : min(0.1, max(0, now - last))
+        let elapsed = last == 0 ? 1 / Double(max(1, rate)) : min(0.15, max(0, now - last))
         last = now
         frames += 1
         step(elapsed)

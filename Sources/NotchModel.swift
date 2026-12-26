@@ -53,7 +53,7 @@ final class NotchModel: ObservableObject {
     }
     /// En plein écran (vidéo, jeu), rien ne s'affiche à côté de l'encoche.
     @Published var quietInFullScreen = true {
-        didSet { defaults.set(!quietInFullScreen, forKey: "noQuiet"); update(); stateChanged() }
+        didSet { defaults.set(!quietInFullScreen, forKey: "noQuiet"); update(); stateChanged(); planChanged() }
     }
     /// Une lumière aux couleurs de la pochette bat autour de l'encoche avec les graves.
     @Published var halo = true { didSet { defaults.set(!halo, forKey: "noHalo") } }
@@ -75,6 +75,17 @@ final class NotchModel: ObservableObject {
             meter.retime()
         }
     }
+    @Published var saving = PowerSaving.auto {
+        didSet { defaults.set(saving.rawValue, forKey: "powerSaving"); replan() }
+    }
+    /// Ce que la batterie permet en ce moment.
+    @Published private(set) var plan = PowerPlan.full
+    var planChanged: () -> Void = {}
+    /// L'écran est éteint ou verrouillé : rien ne se voit, rien ne tourne.
+    private(set) var asleep = false
+    private var screenOff = false { didSet { sleepChanged() } }
+    private var locked = false { didSet { sleepChanged() } }
+
     /// L'écran d'ambiance : son dessin, l'écran gardé allumé, et l'ouverture automatique (en minutes ; 0 : jamais).
     @Published var ambientStyle = AmbientStyle.stretched {
         didSet { defaults.set(ambientStyle.rawValue, forKey: "ambientStyle") }
@@ -264,6 +275,7 @@ final class NotchModel: ObservableObject {
         swipes = !defaults.bool(forKey: "noSwipes")
         fullRate = !defaults.bool(forKey: "noFullRate")
         FrameClock.fullRate = fullRate
+        saving = PowerSaving(rawValue: defaults.integer(forKey: "powerSaving")) ?? .auto
         ambientStyle = defaults.string(forKey: "ambientStyle").flatMap(AmbientStyle.init) ?? .stretched
         ambientMotion = (defaults.object(forKey: "ambientMotion") as? Int).flatMap(AmbientMotion.init) ?? .alive
         ambientAwake = !defaults.bool(forKey: "noAmbientAwake")
@@ -294,6 +306,7 @@ final class NotchModel: ObservableObject {
         meter.volume = { [weak self] in self?.volume.current ?? 1 }
         power.changed = { [weak self] found in self?.batteryChanged(found) }
         power.start()
+        watchPower()
         refresh()
         // Un lecteur qu'on quitte ne prévient pas toujours : son morceau s'efface avec lui.
         NSWorkspace.shared.notificationCenter.addObserver(
@@ -311,6 +324,56 @@ final class NotchModel: ObservableObject {
             guard let found = await self?.artwork.currentTrack(), self?.track == nil else { return }
             self?.musicChanged(found, found.source)
         }
+    }
+
+    // MARK: Batterie
+
+    private func watchPower() {
+        NotificationCenter.default.addObserver(forName: .NSProcessInfoPowerStateDidChange, object: nil, queue: .main) {
+            [weak self] _ in MainActor.assumeIsolated { self?.replan() }
+        }
+        let desk = NSWorkspace.shared.notificationCenter
+        desk.addObserver(forName: NSWorkspace.screensDidSleepNotification, object: nil, queue: .main) {
+            [weak self] _ in MainActor.assumeIsolated { self?.screenOff = true }
+        }
+        desk.addObserver(forName: NSWorkspace.screensDidWakeNotification, object: nil, queue: .main) {
+            [weak self] _ in MainActor.assumeIsolated { self?.screenOff = false }
+        }
+        let session = DistributedNotificationCenter.default()
+        session.addObserver(forName: Notification.Name("com.apple.screenIsLocked"), object: nil, queue: .main) {
+            [weak self] _ in MainActor.assumeIsolated { self?.locked = true }
+        }
+        session.addObserver(forName: Notification.Name("com.apple.screenIsUnlocked"), object: nil, queue: .main) {
+            [weak self] _ in MainActor.assumeIsolated { self?.locked = false }
+        }
+        replan()
+    }
+
+    private func sleepChanged() {
+        guard asleep != (screenOff || locked) else { return }
+        asleep.toggle()
+        journal("écran \(asleep ? "éteint" : "allumé")")
+        update()
+        planChanged()
+    }
+
+    var discTurningSoon: Bool { platter.spinning }
+
+    /// Essai : comme si l'écran s'éteignait.
+    func rehearseSleep(_ off: Bool) { screenOff = off }
+
+    /// Adapte la vitesse à la batterie.
+    func replan() {
+        let next = PowerPlan.current(saving, battery: battery, lowPower: ProcessInfo.processInfo.isLowPowerModeEnabled)
+        if next != plan { plan = next }
+        pacing()
+        planChanged()
+    }
+
+    /// Panneau ouvert, on le regarde : les barres gardent leur vitesse, sauf batterie faible.
+    private func pacing() {
+        meter.clock.cap = isOpen && plan < .minimal ? nil : plan.barRate
+        meter.soundStep = isOpen ? 1 : plan.soundStep
     }
 
     /// Relit ce qui a pu changer, pour la fenêtre des réglages.
@@ -370,7 +433,8 @@ final class NotchModel: ObservableObject {
     }
 
     private func update() {
-        let playing = showMusic && track?.playing == true
+        let playing = showMusic && track?.playing == true && !asleep
+        pacing()
         spin(playing)
         // Les barres ne tournent que si on peut les voir.
         let heard = playing && ((musicWings && !hushed) || isOpen || ambient)
@@ -469,6 +533,7 @@ final class NotchModel: ObservableObject {
         let plugged = NotchRules.plugChanged(from: battery, to: found)
         let low = NotchRules.lowCrossed(from: battery, to: found)
         battery = found
+        replan()
         if low { awake = false }     // la pause café ne vide pas la batterie
         guard plugged || low, showBattery else { return }
         charge = found
@@ -612,7 +677,11 @@ final class NotchModel: ObservableObject {
                     self.playback = Playback(position: found.position, duration: found.duration,
                                              read: Self.time, playing: self.track?.playing == true)
                 }
-                try? await Task.sleep(nanoseconds: 3_000_000_000)
+                // Écran éteint : on attend sans rien demander au lecteur.
+                repeat {
+                    let pause = self.isOpen ? 3 : self.plan.positionPause
+                    try? await Task.sleep(nanoseconds: UInt64(pause * 1_000_000_000))
+                } while self.asleep && !Task.isCancelled
             }
         }
     }
@@ -746,8 +815,9 @@ final class NotchModel: ObservableObject {
         agendaTask?.cancel()
         agendaTask = Task { [weak self] in
             while !Task.isCancelled {
-                self?.lookAhead()
-                try? await Task.sleep(nanoseconds: 30_000_000_000)
+                if self?.asleep != true { self?.lookAhead() }
+                let pause = self?.plan.agendaPause ?? 30
+                try? await Task.sleep(for: .seconds(pause), tolerance: .seconds(pause / 6))
             }
         }
     }

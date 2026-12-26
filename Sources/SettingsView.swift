@@ -333,6 +333,21 @@ struct SettingsView: View {
         }
         RowGroup("Le Mac") {
             row("cup.and.saucer.fill", .brown, "Pause café", "L'écran ne s'éteint plus, jusqu'à ce que tu la coupes", $model.awake, .coffee)
+            VStack(alignment: .leading, spacing: 8) {
+                HStack(spacing: 11) {
+                    RowIcon(symbol: "leaf.fill", color: .green)
+                    VStack(alignment: .leading, spacing: 1) {
+                        Text("Économie de batterie").font(.system(size: 13, weight: .medium))
+                        Text(savingNote).font(.system(size: 11)).foregroundColor(.secondary)
+                    }
+                    .fixedSize(horizontal: false, vertical: true)
+                }
+                Picker("Économie de batterie", selection: $model.saving) {
+                    ForEach(PowerSaving.allCases) { Text($0.name).tag($0) }
+                }
+                .pickerStyle(.segmented).labelsHidden()
+            }
+            .padding(12)
             row("speedometer", .pink, "Animations au maximum", rateNote, $model.fullRate, .halo)
         }
         RowGroup("L'app") {
@@ -341,6 +356,14 @@ struct SettingsView: View {
                 Binding(get: { model.openAtLogin }, set: { model.setOpenAtLogin($0) }), .dock)
             row("arrow.down.circle.fill", .blue, "Prévenir des mises à jour", "Un point bleu quand une version est prête",
                 $updater.notifies, .dock)
+        }
+    }
+
+    private var savingNote: String {
+        switch model.plan {
+        case .full: return model.saving == .auto ? "Pleine vitesse, le Mac est branché" : "Pleine vitesse, même sur batterie"
+        case .saver: return "En ce moment : barres et ambiance ralenties, ouvertures toujours fluides"
+        case .minimal: return "En ce moment : au minimum, la batterie est basse ou en mode économie"
         }
     }
 

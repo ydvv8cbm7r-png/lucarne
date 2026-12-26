@@ -131,6 +131,16 @@ check("pas à la première lecture", !NotchRules.plugChanged(from: nil, to: batt
 check("pas pour un simple pourcentage",
       !NotchRules.plugChanged(from: unplugged, to: BatteryState(percent: 79, charging: false, plugged: false)))
 
+// Batterie.
+func cell(_ percent: Int, _ plugged: Bool) -> BatteryState { BatteryState(percent: percent, charging: plugged, plugged: plugged) }
+check("branché : pleine vitesse", PowerPlan.current(.auto, battery: cell(10, true), lowPower: false) == .full)
+check("sur batterie : économie", PowerPlan.current(.auto, battery: cell(80, false), lowPower: false) == .saver)
+check("batterie basse ou mode économie : minimum", PowerPlan.current(.auto, battery: cell(20, false), lowPower: false) == .minimal
+      && PowerPlan.current(.auto, battery: cell(90, true), lowPower: true) == .minimal)
+check("Mac sans batterie : pleine vitesse", PowerPlan.current(.auto, battery: nil, lowPower: false) == .full)
+check("« Jamais » et « Toujours »", PowerPlan.current(.never, battery: cell(5, false), lowPower: true) == .full
+      && PowerPlan.current(.always, battery: cell(90, true), lowPower: false) == .saver)
+
 // Nouvelle version.
 check("0.10 passe après 0.9", Release.isNewer("0.10.0", than: "0.9.2") && !Release.isNewer("0.9.2", than: "0.10.0"))
 check("même version, pas de point", !Release.isNewer("0.8.1", than: "0.8.1") && !Release.isNewer("0.8", than: "0.8.0"))

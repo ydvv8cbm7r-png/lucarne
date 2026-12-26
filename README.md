@@ -53,6 +53,10 @@ Sur l'écran d'ambiance (style « Étirée »), Lucarne regarde ce qu'il y a sur
 
 Tu peux aussi donner ta propre vidéo à un album (mp4 ou mov) dans les réglages, onglet Ambiance : elle tourne en boucle à la place de la pochette. Elle est copiée dans `~/Library/Application Support/Lucarne/Vidéos`.
 
+## Batterie
+
+Branché, Lucarne va à la vitesse de l'écran. Sur batterie, tout ce qui bouge en continu ralentit (barres, disque, écran d'ambiance) ; les ouvertures et les alertes restent fluides. À 20 % ou en mode économie d'énergie, elle passe au minimum. Écran éteint ou verrouillé : plus d'animation ni d'analyse du son. Réglage « Économie de batterie », onglet Général.
+
 ## Mettre à jour
 
 Quand une version plus récente est publiée, un **point bleu** apparaît sur l'icône de la barre des menus, sur la roue dentée de l'encoche et sur la flèche des réglages. Rien ne s'installe sans ton clic.
