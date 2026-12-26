@@ -647,6 +647,14 @@ final class BackdropView: NSView {
             devant.x += vie.b.z * 0.012 * sin(t * 0.6);
             float3 c = vivante ? decor(fond, zones, derriere, r, vie, t, grain) : flou(image, uv, r, grain);
             float m = 0.0;
+            if (vie.b.y > 0.01) {
+                // Les flammes dansent, la pointe plus que la base, et leur contour avec elles.
+                float feu = min(1.0, vie.b.y) * smoothstep(0.03, 0.5, zones.sample(miroir, devant, level(2.5)).a);
+                float cime = 1.0 - smoothstep(0.0, 0.35, zones.sample(miroir, devant - float2(0.0, 0.10), level(3.0)).a);
+                feu *= 0.35 + 0.65 * cime;
+                devant += feu * float2(0.018 * sin(devant.y * 24.0 + t * 6.3) + 0.009 * sin(devant.y * 47.0 + t * 11.0),
+                                       0.018 * (bruit(float2(devant.x * 14.0, t * 4.5)) - 0.5) + 0.008 * sin(t * 9.0 + devant.x * 21.0));
+            }
             if (coupe > 0.5) {
                 sujet = masque.sample(net, devant).r;
                 m = smoothstep(0.5, 0.88, masque.sample(miroir, devant, level(0)).g);
