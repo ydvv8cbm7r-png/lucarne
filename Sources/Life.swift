@@ -222,7 +222,7 @@ enum LifeMap {
         let flames = hot.blurred(2)
         // Une forme qui tranche (la lune, un phare, un bâtiment) reste en place : elle se dédoublerait en dérivant.
         var shapes = Field(side: side)
-        for i in 0..<count { shapes.at[i] = smooth(0.10, 0.24, abs(luma.at[i] - around.at[i])) }
+        for i in 0..<count { shapes.at[i] = smooth(0.06, 0.18, abs(luma.at[i] - around.at[i])) }
         shapes = shapes.blurred(max(2, side / 32))
         // Une lumière : un point bien plus clair que ce qui l'entoure.
         var spots = Field(side: side)
