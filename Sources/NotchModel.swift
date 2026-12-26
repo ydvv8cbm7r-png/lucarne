@@ -78,10 +78,6 @@ final class NotchModel: ObservableObject {
     @Published var saving = PowerSaving.auto {
         didSet { defaults.set(saving.rawValue, forKey: "powerSaving"); replan() }
     }
-    /// Une animation d'accueil quand le Mac est déverrouillé.
-    @Published var greets = true { didSet { defaults.set(!greets, forKey: "noGreeting") } }
-    private var welcoming = false
-    private var welcomeTask: Task<Void, Never>?
     /// Ce que la batterie permet en ce moment.
     @Published private(set) var plan = PowerPlan.full
     var planChanged: () -> Void = {}
@@ -279,7 +275,6 @@ final class NotchModel: ObservableObject {
         swipes = !defaults.bool(forKey: "noSwipes")
         fullRate = !defaults.bool(forKey: "noFullRate")
         FrameClock.fullRate = fullRate
-        greets = !defaults.bool(forKey: "noGreeting")
         saving = PowerSaving(rawValue: defaults.integer(forKey: "powerSaving")) ?? .auto
         ambientStyle = defaults.string(forKey: "ambientStyle").flatMap(AmbientStyle.init) ?? .stretched
         ambientMotion = (defaults.object(forKey: "ambientMotion") as? Int).flatMap(AmbientMotion.init) ?? .alive
@@ -349,11 +344,7 @@ final class NotchModel: ObservableObject {
             [weak self] _ in MainActor.assumeIsolated { self?.locked = true }
         }
         session.addObserver(forName: Notification.Name("com.apple.screenIsUnlocked"), object: nil, queue: .main) {
-            [weak self] _ in MainActor.assumeIsolated {
-                self?.locked = false
-                // Le temps que l'écran verrouillé s'efface.
-                if self?.greets == true { self?.welcome(after: 0.35) }
-            }
+            [weak self] _ in MainActor.assumeIsolated { self?.locked = false }
         }
         replan()
     }
@@ -367,23 +358,6 @@ final class NotchModel: ObservableObject {
     }
 
     var discTurningSoon: Bool { platter.spinning }
-
-    /// Joue l'animation du déverrouillage.
-    func welcome(after delay: Double = 0) {
-        welcomeTask?.cancel()
-        welcomeTask = Task { [weak self] in
-            try? await Task.sleep(nanoseconds: UInt64(delay * 1_000_000_000))
-            guard !Task.isCancelled, let self = self, !self.isOpen, !self.ambient else { return }
-            self.lookAround()
-            self.welcoming = true
-            self.update()
-            try? await Task.sleep(nanoseconds: 1_900_000_000)
-            // Annulée par une nouvelle animation : c'est elle qui refermera.
-            guard !Task.isCancelled else { return }
-            self.welcoming = false
-            self.update()
-        }
-    }
 
     /// Essai : comme si l'écran s'éteignait.
     func rehearseSleep(_ off: Bool) { screenOff = off }
@@ -472,8 +446,8 @@ final class NotchModel: ObservableObject {
         if let next = next, next != lastActivity { lastActivity = next }
         if let next = next, next.isAlert, next != lastAlert { lastAlert = next }
         if next != activity { activity = next }
-        let below = isOpen || (welcoming && !hushed) ? nil : NotchRules.banner(for: next, song: announcement)
-        let wanted = NotchRules.state(open: isOpen, activity: next, welcome: welcoming && !hushed)
+        let below = isOpen ? nil : NotchRules.banner(for: next, song: announcement)
+        let wanted = NotchRules.state(open: isOpen, activity: next)
         if wanted != state {
             leaving = state == .open
             state = wanted

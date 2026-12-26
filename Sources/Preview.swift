@@ -3,7 +3,7 @@ import SwiftUI
 /// Ce que l'aperçu des réglages est en train de montrer.
 enum Demo: Equatable {
     case style, wings, halo, title, files, agenda, mirror, timer
-    case battery, reminder, levels, hover, swipe, fullScreen, dock, coffee, ambient, unlock
+    case battery, reminder, levels, hover, swipe, fullScreen, dock, coffee, ambient
 }
 
 /// Un haut d'écran en miniature, avec l'encoche : on voit ce que fait un réglage avant de le changer.
@@ -22,7 +22,6 @@ struct PreviewStage: View {
         switch demo {
         case .style, .files, .agenda, .mirror, .timer, .hover: return CGSize(width: 262, height: 96)
         case .title, .reminder: return CGSize(width: 204, height: strip + 22)
-        case .unlock: return CGSize(width: 112, height: 92)
         case .fullScreen, .dock, .ambient: return CGSize(width: 112, height: strip - 3)
         default: return CGSize(width: 204, height: strip)
         }
@@ -114,7 +113,6 @@ struct PreviewStage: View {
         case .agenda: opened(agenda)
         case .mirror: opened(mirror)
         case .timer: opened(timer)
-        case .unlock: UnlockGlyph(size: 44, loops: true).frame(maxWidth: .infinity, maxHeight: .infinity).padding(.top, 14)
         case .fullScreen, .dock, .ambient: Color.clear
         }
     }

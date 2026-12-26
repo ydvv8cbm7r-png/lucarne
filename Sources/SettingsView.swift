@@ -332,12 +332,6 @@ struct SettingsView: View {
             row("hand.draw.fill", .orange, "Balayer à deux doigts", "Côtés : change de morceau. Bas : ouvre. Haut : ferme.", $model.swipes, .swipe)
         }
         RowGroup("Le Mac") {
-            row("lock.open.fill", .green, "Accueil au déverrouillage", "Une animation sous l'encoche, façon Face ID", $model.greets, .unlock)
-            if model.greets {
-                Row("play.circle.fill", .gray, "Voir l'animation", note: "Sans verrouiller ton Mac") {
-                    Button("Essayer") { model.welcome(after: 0.1) }.controlSize(.small)
-                }
-            }
             row("cup.and.saucer.fill", .brown, "Pause café", "L'écran ne s'éteint plus, jusqu'à ce que tu la coupes", $model.awake, .coffee)
             VStack(alignment: .leading, spacing: 8) {
                 HStack(spacing: 11) {

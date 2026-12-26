@@ -1167,21 +1167,6 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMe
             model.rehearseSleep(false)
             check("l'écran se rallume : les barres repartent", model.meter.clock.running)
             model.saving = .auto
-            model.welcome()
-        case 183:
-            checkShape("carré du déverrouillage", .welcome)
-            photograph("53-accueil-debut", size: CGSize(width: 320, height: 140))
-        case 184: photograph("54-accueil-fin", size: CGSize(width: 320, height: 140))
-        case 185: break
-        case 186, 187, 188: break
-        case 189:
-            check("l'encoche se referme après l'accueil", model.state != .welcome)
-            state.page = .general
-            toggleDrop()
-        case 190, 191: break
-        case 192:
-            photographAll("55-reglages-general")
-            toggleDrop()
         default:
             model.clearShelf()
             try? FileManager.default.removeItem(at: sample)
