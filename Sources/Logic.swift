@@ -635,6 +635,25 @@ enum Mood: String, CaseIterable, Identifiable {
     }
 }
 
+extension NowPlaying {
+    /// L'artiste sans ses invités, pour reconnaître un album d'un morceau à l'autre.
+    var mainArtist: String {
+        var name = artist
+        for mark in [" feat", " ft.", ", ", " & ", " (feat"] {
+            if let cut = name.range(of: mark, options: .caseInsensitive) { name = String(name[..<cut.lowerBound]) }
+        }
+        return name.trimmingCharacters(in: .whitespaces)
+    }
+}
+
+/// À quel point les pochettes bougent.
+enum AmbientMotion: Int, CaseIterable, Identifiable {
+    case still = 0, calm, alive, strong
+    var id: Int { rawValue }
+    var name: String { ["Aucun", "Calme", "Vivant", "Intense"][rawValue] }
+    var force: Float { [0, 0.5, 1, 1.5][rawValue] }
+}
+
 /// Les trois dessins de l'écran d'ambiance.
 enum AmbientStyle: String, CaseIterable, Identifiable {
     case stretched, framed, colors

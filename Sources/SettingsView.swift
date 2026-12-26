@@ -246,6 +246,32 @@ struct SettingsView: View {
             }
             .padding(10)
         }
+        RowGroup("Le mouvement") {
+            VStack(alignment: .leading, spacing: 8) {
+                HStack(spacing: 11) {
+                    RowIcon(symbol: "wind", color: .teal)
+                    VStack(alignment: .leading, spacing: 1) {
+                        Text("Pochette vivante").font(.system(size: 13, weight: .medium))
+                        Text("Fumée, eau, flammes et lumières s'animent").font(.system(size: 11)).foregroundColor(.secondary)
+                    }
+                    .fixedSize(horizontal: false, vertical: true)
+                }
+                Picker("Pochette vivante", selection: $model.ambientMotion) {
+                    ForEach(AmbientMotion.allCases) { Text($0.name).tag($0) }
+                }
+                .pickerStyle(.segmented).labelsHidden()
+            }
+            .padding(12)
+            Row("film.fill", .pink, "Ta vidéo pour cet album", note: filmNote) {
+                HStack(spacing: 6) {
+                    if model.film != nil, let track = model.track {
+                        Button("Retirer") { model.removeFilm(for: track) }
+                    }
+                    Button("Choisir…") { model.chooseFilm() }.disabled(model.track == nil)
+                }
+                .controlSize(.small)
+            }
+        }
         RowGroup("Quand") {
             VStack(alignment: .leading, spacing: 8) {
                 HStack(spacing: 11) {
@@ -269,6 +295,12 @@ struct SettingsView: View {
         }
         Text("L'écran d'ambiance ne verrouille pas ton Mac. Échap le ferme.")
             .font(.system(size: 11)).foregroundColor(.secondary)
+    }
+
+    private var filmNote: String {
+        guard let track = model.track else { return "Lance un morceau de l'album d'abord" }
+        let album = track.album.isEmpty ? track.title : track.album
+        return model.film == nil ? "En boucle, à la place de la pochette de « \(album) »" : "Une vidéo remplace la pochette de « \(album) »"
     }
 
     // MARK: Alertes

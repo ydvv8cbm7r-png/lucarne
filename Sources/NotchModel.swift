@@ -79,6 +79,24 @@ final class NotchModel: ObservableObject {
     @Published var ambientStyle = AmbientStyle.stretched {
         didSet { defaults.set(ambientStyle.rawValue, forKey: "ambientStyle") }
     }
+    @Published var ambientMotion = AmbientMotion.alive {
+        didSet { defaults.set(ambientMotion.rawValue, forKey: "ambientMotion") }
+    }
+    /// Une vidéo est rangée pour l'album en cours ; le compteur change à chaque ajout ou retrait.
+    @Published private(set) var filmChanges = 0
+    var film: URL? { track.flatMap { AlbumFilm.find($0) } }
+
+    func keepFilm(_ url: URL, for track: NowPlaying) throws {
+        try AlbumFilm.keep(url, for: track)
+        filmChanges += 1
+    }
+
+    func removeFilm(for track: NowPlaying) {
+        AlbumFilm.remove(for: track)
+        filmChanges += 1
+    }
+
+    var chooseFilm: () -> Void = {}
     @Published var ambientAwake = true { didSet { defaults.set(!ambientAwake, forKey: "noAmbientAwake") } }
     @Published var ambientIdle = 0 { didSet { defaults.set(ambientIdle, forKey: "ambientIdle") } }
     /// Il est affiché : la musique est déjà en grand, l'encoche ne garde que les alertes.
@@ -247,6 +265,7 @@ final class NotchModel: ObservableObject {
         fullRate = !defaults.bool(forKey: "noFullRate")
         FrameClock.fullRate = fullRate
         ambientStyle = defaults.string(forKey: "ambientStyle").flatMap(AmbientStyle.init) ?? .stretched
+        ambientMotion = (defaults.object(forKey: "ambientMotion") as? Int).flatMap(AmbientMotion.init) ?? .alive
         ambientAwake = !defaults.bool(forKey: "noAmbientAwake")
         ambientIdle = defaults.integer(forKey: "ambientIdle")
         coverStyle = defaults.string(forKey: "coverStyle").flatMap(CoverStyle.init) ?? .turntable

@@ -2,6 +2,7 @@ import AppKit
 import ApplicationServices
 @preconcurrency import AVFoundation
 import CoreServices
+import UniformTypeIdentifiers
 import SwiftUI
 
 @main
@@ -57,6 +58,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMe
             self?.notch.dismiss()
             self?.ambient.open()
         }
+        model.chooseFilm = { [weak self] in self?.chooseFilm() }
         _ = ambient     // il guette déjà l'inactivité
         previewMeter.screen = { NotchController.screen() }
         drop.changed = { [weak self] in self?.updatePreview() }
@@ -68,6 +70,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMe
             MenuBarDot.set(version != nil, on: self?.item.button)
             self?.item.button?.toolTip = version.map { "Lucarne : la version \($0) est prête" }
         }
+        if let folder = ProcessInfo.processInfo.environment["LUCARNE_VIE"] { renderCovers(URL(fileURLWithPath: folder)); return }
         notch.place()
         model.start()
 
@@ -174,6 +177,54 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMe
         item.menu = menu
         item.button?.performClick(nil)
         item.menu = nil
+    }
+
+    /// Choisit une vidéo pour l'album en cours, qui remplacera sa pochette sur l'écran d'ambiance.
+    private func chooseFilm() {
+        guard let track = model.track else { return }
+        drop.close()
+        NSApp.activate(ignoringOtherApps: true)
+        let album = track.album.isEmpty ? track.title : track.album
+        let picker = NSOpenPanel()
+        picker.allowedContentTypes = [.mpeg4Movie, .quickTimeMovie]
+        picker.message = "Choisis une vidéo pour « \(album) ». Elle tournera en boucle, sans le son."
+        picker.prompt = "Choisir"
+        guard picker.runModal() == .OK, let url = picker.url else { return }
+        do {
+            try model.keepFilm(url, for: track)
+            model.openAmbient()
+        } catch {
+            NSAlert(error: error).runModal()
+        }
+    }
+
+    /// Essai : dessine chaque pochette d'un dossier à plusieurs instants, puis quitte.
+    private func renderCovers(_ folder: URL) {
+        let backdrop = BackdropView(frame: NSRect(x: 0, y: 0, width: 1470, height: 956))
+        func save(_ image: CGImage, _ name: String) {
+            let data = NSBitmapImageRep(cgImage: image).representation(using: .jpeg, properties: [.compressionFactor: 0.85])
+            try? data?.write(to: folder.appendingPathComponent(name + ".jpg"))
+        }
+        let files = ((try? FileManager.default.contentsOfDirectory(at: folder, includingPropertiesForKeys: nil)) ?? [])
+            .filter { $0.pathExtension == "png" }.sorted { $0.path < $1.path }
+        for file in files {
+            guard let picture = NSImage(contentsOf: file)?.cgImage(forProposedRect: nil, context: nil, hints: nil) else { continue }
+            let began = Date()
+            guard let art = AmbientArt(picture) else { continue }
+            let name = file.deletingPathExtension().lastPathComponent
+            print("SONDE vie \(name) : analyse \(String(format: "%.2f", Date().timeIntervalSince(began))) s, \(art.life)")
+            backdrop.show(art, at: true)
+            var cost = 0.0
+            let count = Int(ProcessInfo.processInfo.environment["LUCARNE_IMAGES"] ?? "") ?? 4
+            for k in 0..<count {
+                let moment = count > 10 ? Float(k) / 30 + 3 : 3 + Float(k) * 1.7
+                guard let made = backdrop.still(at: moment, width: 1280, height: 832, bass: count > 10 ? 0.5 * pow(max(0, 1 - Float(k % 15) / 9), 2) : Float(k % 2) * 0.6) else { break }
+                cost += made.cost
+                save(made.image, "\(name)-\(String(format: "%03d", k))")
+            }
+            print("SONDE vie \(name) : \(String(format: "%.1f", cost / Double(count) * 1000)) ms par image")
+        }
+        exit(0)
     }
 
     @objc private func openAmbient() { model.openAmbient() }

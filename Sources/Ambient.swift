@@ -36,6 +36,7 @@ final class AmbientController: NSObject {
     private var preparing: Task<Void, Never>?
     private var watching: Task<Void, Never>?
     private var picture: ObjectIdentifier?
+    private var filmKey: String?
     private var vigil: NSObjectProtocol?
     private var alone = false          // ouvert de lui-même : le moindre geste le referme
     private var openedAt = 0.0
@@ -64,6 +65,8 @@ final class AmbientController: NSObject {
         shown.setFrame(screen.frame, display: true)
         backdrop?.moving = !NSWorkspace.shared.accessibilityDisplayShouldReduceMotion
         backdrop?.style = model.ambientStyle
+        backdrop?.force = model.ambientMotion.force
+        filmKey = nil
         state.minute = Date()
         picture = nil
         refreshArt(at: true)
@@ -98,6 +101,8 @@ final class AmbientController: NSObject {
             MainActor.assumeIsolated {
                 guard let self = self, !self.isOpen else { return }
                 self.clock.stop()
+                self.backdrop?.film?.pause()
+                self.backdrop?.film = nil
                 panel.orderOut(nil)
             }
         })
@@ -144,6 +149,8 @@ final class AmbientController: NSObject {
     private func tick(_ elapsed: Double) {
         guard let backdrop = backdrop else { return }
         backdrop.style = model.ambientStyle
+        backdrop.force = model.ambientMotion.force
+        refreshFilm()
         refreshArt(at: false)
         let now = Date()
         if Calendar.current.component(.minute, from: now) != Calendar.current.component(.minute, from: state.minute) { state.minute = now }
@@ -151,6 +158,21 @@ final class AmbientController: NSObject {
         backdrop.setClock(time: AmbientText.time(state.minute), date: AmbientText.date(state.minute),
                           top: safe + backdrop.bounds.height * 0.035)
         backdrop.step(elapsed)
+    }
+
+    /// La vidéo rangée pour cet album, s'il y en a une.
+    private func refreshFilm() {
+        let key = "\(model.track?.mainArtist ?? "")|\(model.track?.album ?? "")|\(model.track?.title ?? "")|\(model.filmChanges)"
+        guard key != filmKey else { return }
+        filmKey = key
+        // « Réduire les animations » : la pochette seule, posée.
+        let url = backdrop?.moving == true ? model.film : nil
+        guard url != backdrop?.film?.url || url == nil else { return }
+        let had = backdrop?.film != nil
+        backdrop?.film?.pause()
+        backdrop?.film = url.map { AlbumFilm($0) }
+        backdrop?.film?.play()
+        if had, url == nil { picture = nil }      // la pochette revient
     }
 
     /// Prépare la pochette hors du fil principal quand elle change.
@@ -166,7 +188,8 @@ final class AmbientController: NSObject {
         preparing = Task { [weak self] in
             let art = await Task.detached(priority: .userInitiated) { source.flatMap { AmbientArt($0) } ?? AmbientArt.plain(tint) }.value
             guard let self = self, !Task.isCancelled, let art = art else { return }
-            self.backdrop?.show(art)
+            // La vidéo de l'album est déjà à l'écran : la pochette ne la remplace pas.
+            if self.backdrop?.film?.started != true { self.backdrop?.show(art) }
         }
     }
 
