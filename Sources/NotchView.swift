@@ -526,9 +526,10 @@ struct OpenPanel: View {
                 }
                 Button { model.openSettings() } label: {
                     Image(systemName: "gearshape.fill").font(.system(size: 13))
+                        .overlay(alignment: .topTrailing) { UpdateDot(shown: model.updateReady, size: 6).offset(x: 2, y: -2) }
                 }
                 .buttonStyle(LivelyButtonStyle(grow: 1.2))
-                .help("Réglages de Lucarne")
+                .help(model.updateReady ? "Réglages : une nouvelle version est prête" : "Réglages de Lucarne")
             }
             .frame(width: side, alignment: .trailing)
         }

@@ -49,6 +49,8 @@ Dans le Terminal :
 
 ## Mettre à jour
 
+Quand une version plus récente est publiée, un **point bleu** apparaît sur l'icône de la barre des menus, sur la roue dentée de l'encoche et sur la flèche des réglages. Rien ne s'installe sans ton clic.
+
 Dans les réglages, clique sur la flèche en haut à droite (ou clic droit sur l'icône de la barre des menus, puis **Mettre à jour…**). L'app télécharge la dernière version de ce dépôt, la compile sur ton Mac, se remplace et redémarre ; compte une à deux minutes. En cas d'échec, l'ancienne version reste en place et le détail est dans `~/Library/Logs/Lucarne-maj.log`.
 
 ## Autorisations
@@ -66,7 +68,7 @@ Après une mise à jour, macOS les redemande : le script d'installation efface l
 
 ## Vie privée
 
-Aucune mesure d'audience. Deux appels réseau seulement : quand Musique ne donne pas la pochette (souvent le cas d'un morceau en streaming hors bibliothèque), Lucarne envoie le titre et l'artiste à la recherche d'Apple (iTunes), ce qui se coupe dans les réglages ; et quand tu cliques sur « Mettre à jour », elle télécharge la dernière version depuis GitHub. Le son de la musique est analysé à la volée, jamais enregistré ni envoyé. L'image de la caméra n'est ni enregistrée ni envoyée. Le lien d'une réunion est cherché sur ton Mac, et ouvert seulement quand tu cliques sur « Rejoindre ». Sont enregistrés sur le Mac, et seulement là : les réglages, le minuteur en cours, les emplacements des fichiers posés, et deux journaux dans `~/Library/Logs` (la dernière mise à jour, et les démarrages et arrêts de la caméra, sans image).
+Aucune mesure d'audience. Trois appels réseau seulement : toutes les trois heures environ, et à l'ouverture des réglages, Lucarne lit sur GitHub le numéro de la dernière version (ce qui se coupe avec « Prévenir des mises à jour ») ; quand Musique ne donne pas la pochette (souvent le cas d'un morceau en streaming hors bibliothèque), Lucarne envoie le titre et l'artiste à la recherche d'Apple (iTunes), ce qui se coupe dans les réglages ; et quand tu cliques sur « Mettre à jour », elle télécharge la dernière version depuis GitHub. Le son de la musique est analysé à la volée, jamais enregistré ni envoyé. L'image de la caméra n'est ni enregistrée ni envoyée. Le lien d'une réunion est cherché sur ton Mac, et ouvert seulement quand tu cliques sur « Rejoindre ». Sont enregistrés sur le Mac, et seulement là : les réglages, le minuteur en cours, les emplacements des fichiers posés, et deux journaux dans `~/Library/Logs` (la dernière mise à jour, et les démarrages et arrêts de la caméra, sans image).
 
 ## Limites de cette première version
 

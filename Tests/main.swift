@@ -130,6 +130,13 @@ check("pas à la première lecture", !NotchRules.plugChanged(from: nil, to: batt
 check("pas pour un simple pourcentage",
       !NotchRules.plugChanged(from: unplugged, to: BatteryState(percent: 79, charging: false, plugged: false)))
 
+// Nouvelle version.
+check("0.10 passe après 0.9", Release.isNewer("0.10.0", than: "0.9.2") && !Release.isNewer("0.9.2", than: "0.10.0"))
+check("même version, pas de point", !Release.isNewer("0.8.1", than: "0.8.1") && !Release.isNewer("0.8", than: "0.8.0"))
+check("numéro illisible ignoré", !Release.isNewer("", than: "0.8.1") && !Release.isNewer("1.x", than: "0.8.1") && !Release.isNewer("1.0", than: ""))
+check("numéro lu dans un Info.plist", Release.version(inPlist: Data("<plist version=\"1.0\"><dict><key>CFBundleShortVersionString</key><string>1.2.3</string></dict></plist>".utf8)) == "1.2.3")
+check("page d'erreur ignorée", Release.version(inPlist: Data("404: Not Found".utf8)) == nil)
+
 // Fichiers posés.
 let a = URL(fileURLWithPath: "/tmp/a.txt"), b = URL(fileURLWithPath: "/tmp/b.txt")
 check("le dernier en tête, sans doublon", Shelf.adding([b, b], to: [a, b]) == [b, a])

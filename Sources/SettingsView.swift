@@ -85,14 +85,17 @@ struct SettingsView: View {
             if case .failed = updater.status {
                 HeaderButton(symbol: "doc.text", help: "Voir le détail de l'échec") { NSWorkspace.shared.open(updater.log) }
             }
-            HeaderButton(symbol: "arrow.down.circle", help: "Mettre à jour Lucarne") { updater.start() }
+            HeaderButton(symbol: "arrow.down.circle", help: updater.available.map { "Installer la version \($0)" } ?? "Mettre à jour Lucarne") { updater.start() }
                 .disabled(updater.busy)
+                .overlay(alignment: .topTrailing) { UpdateDot(shown: updater.available != nil, size: 9) }
             HeaderButton(symbol: "power", help: "Quitter Lucarne") { NSApp.terminate(nil) }
         }
     }
 
     @ViewBuilder private var status: some View {
         switch updater.status {
+        case .idle where updater.available != nil, .installed where updater.available != nil:
+            Text("La version \(updater.available ?? "") est prête").foregroundColor(Color(nsColor: .systemBlue))
         case .idle: Text("Version \(Self.version)")
         case .working(let step):
             HStack(spacing: 6) { ProgressView().controlSize(.mini); Text(step) }
@@ -304,6 +307,8 @@ struct SettingsView: View {
             row("dock.rectangle", .indigo, "Icône dans le Dock", nil, $model.showDock, .dock)
             row("power", .green, "Ouvrir au démarrage du Mac", nil,
                 Binding(get: { model.openAtLogin }, set: { model.setOpenAtLogin($0) }), .dock)
+            row("arrow.down.circle.fill", .blue, "Prévenir des mises à jour", "Un point bleu quand une version est prête",
+                $updater.notifies, .dock)
         }
     }
 

@@ -63,6 +63,11 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMe
         model.dockChanged = { [weak self] in
             self?.perform(#selector(AppDelegate.applyDockPolicy), with: nil, afterDelay: 0, inModes: [.common])
         }
+        updater.availableChanged = { [weak self] version in
+            self?.model.updateReady = version != nil
+            MenuBarDot.set(version != nil, on: self?.item.button)
+            self?.item.button?.toolTip = version.map { "Lucarne : la version \($0) est prête" }
+        }
         notch.place()
         model.start()
 
@@ -72,6 +77,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMe
             return
         }
         notch.watchFullScreen()
+        updater.watchReleases()
         if (model.showDock || updater.status == .installed) && !launchedAtLogin {
             showWindow()  // ouverte à la main ; au démarrage du Mac, elle reste discrète
         }
@@ -129,7 +135,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMe
     }
 
     func validateMenuItem(_ item: NSMenuItem) -> Bool {
-        item.action == #selector(update) ? !updater.busy : true
+        guard item.action == #selector(update) else { return true }
+        item.title = updater.available.map { "Installer la version \($0)…" } ?? "Mettre à jour…"
+        return !updater.busy
     }
 
     // MARK: Fenêtre, Dock et menus
@@ -172,6 +180,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMe
 
     private func toggleDrop() {
         if drop.isShown { drop.close(); return }
+        updater.lookSoon(after: 600)
         guard let button = item.button, let host = button.window else { return }
         let anchor = host.convertToScreen(button.convert(button.bounds, to: nil))
         guard let screen = host.screen ?? NotchController.screen() else { return }
@@ -190,6 +199,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMe
     /// La fenêtre des réglages. Par-dessus une app en plein écran, macOS ne la montrerait pas :
     /// le panneau se déroule alors sous l'encoche.
     @objc private func showWindow() {
+        updater.lookSoon(after: 600)
         if let screen = NotchController.screen(), FullScreenWatcher.isFullScreen(screen) {
             model.refreshSettings()
             drop.show(under: model.geometry.frame(model.geometry.notch), on: screen)
@@ -376,6 +386,18 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMe
         camera.executableURL = URL(fileURLWithPath: "/usr/sbin/screencapture")
         let left = Int(model.geometry.screen.midX - size.width / 2)
         camera.arguments = ["-x", "-R", "\(left),0,\(Int(size.width)),\(Int(size.height))",
+                            folder + "/" + name + ".png"]
+        if (try? camera.run()) != nil { camera.waitUntilExit() }
+    }
+
+    /// L'icône de la barre des menus, de près.
+    private func photographIcon(_ name: String) {
+        guard let folder = ProcessInfo.processInfo.environment["LUCARNE_APERCUS"],
+              let button = item.button, let host = button.window, let screen = host.screen else { return }
+        let place = host.convertToScreen(button.convert(button.bounds, to: nil)).insetBy(dx: -40, dy: 0)
+        let camera = Process()
+        camera.executableURL = URL(fileURLWithPath: "/usr/sbin/screencapture")
+        camera.arguments = ["-x", "-R", "\(Int(place.minX)),\(Int(screen.frame.maxY - place.maxY)),\(Int(place.width)),\(Int(place.height))",
                             folder + "/" + name + ".png"]
         if (try? camera.run()) != nil { camera.waitUntilExit() }
     }
@@ -980,6 +1002,30 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMe
             photographAll("48-reglages-ambiance")
             toggleDrop()
             model.ambientStyle = .stretched
+            // Le point bleu : une très vieille version trouve celle de GitHub, la dernière ne trouve rien.
+            Task { await updater.look(installed: "0.0.1") }
+        case 134, 135, 136, 137: break
+        case 138:
+            check("nouvelle version repérée sur GitHub", updater.available != nil && model.updateReady,
+                  "(\(updater.available ?? "aucune"))")
+            check("point bleu sur l'icône", item.button?.subviews.contains { $0 is MenuBarDot } == true)
+            photographIcon("49-point-icone")
+            model.setOpen(true)
+        case 139, 140: break
+        case 141:
+            photographAll("50-point-encoche")
+            notch.dismiss()
+            state.page = .general
+            toggleDrop()
+        case 142, 143: break
+        case 144:
+            photographAll("51-point-reglages")
+            toggleDrop()
+            Task { await updater.look(installed: "999.0") }
+        case 145, 146, 147, 148: break
+        case 149:
+            check("à jour : plus de point", updater.available == nil && !model.updateReady
+                  && item.button?.subviews.contains { $0 is MenuBarDot } == false)
         default:
             model.clearShelf()
             try? FileManager.default.removeItem(at: sample)

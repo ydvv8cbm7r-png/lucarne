@@ -188,6 +188,7 @@ final class NotchModel: ObservableObject {
     var lookForFullScreen: () -> Void = {}
     var stateChanged: () -> Void = {}
     var dockChanged: () -> Void = {}
+    @Published var updateReady = false     // une nouvelle version attend : point bleu sur la roue dentée
     var openSettings: () -> Void = {}
     var openAmbient: () -> Void = {}
     /// Pour les essais : note ce qu'une autre app vient d'envoyer.
