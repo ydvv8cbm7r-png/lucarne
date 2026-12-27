@@ -43,7 +43,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMe
             check("un glissement de volume ne noie pas l'écran d'ambiance", shown.placed <= shown.spent * 32 + 2)
             check("il ne rallume pas les boutons", !ambient.state.controls)
             try? await Task.sleep(nanoseconds: 300_000_000)
-            check("le dernier volume est affiché", model.activity == .level(LevelNotice(kind: .volume, value: 0.99)))
+            check("le dernier volume est affiché", ambient.gauge.notice == LevelNotice(kind: .volume, value: 0.99) && model.level == nil)
+            if turn == 1 { photographAll("53-ambiance-volume") }
             try? await Task.sleep(nanoseconds: 2_200_000_000)
         }
     }

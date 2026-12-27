@@ -56,6 +56,7 @@ final class AmbientController: NSObject {
     private var watching: Task<Void, Never>?
     private var picture: Int?
     private var spot = NSPoint.zero
+    let gauge = GaugeView(frame: .zero)
     private var ready: (mark: Int, family: Int, art: AmbientArt, awake: Bool)?
     private var cooking: Task<Void, Never>?
     private var filmKey: String?
@@ -179,6 +180,7 @@ final class AmbientController: NSObject {
         guard isOpen, let panel = panel else { return }
         state.shown = false
         state.controls = false
+        gauge.dismiss()
         fading?.cancel()
         model.ambient = false
         letSleep()
@@ -219,11 +221,12 @@ final class AmbientController: NSObject {
             return (bars[0] + bars[1]) / 2
         }
         state.follow(model)
+        model.ambientLevel = { [weak self] in self?.gauge.show($0) }
         let host = NSHostingView(rootView: AmbientView(model: model, state: state, metal: back.ready,
                                                        close: { [weak self] in self?.close() }))
         host.sizingOptions = []
         let box = NSView()
-        for view in [back, host] {
+        for view in [back, host, gauge] {
             view.autoresizingMask = [.width, .height]
             box.addSubview(view)
         }

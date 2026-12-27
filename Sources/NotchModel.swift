@@ -524,6 +524,7 @@ final class NotchModel: ObservableObject {
         }
     }
 
+    var ambientLevel: (LevelNotice) -> Void = { _ in }
     private var queued: LevelNotice?
     private var placedAt = 0.0
     private var slidAt = -10.0
@@ -534,6 +535,8 @@ final class NotchModel: ObservableObject {
 
     private func place(_ found: LevelNotice) {
         placedAt = ProcessInfo.processInfo.systemUptime
+        // Sur l'écran d'ambiance, l'encoche ne bouge pas : une jauge légère s'en charge.
+        if ambient, !rough { placed += 1; ambientLevel(found); return }
         // Le même pourcentage : rien à redessiner, il reste seulement affiché.
         if let level = level, level.kind == found.kind, abs(level.value - found.value) < 0.002 { fadeNotice(); return }
         placed += 1
