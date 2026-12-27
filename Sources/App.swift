@@ -39,6 +39,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMe
             _ = await slide("avant", turn, volume: true)
             model.rough = false
             ambient.state.follow(model)
+            // L'ancien affichage finit de s'effacer avant la mesure suivante.
+            try? await Task.sleep(nanoseconds: 3_000_000_000)
             let shown = await slide("maintenant", turn, volume: true)
             check("un glissement de volume ne noie pas l'écran d'ambiance", shown.placed <= shown.spent * 32 + 2)
             check("il ne rallume pas les boutons", !ambient.state.controls)
