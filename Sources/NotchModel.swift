@@ -178,7 +178,27 @@ final class NotchModel: ObservableObject {
     @Published private(set) var lastAlert: Activity? = nil
     @Published private(set) var countdown: Countdown? = nil
     /// La carte du minuteur est ouverte, à la place des fichiers.
-    @Published var timerOpen = false { didSet { if timerOpen && mirrorOn { mirrorOn = false } } }
+    @Published var timerOpen = false { didSet { if timerOpen { if mirrorOn { mirrorOn = false }; if clipsOpen { clipsOpen = false } } } }
+    /// La carte des copies récentes est ouverte, à la place des fichiers.
+    @Published var clipsOpen = false { didSet { if clipsOpen { if mirrorOn { mirrorOn = false }; if timerOpen { timerOpen = false } } } }
+    @Published private(set) var clips: [ClipItem] = []
+    /// L'élément qu'on vient de recopier : une coche le confirme.
+    @Published private(set) var clipped: UUID? = nil
+    /// Garder les dernières copies. Éteint au départ : c'est à chacun de le vouloir.
+    @Published var showClips = false {
+        didSet {
+            defaults.set(showClips, forKey: "clips")
+            if showClips { clipboard.start() } else { clipsOpen = false; clipboard.stop() }
+        }
+    }
+    /// L'encoche dit quand le son change de sortie.
+    @Published var showSound = true { didSet { defaults.set(!showSound, forKey: "noSoundOutput") } }
+    /// Un paysage à l'heure qu'il est, quand rien ne joue sur l'écran d'ambiance.
+    @Published var ambientSky = true { didSet { defaults.set(!ambientSky, forKey: "noAmbientSky") } }
+    /// La lecture aléatoire ; nil tant que le lecteur ne l'a pas dit.
+    @Published private(set) var shuffled: Bool? = nil
+    /// Le volume montré par la carte de la musique.
+    @Published private(set) var loudness = 1.0
     /// La bande descendue sous l'encoche fermée.
     @Published private(set) var banner: Banner? = nil
     /// Où en est le morceau, pour la barre d'avancement.
@@ -209,13 +229,14 @@ final class NotchModel: ObservableObject {
     @Published var mirrorOn = false {
         didSet {
             if mirrorOn { camera.start() } else { camera.stop() }
-            if mirrorOn && timerOpen { timerOpen = false }
+            if mirrorOn { if timerOpen { timerOpen = false }; if clipsOpen { clipsOpen = false } }
         }
     }
 
     let meter = LevelMeter()
     let camera = CameraMirror()
     let thumbnails = Thumbnails()
+    let clipboard = ClipboardWatcher()
 
     /// Fournis par l'application.
     var lookForFullScreen: () -> Void = {}
@@ -239,6 +260,9 @@ final class NotchModel: ObservableObject {
     private var looked = Date.distantPast
     private var advertised: Bool?
     private var charge: BatteryState?
+    private var sound: SoundOutput?
+    private var soundTimer: Task<Void, Never>?
+    private var clippedTimer: Task<Void, Never>?
     private var rung: Double?
     private var coming: NextEvent?
     private var told = Set<String>()
@@ -295,6 +319,9 @@ final class NotchModel: ObservableObject {
         ambientMotion = (defaults.object(forKey: "ambientMotion") as? Int).flatMap(AmbientMotion.init) ?? .alive
         coverFull = !defaults.bool(forKey: "noCoverFull")
         ambientInk = !defaults.bool(forKey: "noAmbientInk")
+        ambientSky = !defaults.bool(forKey: "noAmbientSky")
+        showSound = !defaults.bool(forKey: "noSoundOutput")
+        showClips = defaults.bool(forKey: "clips")
         ambientAwake = !defaults.bool(forKey: "noAmbientAwake")
         ambientIdle = defaults.integer(forKey: "ambientIdle")
         coverStyle = defaults.string(forKey: "coverStyle").flatMap(CoverStyle.init) ?? .turntable
@@ -316,10 +343,17 @@ final class NotchModel: ObservableObject {
         }
         notices.music = { [weak self] found, source in self?.musicChanged(found, source) }
         notices.start()
+        clipboard.changed = { [weak self] in self?.clips = self?.clipboard.items ?? [] }
+        clipboard.resting = { [weak self] in self?.asleep == true }
+        clipboard.pause = { [weak self] in [0.8, 1.5, 3][self?.plan.rawValue ?? 0] }
+        if showClips { clipboard.start() }
+        volume.moved = { [weak self] found in self?.soundMoved(found) }
         volume.changed = { [weak self] value in
+            self?.loudness = value
             self?.showLevel(LevelNotice(kind: .volume, value: value))
         }
         volume.start()
+        loudness = volume.current
         meter.volume = { [weak self] in self?.volume.current ?? 1 }
         power.changed = { [weak self] found in self?.batteryChanged(found) }
         power.start()
@@ -426,6 +460,8 @@ final class NotchModel: ObservableObject {
         } else {
             if !ambient { playbackTask?.cancel() }
             seeking = false
+            clippedTimer?.cancel()
+            clipped = nil
             if mirrorOn {
                 // La caméra s'arrête une fois le panneau rentré : l'éteindre tout de suite
                 // changeait la carte en pleine fermeture.
@@ -458,7 +494,7 @@ final class NotchModel: ObservableObject {
         let heard = playing && ((musicWings && !hushed) || isOpen || ambient)
         meter.run(heard ? (track?.source == "Spotify" ? "com.spotify.client" : "com.apple.Music") : nil,
                   listen: followSound)
-        let next = NotchRules.activity(level: level, video: video, charge: charge,
+        let next = NotchRules.activity(level: level, video: video, charge: charge, sound: sound,
                                        musicPlaying: playing && musicWings && !ambient, rung: rung, event: coming,
                                        timing: countdown != nil, hushed: hushed)
         if let next = next, next != lastActivity { lastActivity = next }
@@ -602,6 +638,35 @@ final class NotchModel: ObservableObject {
         update()
     }
 
+    /// Le casque vient de se connecter, ou le son revient au Mac.
+    func soundMoved(_ found: SoundOutput) {
+        journal("sortie \(found.name)")
+        loudness = volume.current
+        guard showSound else { return }
+        lookAround()
+        sound = found
+        soundTimer?.cancel()
+        soundTimer = Task { [weak self] in
+            try? await Task.sleep(nanoseconds: 3_200_000_000)
+            guard !Task.isCancelled else { return }
+            self?.sound = nil
+            self?.update()
+        }
+        update()
+    }
+
+    // MARK: Copies récentes
+
+    func copyAgain(_ item: ClipItem) {
+        clipboard.copy(item)
+        clipped = item.id
+        clippedTimer?.cancel()
+        clippedTimer = Task { [weak self] in
+            try? await Task.sleep(nanoseconds: 1_200_000_000)
+            if !Task.isCancelled { self?.clipped = nil }
+        }
+    }
+
     // MARK: Minuteur
 
     /// La musique joue à côté du minuteur : sa pochette garde sa place à gauche.
@@ -679,6 +744,7 @@ final class NotchModel: ObservableObject {
         let key = track.map(ArtworkLoader.key)
         if key != before.map(ArtworkLoader.key) {
             playback = nil
+            if track?.source != before?.source { shuffled = nil }
             followPlayback(after: 0.35)
         } else if let now = track, now.playing != before?.playing {
             playback = playback?.moved(to: Self.time, playing: now.playing)
@@ -750,6 +816,7 @@ final class NotchModel: ObservableObject {
                 if !self.seeking, let found = player.readPosition(length: self.track?.length) {
                     self.playback = Playback(position: found.position, duration: found.duration,
                                              read: Self.time, playing: self.track?.playing == true)
+                    if self.shuffled != found.shuffled { self.shuffled = found.shuffled }
                 }
                 // Écran éteint : on attend sans rien demander au lecteur.
                 repeat {
@@ -766,6 +833,18 @@ final class NotchModel: ObservableObject {
         playback = Playback(position: min(current.duration, max(0, seconds)), duration: current.duration,
                             read: Self.time, playing: current.playing)
         tell(player, player.seekOrder(seconds), or: {})
+    }
+
+    func toggleShuffle() {
+        guard let now = shuffled, let player = Player(source: track?.source ?? "") else { return }
+        shuffled = !now
+        tell(player, player.shuffleOrder(!now), or: {})
+    }
+
+    /// Le volume, depuis la carte de la musique.
+    func setLoudness(_ value: Double) {
+        loudness = min(1, max(0, value))
+        volume.set(loudness)
     }
 
     /// Les boutons sont possibles : par le lecteur lui-même, ou par les touches du clavier.
@@ -804,7 +883,7 @@ final class NotchModel: ObservableObject {
     }
 
     /// Pour l'essai automatique : une position inventée, sans lecteur.
-    func showPlayback(_ found: Playback) { playback = found }
+    func showPlayback(_ found: Playback, shuffled: Bool? = nil) { playback = found; self.shuffled = shuffled }
 
     /// Va chercher la pochette quand le morceau change. L'ancienne reste affichée
     /// en attendant la nouvelle, pour éviter un clignotement.

@@ -255,6 +255,14 @@ check("bande : position dans la vidéo",
 check("bande : rien sans position", NotchRules.banner(for: .video(back!), song: song) == nil)
 check("bande : le titre avec la musique",
       NotchRules.banner(for: .music, song: song) == .song(title: "Titre", artist: "Artiste"))
+check("copie : mot de passe reconnu", Clip.secret(["public.utf8-plain-text", "org.nspasteboard.ConcealedType"]) && !Clip.secret(["public.utf8-plain-text"]))
+check("copie : une ligne", Clip.line("  un\n\tdeux   trois ") == "un deux trois")
+check("copie : lien", Clip.link("https://apple.com/fr ")?.host == "apple.com" && Clip.link("ftp://x.y") == nil && Clip.link("voir https://a.b") == nil)
+check("copie : couleur", Clip.color("#FF0000") == RGB(r: 1, g: 0, b: 0) && Clip.color("123456") == nil && Clip.color("#12") == nil)
+check("sortie : AirPods Pro", SoundOutput(name: "AirPods Pro de Timéo", link: .bluetooth).symbol == "airpodspro")
+check("sortie : Mac", SoundOutput(name: "Haut-parleurs MacBook Air", link: .builtIn).symbol == "laptopcomputer")
+check("sortie : après la batterie, avant la musique",
+      NotchRules.activity(level: nil, charge: nil, sound: SoundOutput(name: "X", link: .usb), musicPlaying: true) == .sound(SoundOutput(name: "X", link: .usb)))
 check("bande : pas par-dessus un réglage", NotchRules.banner(for: .level(level), song: song) == nil)
 check("la bande allonge la forme",
       real.size(for: .activity, banner: true).height == real.activitySize.height + NotchGeometry.bannerHeight

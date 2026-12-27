@@ -19,6 +19,7 @@ final class AmbientState: ObservableObject {
             model.$track.map { _ in }.eraseToAnyPublisher(), model.$tint.map { _ in }.eraseToAnyPublisher(),
             model.$cover.map { _ in }.eraseToAnyPublisher(), model.$playback.map { _ in }.eraseToAnyPublisher(),
             model.$ambientStyle.map { _ in }.eraseToAnyPublisher(), model.$ambientInk.map { _ in }.eraseToAnyPublisher(),
+            model.$ambientSky.map { _ in }.eraseToAnyPublisher(), model.$events.map { _ in }.eraseToAnyPublisher(),
             model.$spectrumStyle.map { _ in }.eraseToAnyPublisher(), model.$coverStyle.map { _ in }.eraseToAnyPublisher(),
         ]
         link = Publishers.MergeMany(news).sink { [weak self] in self?.objectWillChange.send() }
@@ -60,6 +61,18 @@ final class AmbientController: NSObject {
     private var ready: (mark: Int, family: Int, art: AmbientArt, awake: Bool)?
     private var cooking: Task<Void, Never>?
     private var filmKey: String?
+    private var sky: (slot: Int, art: AmbientArt)?
+    private var painting: Int?
+    /// Essai : une autre heure que la vraie.
+    var pretend: SkyMoment? { didSet { picture = nil } }
+    private var moment: SkyMoment { pretend ?? SkyMoment(state.minute) }
+    /// Rien ne joue : le paysage prend la place de la pochette.
+    private var skyward: Bool { model.track == nil && model.ambientSky }
+    private var shownStyle: AmbientStyle { skyward ? .stretched : model.ambientStyle }
+    private var shownInk: RGB? {
+        guard model.ambientInk else { return nil }
+        return skyward ? moment.ink : model.tint
+    }
     private var vigil: NSObjectProtocol?
     private var alone = false          // ouvert de lui-même : le moindre geste le referme
     private var openedAt = 0.0
@@ -142,12 +155,12 @@ final class AmbientController: NSObject {
         panel = shown
         shown.setFrame(screen.frame, display: true)
         backdrop?.moving = !NSWorkspace.shared.accessibilityDisplayShouldReduceMotion
-        backdrop?.style = model.ambientStyle
+        state.minute = Date()
+        backdrop?.style = shownStyle
         backdrop?.force = model.ambientMotion.force
-        backdrop?.tint = model.ambientInk ? model.tint : nil
+        backdrop?.tint = shownInk
         economize()
         filmKey = nil
-        state.minute = Date()
         picture = nil
         refreshArt(at: true)
         backdrop?.layoutSubtreeIfNeeded()
@@ -239,9 +252,9 @@ final class AmbientController: NSObject {
 
     private func tick(_ elapsed: Double) {
         guard let backdrop = backdrop else { return }
-        backdrop.style = model.ambientStyle
+        backdrop.style = shownStyle
         backdrop.force = model.ambientMotion.force
-        backdrop.tint = model.ambientInk ? model.tint : nil
+        backdrop.tint = shownInk
         refreshFilm()
         refreshArt(at: false)
         let now = Date()
@@ -269,6 +282,7 @@ final class AmbientController: NSObject {
 
     /// Prépare la pochette hors du fil principal quand elle change.
     private func refreshArt(at once: Bool) {
+        if skyward { refreshSky(at: once); return }
         let cover = model.coverLarge
         let identity = cover == nil ? -1 : model.coverMark
         guard identity != picture else { return }
@@ -280,6 +294,29 @@ final class AmbientController: NSObject {
         // Pas encore prête : sa couleur en attendant, et la préparation continue.
         if (once || cover == nil), let plain = AmbientArt.plain(model.tint) { backdrop?.show(plain, at: once) }
     }
+
+    /// Le paysage de l'instant ; il change toutes les dix minutes, en fondu.
+    private func refreshSky(at once: Bool) {
+        let now = moment, identity = -1000 - now.slot
+        guard identity != picture else { return }
+        if let sky = sky, sky.slot == now.slot {
+            picture = identity
+            backdrop?.show(sky.art, at: once)
+            return
+        }
+        if once, let plain = AmbientArt.plain(now.colors.middle) { backdrop?.show(plain, at: true) }
+        guard painting != now.slot else { return }
+        painting = now.slot
+        Task { [weak self] in
+            let art = await Task.detached(priority: .userInitiated) { AmbientArt.sky(now) }.value
+            guard let self = self, let art = art else { return }
+            self.sky = (now.slot, art)
+            self.painting = nil
+        }
+    }
+
+    /// Pour l'essai : le paysage est à l'écran.
+    var skyShown: Bool { skyward && sky?.slot == moment.slot && picture == -1000 - moment.slot }
 
     // MARK: Clavier et souris
 
@@ -387,7 +424,7 @@ struct AmbientView: View {
             let high = space.size.height
             ZStack {
                 if !metal { plain(space.size) }
-                switch model.ambientStyle {
+                switch model.track == nil && model.ambientSky && metal ? .stretched : model.ambientStyle {
                 case .stretched:
                     VStack { Spacer(); player.padding(.bottom, high * 0.055) }
                         .transition(.opacity)
@@ -441,6 +478,14 @@ struct AmbientView: View {
         .shadow(color: .black.opacity(0.35), radius: 6)
     }
 
+    /// Sans musique : un mot selon l'heure, et le prochain rendez-vous s'il y en a un.
+    private var idle: (title: String, detail: String) {
+        guard model.ambientSky else { return ("Lance un morceau", "Musique ou Spotify") }
+        let hello = SkyMoment(state.minute).greeting
+        guard model.showAgenda, let next = model.events.first(where: { $0.end > state.minute }) else { return (hello, "Rien ne joue pour le moment") }
+        return (hello, "\(AgendaText.soon(start: next.start, end: next.end, now: state.minute)) : \(next.title)")
+    }
+
     private func titles(size: CGFloat, alignment: HorizontalAlignment) -> some View {
         VStack(alignment: alignment, spacing: size * 0.12) {
             Text(model.track?.title ?? "Lance un morceau").font(.system(size: size, weight: .bold)).lineLimit(2)
@@ -455,8 +500,8 @@ struct AmbientView: View {
     private var player: some View {
         VStack(spacing: 10) {
             VStack(spacing: 1) {
-                Text(model.track?.title ?? "Lance un morceau").font(.system(size: 16, weight: .semibold))
-                Text(model.track?.artist ?? "Musique ou Spotify").font(.system(size: 13)).opacity(0.75)
+                Text(model.track?.title ?? idle.title).font(.system(size: 16, weight: .semibold))
+                Text(model.track?.artist ?? idle.detail).font(.system(size: 13)).opacity(0.75)
             }
             .lineLimit(1)
             if state.controls { controls.transition(.opacity.combined(with: .move(edge: .bottom))) }

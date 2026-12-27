@@ -172,6 +172,7 @@ struct ActivityStrip: View {
         case .level(let notice)?: return notice.kind.rawValue
         case .video?: return "video"
         case .charge?: return "charge"
+        case .sound?: return "sound"
         case .rung?: return "rung"
         case .event?: return "event"
         case .timer?: return "timer"
@@ -207,6 +208,8 @@ struct ActivityStrip: View {
             Image(systemName: chargeSymbol(battery))
                 .font(.system(size: 13, weight: .semibold))
                 .foregroundStyle(chargeColor(battery))
+        case .sound(let sound)?:
+            Image(systemName: sound.symbol).font(.system(size: 14, weight: .semibold))
         case .rung?:
             Image(systemName: "bell.fill").font(.system(size: 13, weight: .semibold))
                 .foregroundStyle(timerAmber)
@@ -249,6 +252,10 @@ struct ActivityStrip: View {
                 .foregroundStyle(battery.plugged ? Color.white : chargeColor(battery))
                 .contentTransition(.numericText())
                 .lineLimit(1).minimumScaleFactor(0.8)
+        case .sound(let sound)?:
+            Image(systemName: sound.link == .builtIn ? "speaker.wave.2.fill" : "checkmark")
+                .font(.system(size: 12, weight: .bold))
+                .foregroundStyle(sound.link == .builtIn ? Color.white : Color.green)
         case .rung?:
             Text(verbatim: "Fini").font(.system(size: 11, weight: .semibold)).foregroundStyle(timerAmber)
         case .event(let event)?:
@@ -427,7 +434,7 @@ struct OpenPanel: View {
     /// Qui prend quelle largeur : les cartes gardées se partagent tout le panneau.
     private var plan: PanelLayout {
         PanelLayout.make(width: model.geometry.openedSize.width - 2 * Self.margin,
-                         music: model.showMusic, middle: model.mirrorOn || model.timerOpen || model.showFiles,
+                         music: model.showMusic, middle: model.mirrorOn || model.timerOpen || model.clipsOpen || model.showFiles,
                          agenda: model.showAgenda, mirror: model.showMirror)
     }
 
@@ -450,6 +457,11 @@ struct OpenPanel: View {
                         .frame(width: plan.middle)
                         .modifier(Reveal(order: 2))
                         .transition(.opacity.combined(with: .scale(scale: 0.94)))
+                } else if model.clipsOpen {
+                    ClipsCard(model: model)
+                        .frame(width: plan.middle)
+                        .modifier(Reveal(order: 2))
+                        .transition(.opacity.combined(with: .scale(scale: 0.94)))
                 } else if model.showFiles {
                     FilesCard(model: model, thumbnails: model.thumbnails, roomy: plan.middle >= 400)
                         .frame(width: plan.middle)
@@ -467,6 +479,7 @@ struct OpenPanel: View {
             .frame(height: NotchGeometry.openArea.height - 22)
             .animation(Springs.content, value: model.mirrorOn)
             .animation(Springs.content, value: model.timerOpen)
+            .animation(Springs.content, value: model.clipsOpen)
         }
         .padding(.horizontal, Self.margin)
         .padding(.bottom, 14)
@@ -507,6 +520,15 @@ struct OpenPanel: View {
                 }
                 .buttonStyle(LivelyButtonStyle(grow: 1.2))
                 .help(model.awake ? "Fin de la pause café : l'écran peut s'éteindre" : "Pause café : garder l'écran allumé")
+                if model.showClips {
+                    Button { model.clipsOpen.toggle() } label: {
+                        Image(systemName: model.clipsOpen ? "doc.on.clipboard.fill" : "doc.on.clipboard")
+                            .font(.system(size: 12, weight: .semibold))
+                            .contentTransition(.symbolEffect(.replace))
+                    }
+                    .buttonStyle(LivelyButtonStyle(grow: 1.2))
+                    .help(model.clipsOpen ? "Fermer les copies récentes" : "Copies récentes")
+                }
                 if model.showTimer {
                     Button { model.timerOpen.toggle() } label: {
                         Image(systemName: "timer").font(.system(size: 13, weight: .semibold))
@@ -652,7 +674,7 @@ struct MusicCard: View {
                                            .init(color: .black.opacity(0.58), location: 0.6), .init(color: .black.opacity(0.84), location: 1)],
                                    startPoint: .top, endPoint: .bottom)
                 }
-                words
+                words(roomy: column > 330)
                     .padding(.leading, 14).padding(.trailing, wide ? 12 : 14).padding(.vertical, 11)
                     .frame(width: column, height: side)
                     .frame(maxWidth: .infinity, alignment: .leading)
@@ -665,7 +687,7 @@ struct MusicCard: View {
         .animation(.easeInOut(duration: 0.3), value: model.track?.title)
     }
 
-    private var words: some View {
+    private func words(roomy: Bool) -> some View {
         VStack(alignment: .leading, spacing: 0) {
             if !wide { Spacer(minLength: 22) }
             Text(model.track?.title ?? "")
@@ -684,6 +706,7 @@ struct MusicCard: View {
             HStack(spacing: 10) {
                 VStack(alignment: wide ? .leading : .center, spacing: 2) { controls }
                 if wide {
+                    if roomy && model.controlsAllowed { LoudnessBar(model: model).padding(.leading, 8) }
                     Spacer(minLength: 0)
                     if model.controlsAllowed { spectrum(height: 22, tint: model.tint.lighter(0.45)) }
                 }
@@ -773,6 +796,20 @@ struct MusicCard: View {
                             help: "Lecture ou pause", size: 36,
                             tint: model.track == nil ? nil : model.tint) { model.press(.playPause) }
                 RoundButton(symbol: "forward.fill", help: "Suivant") { model.press(.next) }
+                if wide, let mixed = model.shuffled {
+                    Button { model.toggleShuffle() } label: {
+                        Image(systemName: "shuffle").font(.system(size: 12, weight: .bold))
+                            .foregroundStyle(mixed ? Color(model.tint.lighter(0.45)) : Color.white.opacity(0.6))
+                            .frame(width: 26, height: 26)
+                            .overlay(alignment: .bottom) {
+                                Circle().fill(Color(model.tint.lighter(0.45))).frame(width: 4, height: 4).opacity(mixed ? 1 : 0)
+                            }
+                            .contentShape(Rectangle())
+                    }
+                    .buttonStyle(LivelyButtonStyle(grow: 1.15))
+                    .help(mixed ? "Lecture aléatoire activée" : "Lecture aléatoire")
+                    .transition(.opacity)
+                }
             }
         } else {
             PillButton(title: "Autoriser les boutons", symbol: "lock.shield") {
@@ -849,6 +886,120 @@ struct SeekBar: View {
                 held = nil
                 model.seeking = false
             }
+    }
+}
+
+/// Le volume du Mac, à glisser.
+private struct LoudnessBar: View {
+    @ObservedObject var model: NotchModel
+    @LocalState private var held = false
+    @LocalState private var hovering = false
+
+    var body: some View {
+        let thick: CGFloat = held || hovering ? 7 : 5
+        HStack(spacing: 7) {
+            Image(systemName: LevelNotice(kind: .volume, value: model.loudness).symbol)
+                .font(.system(size: 11, weight: .semibold))
+                .contentTransition(.symbolEffect(.replace))
+                .frame(width: 18, alignment: .trailing)
+            GeometryReader { space in
+                ProgressLine(fraction: model.loudness, color: Color.white.opacity(0.95))
+                    .frame(height: thick)
+                    .animation(held ? nil : .easeOut(duration: 0.12), value: model.loudness)
+                    .frame(maxHeight: .infinity)
+                    .contentShape(Rectangle())
+                    .gesture(DragGesture(minimumDistance: 0)
+                        .onChanged { value in
+                            held = true
+                            model.seeking = true      // l'encoche reste ouverte
+                            model.setLoudness(Double(value.location.x / max(1, space.size.width)))
+                        }
+                        .onEnded { _ in held = false; model.seeking = false })
+            }
+            .frame(width: 84, height: 18)
+        }
+        .animation(.easeOut(duration: 0.15), value: thick)
+        .onHover { hovering = $0 }
+        .help("Volume du Mac")
+        .accessibilityElement()
+        .accessibilityLabel("Volume")
+        .accessibilityValue("\(Int((model.loudness * 100).rounded())) %")
+        .accessibilityAdjustableAction { way in model.setLoudness(model.loudness + (way == .increment ? 0.06 : -0.06)) }
+    }
+}
+
+/// Les dernières copies : un clic les remet dans le presse-papiers.
+struct ClipsCard: View {
+    @ObservedObject var model: NotchModel
+
+    var body: some View {
+        VStack(spacing: 6) {
+            HStack {
+                Text("Copies récentes").font(.system(size: 12, weight: .semibold)).foregroundStyle(secondary)
+                Spacer(minLength: 0)
+                if !model.clips.isEmpty { PillButton(title: "Vider", symbol: "trash") { model.clipboard.clear() } }
+            }
+            .frame(height: 24)
+            if model.clips.isEmpty {
+                VStack(spacing: 6) {
+                    Image(systemName: "doc.on.clipboard").font(.system(size: 20))
+                    Text("Copie quelque chose, tu le retrouveras ici").font(.system(size: 11, weight: .medium))
+                        .multilineTextAlignment(.center)
+                }
+                .foregroundStyle(secondary)
+                .frame(maxWidth: .infinity, maxHeight: .infinity)
+            } else {
+                ScrollView(.vertical, showsIndicators: false) {
+                    VStack(spacing: 4) {
+                        ForEach(model.clips) { item in ClipRow(model: model, item: item) }
+                    }
+                    .animation(Springs.content, value: model.clips.map(\.id))
+                }
+                .clipShape(RoundedRectangle(cornerRadius: 9, style: .continuous))
+            }
+        }
+        .card(edge: false)
+    }
+}
+
+private struct ClipRow: View {
+    @ObservedObject var model: NotchModel
+    let item: ClipItem
+    @LocalState private var hovering = false
+
+    var body: some View {
+        let done = model.clipped == item.id
+        Button { model.copyAgain(item) } label: {
+            HStack(spacing: 8) {
+                art.frame(width: 20, height: 20)
+                Text(verbatim: item.title).font(.system(size: 11.5, weight: .medium)).lineLimit(1).truncationMode(.tail)
+                Spacer(minLength: 0)
+                Image(systemName: done ? "checkmark" : "doc.on.doc")
+                    .font(.system(size: 10.5, weight: .bold))
+                    .foregroundStyle(done ? Color.green : secondary)
+                    .contentTransition(.symbolEffect(.replace))
+                    .opacity(done || hovering ? 1 : 0)
+            }
+            .padding(.horizontal, 8)
+            .frame(height: 30)
+            .background(RoundedRectangle(cornerRadius: 9, style: .continuous).fill(Color.white.opacity(hovering ? 0.18 : 0.10)))
+            .contentShape(Rectangle())
+        }
+        .buttonStyle(LivelyButtonStyle(grow: 1.01))
+        .onHover { hovering = $0 }
+        .help("Copier à nouveau")
+        .transition(.opacity)
+    }
+
+    @ViewBuilder private var art: some View {
+        if let color = item.color {
+            Circle().fill(Color(color)).overlay(Circle().strokeBorder(Color.white.opacity(0.4), lineWidth: 1)).padding(2)
+        } else if case .image(let image, _) = item.content {
+            Image(nsImage: image).resizable().scaledToFill().frame(width: 20, height: 20)
+                .clipShape(RoundedRectangle(cornerRadius: 4, style: .continuous))
+        } else {
+            Image(systemName: item.symbol).font(.system(size: 11, weight: .semibold)).foregroundStyle(secondary)
+        }
     }
 }
 

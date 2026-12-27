@@ -3,7 +3,7 @@ import SwiftUI
 /// Ce que l'aperçu des réglages est en train de montrer.
 enum Demo: Equatable {
     case style, wings, halo, title, files, agenda, mirror, timer
-    case battery, reminder, levels, hover, swipe, fullScreen, dock, coffee, ambient
+    case battery, reminder, levels, hover, swipe, fullScreen, dock, coffee, ambient, clips, sound
 }
 
 /// Un haut d'écran en miniature, avec l'encoche : on voit ce que fait un réglage avant de le changer.
@@ -20,8 +20,8 @@ struct PreviewStage: View {
 
     private var size: CGSize {
         switch demo {
-        case .style, .files, .agenda, .mirror, .timer, .hover: return CGSize(width: 262, height: 96)
-        case .title, .reminder: return CGSize(width: 204, height: strip + 22)
+        case .style, .files, .agenda, .mirror, .timer, .hover, .clips: return CGSize(width: 262, height: 96)
+        case .title, .reminder, .sound: return CGSize(width: 204, height: strip + 22)
         case .fullScreen, .dock, .ambient: return CGSize(width: 112, height: strip - 3)
         default: return CGSize(width: 204, height: strip)
         }
@@ -32,7 +32,7 @@ struct PreviewStage: View {
     /// Fermée, l'encoche est petite : on s'en approche pour bien voir ce qui l'entoure.
     private var zoom: CGFloat {
         switch demo {
-        case .wings, .halo, .title, .battery, .reminder, .levels: return 1.6
+        case .wings, .halo, .title, .battery, .reminder, .levels, .sound: return 1.6
         default: return 1
         }
     }
@@ -113,6 +113,12 @@ struct PreviewStage: View {
         case .agenda: opened(agenda)
         case .mirror: opened(mirror)
         case .timer: opened(timer)
+        case .clips: opened(clips)
+        case .sound:
+            VStack(spacing: 0) {
+                wings(symbol("airpods", .white), symbol("checkmark", .green))
+                line("Tes AirPods", "Connecté")
+            }
         case .fullScreen, .dock, .ambient: Color.clear
         }
     }
@@ -179,6 +185,20 @@ struct PreviewStage: View {
         .frame(maxWidth: .infinity, maxHeight: .infinity)
         .overlay(RoundedRectangle(cornerRadius: 11, style: .continuous)
             .strokeBorder(Color.white.opacity(0.35), style: StrokeStyle(lineWidth: 1, dash: [4, 3])))
+    }
+
+    private var clips: some View {
+        VStack(alignment: .leading, spacing: 5) {
+            ForEach([("link", "https://…"), ("text.alignleft", "Un texte copié"), ("photo", "Une image")], id: \.0) { symbol, name in
+                HStack(spacing: 7) {
+                    Image(systemName: symbol).font(.system(size: 9.5, weight: .semibold)).frame(width: 13)
+                    Text(name).font(.system(size: 10.5, weight: .medium))
+                    Spacer(minLength: 0)
+                }
+                .foregroundColor(.white.opacity(0.9))
+            }
+        }
+        .padding(.horizontal, 14)
     }
 
     private var agenda: some View {

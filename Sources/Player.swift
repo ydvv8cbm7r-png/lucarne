@@ -58,9 +58,17 @@ enum Player: String {
             try
                 set total to duration of current track
             end try
-            return {here, total}
+            set mixed to 0
+            try
+                if \(shuffleWord) then set mixed to 1
+            end try
+            return {here, total, mixed}
             """)
     }
+
+    private var shuffleWord: String { self == .music ? "shuffle enabled" : "shuffling" }
+
+    func shuffleOrder(_ on: Bool) -> String { "set \(shuffleWord) to \(on)" }
 
     func order(_ key: MediaKey) -> String {
         switch key {
@@ -76,15 +84,15 @@ enum Player: String {
 
     /// Position et durée du morceau, en secondes. `known` : la durée annoncée.
     @MainActor
-    func readPosition(length known: Double?) -> (position: Double, duration: Double)? {
-        guard running, let answer = Self.run(positionScript), answer.numberOfItems == 2,
+    func readPosition(length known: Double?) -> (position: Double, duration: Double, shuffled: Bool)? {
+        guard running, let answer = Self.run(positionScript), answer.numberOfItems == 3,
               let position = answer.atIndex(1)?.doubleValue else { return nil }
         // Spotify compte la durée en millisecondes.
         let read = answer.atIndex(2)?.doubleValue ?? 0
         let measured = self == .spotify ? read / 1000 : read
         let duration = measured > 0 ? measured : known ?? 0
         guard position.isFinite, duration.isFinite, duration > 0 else { return nil }
-        return (position, duration)
+        return (position, duration, answer.atIndex(3)?.int32Value == 1)
     }
 
     @MainActor

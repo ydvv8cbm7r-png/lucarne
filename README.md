@@ -25,7 +25,15 @@ En **plein écran** (vidéo, jeu, présentation), rien ne s'affiche autour de l'
 
 **Pause café** : la tasse, à côté de la batterie, garde l'écran allumé jusqu'à ce que tu la coupes. Elle s'arrête aussi à l'alerte de batterie faible.
 
+## Copies récentes, casque et volume
+
+- **Copies récentes** (éteint au départ, onglet Essentiel) : tes 12 dernières copies, à reprendre d'un clic dans l'encoche ouverte. Elles restent en mémoire, jamais sur le disque, et s'effacent quand Lucarne se ferme. Ce que les gestionnaires de mots de passe marquent comme secret est ignoré. macOS peut demander ton accord pour lire le presse-papiers.
+- **Casque et enceintes** : l'encoche dit quand le son change de sortie, avec l'icône de tes AirPods.
+- **Musique en grand** : le volume du Mac et la lecture aléatoire sont dans la carte.
+
 ## Écran d'ambiance
+
+**Quand rien ne joue**, il montre un paysage à l'heure qu'il est : aube, plein jour, couchant ou nuit, avec la vraie phase de la lune (et un peu de neige l'hiver). Les heures du soleil sont une moyenne pour la France : Lucarne ne demande pas où tu es.
 
 La pochette remplit tout l'écran et vit avec la musique. Pour l'ouvrir : la flèche qui apparaît sur la pochette au survol, l'onglet **Ambiance** des réglages, ou un clic droit sur l'icône de la barre des menus. Trois styles :
 

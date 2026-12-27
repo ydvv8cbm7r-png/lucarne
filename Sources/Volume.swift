@@ -7,6 +7,8 @@ import Foundation
 final class VolumeWatcher {
     /// Niveau 0...1, à zéro si le son est coupé.
     var changed: (Double) -> Void = { _ in }
+    /// Le son sort par un autre appareil.
+    var moved: (SoundOutput) -> Void = { _ in }
     private var device = AudioObjectID(0)
     private var listener: AudioObjectPropertyListenerBlock?
     private var last: Double?
@@ -46,7 +48,48 @@ final class VolumeWatcher {
         // La sortie change quand on branche un casque : on suit la nouvelle.
         var addr = Self.address(kAudioHardwarePropertyDefaultOutputDevice, kAudioObjectPropertyScopeGlobal)
         AudioObjectAddPropertyListenerBlock(AudioObjectID(kAudioObjectSystemObject), &addr, .main) {
-            [weak self] _, _ in MainActor.assumeIsolated { self?.follow() }
+            [weak self] _, _ in MainActor.assumeIsolated {
+                guard let self = self else { return }
+                let before = self.device
+                self.follow()
+                if self.device != before, let found = Self.describe(self.device) { self.moved(found) }
+            }
+        }
+    }
+
+    /// Règle le volume, sans affichage en plus : la carte le montre déjà.
+    func set(_ value: Double) {
+        guard let id = Self.output() else { return }
+        var addr = Self.address(kAudioHardwareServiceDeviceProperty_VirtualMainVolume, kAudioDevicePropertyScopeOutput)
+        var wanted = Float32(min(1, max(0, value)))
+        guard AudioObjectSetPropertyData(id, &addr, 0, nil, UInt32(MemoryLayout<Float32>.size), &wanted) == noErr else { return }
+        if wanted > 0, last == 0 {
+            var muteAddr = Self.address(kAudioDevicePropertyMute, kAudioDevicePropertyScopeOutput)
+            var mute: UInt32 = 0
+            _ = AudioObjectSetPropertyData(id, &muteAddr, 0, nil, UInt32(MemoryLayout<UInt32>.size), &mute)
+        }
+        last = Double(wanted)
+    }
+
+    static func describe(_ id: AudioObjectID) -> SoundOutput? {
+        var addr = address(kAudioObjectPropertyName, kAudioObjectPropertyScopeGlobal)
+        var name: Unmanaged<CFString>?
+        var size = UInt32(MemoryLayout<Unmanaged<CFString>?>.size)
+        guard AudioObjectGetPropertyData(id, &addr, 0, nil, &size, &name) == noErr,
+              let found = name?.takeRetainedValue() as String?, !found.isEmpty else { return nil }
+        addr = address(kAudioDevicePropertyTransportType, kAudioObjectPropertyScopeGlobal)
+        var kind: UInt32 = 0
+        size = UInt32(MemoryLayout<UInt32>.size)
+        _ = AudioObjectGetPropertyData(id, &addr, 0, nil, &size, &kind)
+        switch kind {
+        case kAudioDeviceTransportTypeBuiltIn: return SoundOutput(name: found, link: .builtIn)
+        case kAudioDeviceTransportTypeBluetooth, kAudioDeviceTransportTypeBluetoothLE: return SoundOutput(name: found, link: .bluetooth)
+        case kAudioDeviceTransportTypeAirPlay: return SoundOutput(name: found, link: .airPlay)
+        case kAudioDeviceTransportTypeHDMI, kAudioDeviceTransportTypeDisplayPort: return SoundOutput(name: found, link: .screen)
+        case kAudioDeviceTransportTypeUSB: return SoundOutput(name: found, link: .usb)
+        // Des appareils fabriqués par des apps, pas de vrais casques.
+        case kAudioDeviceTransportTypeAggregate, kAudioDeviceTransportTypeVirtual: return nil
+        default: return SoundOutput(name: found, link: .other)
         }
     }
 

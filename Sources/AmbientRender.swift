@@ -12,6 +12,8 @@ struct AmbientArt: @unchecked Sendable {
     private(set) var mask: [UInt8]?       // 0 : le fond ; 255 : le sujet
     var zones: [UInt8]?      // où ça bouge (`LifeMap.Zones`)
     var life = Life()
+    /// Largeur sur hauteur à l'écran : 1 pour une pochette.
+    var aspect: Float = 1
 
     /// La couleur moyenne là où se pose l'heure, telle qu'elle est à l'écran.
     var ground: RGB {
@@ -150,7 +152,7 @@ struct AmbientArt: @unchecked Sendable {
         return made.map { AmbientArt(side: side, pixels: $0.pixels, mask: nil) }
     }
 
-    private static func draw(_ side: Int, _ work: (CGContext) -> Void) -> (pixels: [UInt8], image: CGImage)? {
+    static func draw(_ side: Int, _ work: (CGContext) -> Void) -> (pixels: [UInt8], image: CGImage)? {
         guard let space = CGColorSpace(name: CGColorSpace.sRGB),
               let context = CGContext(data: nil, width: side, height: side, bitsPerComponent: 8, bytesPerRow: side * 4,
                                       space: space, bitmapInfo: CGImageAlphaInfo.premultipliedFirst.rawValue
@@ -311,7 +313,7 @@ final class BackdropView: NSView {
         shows += 1
         new = Scene(cover: cover,
                     mask: art.mask.flatMap { texture(ClockDepth.layers($0, side: AmbientArt.maskSide), AmbientArt.maskSide, .rg8Unorm, 2, mipmaps: false) },
-                    zones: art.zones.flatMap { texture($0, AmbientArt.maskSide, .rgba8Unorm, 4, mipmaps: true) }, life: art.life)
+                    zones: art.zones.flatMap { texture($0, AmbientArt.maskSide, .rgba8Unorm, 4, mipmaps: true) }, life: art.life, aspect: art.aspect)
         maskPixels = art.mask
         ground = art.ground
         dip()

@@ -459,6 +459,29 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMe
     }
 
     /// Des rendez-vous inventés : les Mac de GitHub n'ont pas d'agenda.
+    private func tryClips(_ text: String, secret: Bool = false) {
+        let board = NSPasteboard.general
+        board.clearContents()
+        board.setString(text, forType: .string)
+        if secret { board.setString("", forType: NSPasteboard.PasteboardType("org.nspasteboard.ConcealedType")) }
+    }
+
+    /// Le paysage à six moments, sur une planche.
+    private func savePalette() {
+        guard let folder = ProcessInfo.processInfo.environment["LUCARNE_APERCUS"] else { return }
+        let hours: [(Double, Int, Double)] = [(8.4, 361, 0.6), (13, 361, 0.6), (17.6, 361, 0.6), (2, 361, 0.12), (6.2, 172, 0.5), (22.6, 172, 0.5)]
+        let sheet = NSImage(size: NSSize(width: 1200, height: 1125), flipped: false) { _ in
+            for (index, one) in hours.enumerated() {
+                let art = AmbientArt.draw(1024) { SkyPainter(SkyMoment(hour: one.0, day: one.1, moon: one.2)).paint($0, side: 1024) }
+                guard let picture = art?.image else { continue }
+                NSGraphicsContext.current?.cgContext.draw(picture, in: CGRect(x: Double(index % 2) * 600, y: 750 - Double(index / 2) * 375, width: 600, height: 375).insetBy(dx: 2, dy: 2))
+            }
+            return true
+        }
+        guard let data = sheet.tiffRepresentation.flatMap({ NSBitmapImageRep(data: $0) })?.representation(using: .png, properties: [:]) else { return }
+        try? data.write(to: URL(fileURLWithPath: folder + "/65-ciels.png"))
+    }
+
     private func sampleEvents() -> [NextEvent] {
         let now = Date()
         func event(_ title: String, in minutes: Double) -> NextEvent {
@@ -705,6 +728,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMe
                            "play.fill", "pause.fill", "forward.fill", "lock.shield", "bolt.fill",
                            "battery.100", "battery.75", "battery.50", "battery.25", "tray.and.arrow.down",
                            "square.and.arrow.up", "trash", "doc.fill", "xmark.circle.fill", "camera.fill",
+                           "doc.on.clipboard", "doc.on.clipboard.fill", "doc.on.doc", "link", "text.alignleft", "photo", "shuffle", "checkmark", "mountain.2.fill",
+                           "airpods", "airpodspro", "airpodsmax", "beats.headphones", "homepod.fill", "headphones", "laptopcomputer", "airplayaudio", "tv", "hifispeaker.fill",
                            "calendar", "speaker.slash.fill", "speaker.wave.1.fill", "speaker.wave.2.fill",
                            "speaker.wave.3.fill", "sun.max.fill", "keyboard", "goforward", "gobackward",
                            "arrow.clockwise", "doc.text", "timer", "bell.fill", "plus", "xmark", "video.fill",
@@ -1248,6 +1273,69 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMe
             model.rehearseSleep(false)
             check("l'écran se rallume : les barres repartent", model.meter.clock.running)
             model.saving = .auto
+            // Un casque se connecte.
+            model.soundMoved(SoundOutput(name: "AirPods Pro de Timéo", link: .bluetooth))
+        case 183: break
+        case 184:
+            check("casque annoncé", model.activity == .sound(SoundOutput(name: "AirPods Pro de Timéo", link: .bluetooth))
+                  && model.banner == .note(title: "AirPods Pro de Timéo", detail: "Connecté"))
+            photographAll("60-casque")
+            // Les copies récentes, avec un vrai presse-papiers.
+            model.showClips = true
+            check("copies récentes : la surveillance tourne", model.clipboard.running)
+            tryClips("https://www.apple.com/fr/")
+        case 185: model.clipboard.look(); tryClips("#1E90FF")
+        case 186: model.clipboard.look(); tryClips("mot-de-passe", secret: true)
+        case 187:
+            model.clipboard.look()
+            check("copies : le mot de passe est ignoré", model.clips.map(\.title) == ["#1E90FF", "https://www.apple.com/fr/"], "\(model.clips.map(\.title))")
+            let board = NSPasteboard.general
+            board.clearContents()
+            board.writeObjects([balloonCover()])
+        case 188:
+            model.clipboard.look()
+            check("copies : une image", model.clips.first?.symbol == "photo")
+            tryClips("On se retrouve à 19 h devant la gare, je prends les billets et tu ramènes le dessert ?")
+        case 189:
+            model.clipboard.look()
+            model.setOpen(true)
+            model.clipsOpen = true
+        case 190: break
+        case 191:
+            photographAll("61-copies")
+            if let link = model.clips.last {
+                model.copyAgain(link)
+                check("copier à nouveau", NSPasteboard.general.string(forType: .string) == "https://www.apple.com/fr/" && model.clips.first?.id == link.id)
+            }
+        case 192:
+            model.clipboard.look()
+            check("copier à nouveau ne double pas", model.clips.count == 4, "(\(model.clips.count))")
+            model.showClips = false
+            check("copies éteintes : tout est oublié", model.clips.isEmpty && !model.clipboard.running && !model.clipsOpen)
+            // La carte de la musique au large : volume et lecture aléatoire.
+            model.showFiles = false; model.showAgenda = false; model.showMirror = false
+            model.showPlayback(Playback(position: 42, duration: 215, read: Date().timeIntervalSinceReferenceDate, playing: true), shuffled: true)
+            model.setLoudness(0.45)
+        case 193: break
+        case 194:
+            photographAll("62-musique-volume")
+            model.showFiles = true; model.showAgenda = true; model.showMirror = true
+            notch.dismiss()
+            post(NowPlaying.musicNotice, ["Player State": "Stopped"])
+        case 195:
+            ambient.pretend = SkyMoment(hour: 23.5, day: 361, moon: 0.62)
+            ambient.open()
+        case 196, 197, 198: if !ambient.skyShown, patience > 0 { patience -= 1; testStep -= 1 }
+        case 199, 200: break
+        case 201:
+            check("paysage de nuit", ambient.backdrop?.ready != true || ambient.skyShown)
+            photographAll("63-ciel-nuit")
+            ambient.pretend = SkyMoment(hour: 16.7, day: 361, moon: 0.62)
+        case 202, 203, 204, 205: break
+        case 206:
+            photographAll("64-ciel-couchant")
+            ambient.close()
+            savePalette()
         default:
             model.clearShelf()
             try? FileManager.default.removeItem(at: sample)
