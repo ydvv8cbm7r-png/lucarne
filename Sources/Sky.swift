@@ -117,7 +117,7 @@ struct SkyPainter {
         switch row {
         case 0:
             let rock = 0.010 * sin(x * 31 + 1) + 0.007 * sin(x * 67) + 0.004 * sin(x * 139 + 2)
-            return 0.42 + 0.255 * peak(1.13, 0.36) + 0.10 * peak(0.55, 0.30) + 0.07 * peak(1.62, 0.26) + rock
+            return 0.42 + 0.325 * peak(1.13, 0.40) + 0.10 * peak(0.55, 0.30) + 0.07 * peak(1.62, 0.26) + rock
         case 1:
             return 0.37 + 0.07 * bump(0.42, 0.22) + 0.05 * bump(1.6, 0.25) + 0.010 * sin(x * 17 + 2) + 0.006 * sin(x * 39 + 1) + 0.003 * sin(x * 83)
         default:
@@ -198,7 +198,7 @@ struct SkyPainter {
             fade(context, [(0, cg(haze.mixed(ground, dark))), (1, cg(haze.mixed(ground, pale)))], from: high, to: 0.29)
             context.restoreGState()
         }
-        hill(0, 0.68, 0.5, 0.06)
+        hill(0, 0.74, 0.5, 0.06)
         snow(context, haze.mixed(ground, 0.12).lighter(0.55 - 0.4 * night))
         hill(1, 0.44, 0.64, 0.22)
 
@@ -232,7 +232,7 @@ struct SkyPainter {
         context.saveGState()
         context.addPath(land(0, to: 0.2))
         context.clip()
-        for (at, top) in [(1.13, 0.60), (0.55, 0.495)] {
+        for (at, top) in [(1.13, 0.655), (0.55, 0.495)] {
             let path = CGMutablePath()
             path.move(to: CGPoint(x: at - 0.2, y: 0.9))
             for i in 0...60 {
@@ -345,7 +345,9 @@ struct SkyPainter {
     /// Rouge : ce qui dérive ; vert : l'eau ; bleu : les lumières.
     static func zones(night: Double) -> [UInt8] {
         map { x, y in
-            let water = y < shore - 0.004 && y > ridge(x, 2) + 0.004 ? 1.0 : 0
+            // Seulement l'eau libre, en douceur vers les bords : ni les arbres, ni la rive, ni la cabane n'ondulent.
+            func rise(_ from: Double, _ to: Double, _ at: Double) -> Double { let t = min(1, max(0, (at - from) / (to - from))); return t * t * (3 - 2 * t) }
+            let water = rise(0.60, 0.78, x) * rise(1.31, 1.20, x) * rise(shore - 0.004, shore - 0.05, y) * rise(ridge(x, 2) + 0.012, ridge(x, 2) + 0.05, y)
             let lit = night * (hypot(x - cabin.x, y - cabin.y - 0.04) < 0.045 ? 1 : 0)
             return [0, water, lit, 0]
         }
