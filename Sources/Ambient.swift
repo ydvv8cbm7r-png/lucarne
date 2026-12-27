@@ -1,9 +1,24 @@
 import AppKit
+import Combine
 import SwiftUI
 
 /// Ce que l'écran d'ambiance montre en ce moment.
 @MainActor
 final class AmbientState: ObservableObject {
+    private var link: AnyCancellable?
+
+    /// Ne suit que ce que l'écran d'ambiance montre. Le reste (le volume qui glisse, l'encoche, l'agenda)
+    /// ne doit pas lui faire refaire toute son interface pendant qu'il dessine.
+    func follow(_ model: NotchModel) {
+        let news: [AnyPublisher<Void, Never>] = [
+            model.$track.map { _ in }.eraseToAnyPublisher(), model.$tint.map { _ in }.eraseToAnyPublisher(),
+            model.$cover.map { _ in }.eraseToAnyPublisher(), model.$playback.map { _ in }.eraseToAnyPublisher(),
+            model.$ambientStyle.map { _ in }.eraseToAnyPublisher(), model.$ambientInk.map { _ in }.eraseToAnyPublisher(),
+            model.$spectrumStyle.map { _ in }.eraseToAnyPublisher(), model.$coverStyle.map { _ in }.eraseToAnyPublisher(),
+        ]
+        link = Publishers.MergeMany(news).sink { [weak self] in self?.objectWillChange.send() }
+    }
+
     /// Les boutons sont là : la souris vient de bouger.
     @Published var controls = false
     @Published var shown = false
@@ -35,6 +50,7 @@ final class AmbientController: NSObject {
     private var fading: Task<Void, Never>?
     private var watching: Task<Void, Never>?
     private var picture: Int?
+    private var spot = NSPoint.zero
     private var ready: (mark: Int, family: Int, art: AmbientArt, awake: Bool)?
     private var cooking: Task<Void, Never>?
     private var filmKey: String?
@@ -115,6 +131,7 @@ final class AmbientController: NSObject {
         alone = byItself
         openedAt = ProcessInfo.processInfo.systemUptime
         start = NSEvent.mouseLocation
+        spot = start
         let shown = panel ?? make()
         panel = shown
         shown.setFrame(screen.frame, display: true)
@@ -196,6 +213,7 @@ final class AmbientController: NSObject {
             guard let bars = self?.model.meter.bars, self?.model.track?.playing == true else { return 0 }
             return (bars[0] + bars[1]) / 2
         }
+        state.follow(model)
         let host = NSHostingView(rootView: AmbientView(model: model, state: state, metal: back.ready,
                                                        close: { [weak self] in self?.close() }))
         host.sizingOptions = []
@@ -271,13 +289,20 @@ final class AmbientController: NSObject {
 
     private func pointerMoved() {
         guard isOpen, ProcessInfo.processInfo.systemUptime - openedAt > 0.7 else { return }
+        let now = NSEvent.mouseLocation
+        // Rebord retient la souris pendant un glissement : ces frémissements ne sont pas un vrai mouvement.
+        guard !model.sliding else { spot = now; return }
         if alone {
-            let now = NSEvent.mouseLocation
-            if hypot(now.x - start.x, now.y - start.y) > 6 { close() }
+            if hypot(now.x - start.x, now.y - start.y) > 12 { close() }
             return
         }
+        guard hypot(now.x - spot.x, now.y - spot.y) > 3 else { return }
+        spot = now
         showControls()
     }
+
+    /// Essai : comme si la souris frémissait.
+    func rehearsePointer() { pointerMoved() }
 
     /// Les boutons restent trois secondes après le dernier geste, puis tout s'efface, souris comprise.
     private func showControls() {
@@ -343,7 +368,7 @@ enum AmbientText {
 
 /// Ce qui se pose sur le fond : la pochette, le titre, le lecteur et les boutons.
 struct AmbientView: View {
-    @ObservedObject var model: NotchModel
+    let model: NotchModel       // suivi par `state`, qui trie
     @ObservedObject var state: AmbientState
     /// Le fond animé est dessiné dessous ; sinon, une version simple.
     let metal: Bool

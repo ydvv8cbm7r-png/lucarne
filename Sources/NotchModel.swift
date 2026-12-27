@@ -504,8 +504,36 @@ final class NotchModel: ObservableObject {
 
     // MARK: Réglages affichés à côté de l'encoche
 
+    /// Un glissement sur le trackpad envoie plus de cent valeurs par seconde, parfois en double
+    /// (Rebord et macOS) : on en montre trente, et toujours la dernière.
     func showLevel(_ found: LevelNotice) {
+        let now = ProcessInfo.processInfo.systemUptime
+        slidAt = now
         guard showLevels else { return }
+        if queued != nil { queued = found; return }
+        let wait = placedAt + 1.0 / 30 - now
+        guard wait > 0 else { place(found); return }
+        queued = found
+        Task { [weak self] in
+            try? await Task.sleep(nanoseconds: UInt64(wait * 1_000_000_000))
+            guard let self = self, let last = self.queued else { return }
+            self.queued = nil
+            self.place(last)
+        }
+    }
+
+    private var queued: LevelNotice?
+    private var placedAt = 0.0
+    private var slidAt = -10.0
+    private(set) var placed = 0      // pour l'essai
+    /// Un réglage est en train de changer : le doigt est sur le bord du trackpad, pas sur la souris.
+    var sliding: Bool { ProcessInfo.processInfo.systemUptime - slidAt < 0.6 }
+
+    private func place(_ found: LevelNotice) {
+        placedAt = ProcessInfo.processInfo.systemUptime
+        // Le même pourcentage : rien à redessiner, il reste seulement affiché.
+        if let level = level, level.kind == found.kind, abs(level.value - found.value) < 0.002 { fadeNotice(); return }
+        placed += 1
         lookAround()
         level = found
         video = nil
@@ -514,7 +542,9 @@ final class NotchModel: ObservableObject {
     }
 
     func showVideo(_ found: VideoNotice) {
+        slidAt = ProcessInfo.processInfo.systemUptime
         guard showLevels else { return }
+        queued = nil
         lookAround()
         video = found
         level = nil

@@ -1116,7 +1116,29 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMe
             if !ambient.lively, patience > 0 { patience -= 1; testStep -= 1; break }
             showsBefore = ambient.backdrop?.shows ?? 0
             if let bigger = ArtworkLoader.Found(balloonCover()) { model.enlargeCover(bigger) }
-        case 124: break
+        case 124:
+            // Un glissement de volume par Rebord, vu depuis l'écran d'ambiance : cent annonces par seconde, souris retenue.
+            Task {
+                let before = model.placed, frames = ambient.backdrop?.frames ?? 0
+                let began = ProcessInfo.processInfo.systemUptime
+                var worst = 0.0, last = began
+                for k in 1...80 {
+                    DistributedNotificationCenter.default().postNotificationName(LevelNotice.name, object: nil,
+                        userInfo: ["kind": "volume", "value": Double(k) / 100], deliverImmediately: true)
+                    model.showLevel(LevelNotice(kind: .volume, value: Double(k) / 100))
+                    ambient.rehearsePointer()
+                    try? await Task.sleep(nanoseconds: 10_000_000)
+                    let now = ProcessInfo.processInfo.systemUptime
+                    worst = max(worst, now - last); last = now
+                }
+                let spent = last - began, shown = model.placed - before
+                let pictures = Double((ambient.backdrop?.frames ?? 0) - frames) / spent
+                print("SONDE mesure glissement : \(shown) affichages pour 160 annonces, pire attente \(Int(worst * 1000)) ms, \(Int(pictures)) images/s")
+                check("un glissement de volume ne noie pas l'écran d'ambiance", Double(shown) <= spent * 32 + 2)
+                check("il ne rallume pas les boutons", !ambient.state.controls)
+                try? await Task.sleep(nanoseconds: 300_000_000)
+                check("le dernier volume est affiché", model.activity == .level(LevelNotice(kind: .volume, value: 0.8)))
+            }
         case 125: if !ambient.lively, patience > 0 { patience -= 1; testStep -= 1 }
         case 126:
             check("en plus grand, sans relancer l'animation", ambient.lively && (ambient.backdrop?.shows ?? 0) == showsBefore + 1,

@@ -62,13 +62,26 @@ final class VolumeWatcher {
         device = id
         last = Self.read(id)
         let block: AudioObjectPropertyListenerBlock = { [weak self] _, _ in
-            MainActor.assumeIsolated { self?.report() }
+            MainActor.assumeIsolated { self?.soon() }
         }
         for selector in selectors {
             var addr = Self.address(selector, kAudioDevicePropertyScopeOutput)
             AudioObjectAddPropertyListenerBlock(id, &addr, .main, block)
         }
         listener = block
+    }
+
+    private var asked = false
+
+    /// Plusieurs annonces à la suite : une seule lecture.
+    private func soon() {
+        guard !asked else { return }
+        asked = true
+        Task { [weak self] in
+            try? await Task.sleep(nanoseconds: 25_000_000)
+            self?.asked = false
+            self?.report()
+        }
     }
 
     private func report() {
