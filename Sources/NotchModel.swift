@@ -228,7 +228,7 @@ final class NotchModel: ObservableObject {
     var journal: (String) -> Void = { _ in }
 
     private(set) var isOpen = false
-    private var level: LevelNotice?
+    private(set) var level: LevelNotice?
     private var video: VideoNotice?
     private var announcement: NowPlaying?
     private var announced: String?
