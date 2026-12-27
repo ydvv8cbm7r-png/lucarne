@@ -27,6 +27,49 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMe
         model: model, updater: updater, state: state, meter: previewMeter))
     private lazy var ambient = AmbientController(model: model)
     private var testStep = 0
+    private var comparing = false
+
+    /// Un glissement de volume sur l'écran d'ambiance : au repos, comme avant la 0.11.2, puis comme maintenant.
+    private func compareSlides() async {
+        try? await Task.sleep(nanoseconds: 2_500_000_000)
+        for turn in 1...2 {
+            _ = await slide("au repos", turn, volume: false)
+            model.rough = true
+            ambient.state.follow(everything: model)
+            _ = await slide("avant", turn, volume: true)
+            model.rough = false
+            ambient.state.follow(model)
+            let shown = await slide("maintenant", turn, volume: true)
+            check("un glissement de volume ne noie pas l'écran d'ambiance", shown.placed <= shown.spent * 32 + 2)
+            check("il ne rallume pas les boutons", !ambient.state.controls)
+            try? await Task.sleep(nanoseconds: 300_000_000)
+            check("le dernier volume est affiché", model.activity == .level(LevelNotice(kind: .volume, value: 0.99)))
+            try? await Task.sleep(nanoseconds: 2_200_000_000)
+        }
+    }
+
+    private func slide(_ name: String, _ turn: Int, volume: Bool) async -> (placed: Double, spent: Double) {
+        let before = model.placed, frames = ambient.backdrop?.frames ?? 0
+        let began = ProcessInfo.processInfo.systemUptime
+        var worst = 0.0, last = began, k = 0
+        while last - began < 2.5 {
+            if volume {
+                let value = Double(k % 98) / 100
+                DistributedNotificationCenter.default().postNotificationName(LevelNotice.name, object: nil,
+                    userInfo: ["kind": "volume", "value": value], deliverImmediately: true)
+                model.showLevel(LevelNotice(kind: .volume, value: value))
+                ambient.rehearsePointer()
+            }
+            k += 1
+            try? await Task.sleep(nanoseconds: 8_000_000)
+            let now = ProcessInfo.processInfo.systemUptime
+            worst = max(worst, now - last); last = now
+        }
+        let spent = last - began, placed = Double(model.placed - before)
+        if volume { model.showLevel(LevelNotice(kind: .volume, value: 0.99)) }
+        print("SONDE mesure glissement \(turn), \(name) : \(Int(Double((ambient.backdrop?.frames ?? 0) - frames) / spent)) images/s, pire attente \(Int(worst * 1000)) ms, \(Int(placed)) affichages")
+        return (placed, spent)
+    }
     private var testStarted = 0.0
     private var failures = 0
     private var patience = 24
@@ -1116,36 +1159,19 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMe
             if !ambient.lively, patience > 0 { patience -= 1; testStep -= 1; break }
             showsBefore = ambient.backdrop?.shows ?? 0
             if let bigger = ArtworkLoader.Found(balloonCover()) { model.enlargeCover(bigger) }
-        case 124:
-            // Un glissement de volume par Rebord, vu depuis l'écran d'ambiance : cent annonces par seconde, souris retenue.
-            Task {
-                let before = model.placed, frames = ambient.backdrop?.frames ?? 0
-                let began = ProcessInfo.processInfo.systemUptime
-                var worst = 0.0, last = began
-                for k in 1...80 {
-                    DistributedNotificationCenter.default().postNotificationName(LevelNotice.name, object: nil,
-                        userInfo: ["kind": "volume", "value": Double(k) / 100], deliverImmediately: true)
-                    model.showLevel(LevelNotice(kind: .volume, value: Double(k) / 100))
-                    ambient.rehearsePointer()
-                    try? await Task.sleep(nanoseconds: 10_000_000)
-                    let now = ProcessInfo.processInfo.systemUptime
-                    worst = max(worst, now - last); last = now
-                }
-                let spent = last - began, shown = model.placed - before
-                let pictures = Double((ambient.backdrop?.frames ?? 0) - frames) / spent
-                print("SONDE mesure glissement : \(shown) affichages pour 160 annonces, pire attente \(Int(worst * 1000)) ms, \(Int(pictures)) images/s")
-                check("un glissement de volume ne noie pas l'écran d'ambiance", Double(shown) <= spent * 32 + 2)
-                check("il ne rallume pas les boutons", !ambient.state.controls)
-                try? await Task.sleep(nanoseconds: 300_000_000)
-                check("le dernier volume est affiché", model.activity == .level(LevelNotice(kind: .volume, value: 0.8)))
-            }
+        case 124: break
         case 125: if !ambient.lively, patience > 0 { patience -= 1; testStep -= 1 }
         case 126:
             check("en plus grand, sans relancer l'animation", ambient.lively && (ambient.backdrop?.shows ?? 0) == showsBefore + 1,
                   "(\((ambient.backdrop?.shows ?? 0) - showsBefore) affichage)")
             photographAll("46-ambiance-encadree")
+            model.ambientStyle = .stretched
+            ambient.state.controls = false
+            comparing = true
+            Task { await compareSlides(); comparing = false }
+        case 127:
+            if comparing { testStep -= 1; break }
             model.ambientStyle = .colors
-        case 127: break
         case 128:
             // La vidéo d'un album : on en fabrique une, verte, et on la range.
             Task {

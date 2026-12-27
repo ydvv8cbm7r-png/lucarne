@@ -439,7 +439,8 @@ final class NotchModel: ObservableObject {
     }
 
     /// Vrai quand il faut se faire oublier : plein écran, et réglage activé.
-    var hushed: Bool { fullScreen && quietInFullScreen }
+    /// L'écran d'ambiance cache ce plein écran : l'encoche peut parler.
+    var hushed: Bool { fullScreen && quietInFullScreen && !ambient }
 
     /// La forme dessinée, un peu plus grande sous la souris.
     var shapeSize: CGSize {
@@ -510,6 +511,7 @@ final class NotchModel: ObservableObject {
         let now = ProcessInfo.processInfo.systemUptime
         slidAt = now
         guard showLevels else { return }
+        if rough { place(found); return }
         if queued != nil { queued = found; return }
         let wait = placedAt + 1.0 / 30 - now
         guard wait > 0 else { place(found); return }
@@ -526,6 +528,7 @@ final class NotchModel: ObservableObject {
     private var placedAt = 0.0
     private var slidAt = -10.0
     private(set) var placed = 0      // pour l'essai
+    var rough = false                // pour l'essai : sans tri, comme avant
     /// Un réglage est en train de changer : le doigt est sur le bord du trackpad, pas sur la souris.
     var sliding: Bool { ProcessInfo.processInfo.systemUptime - slidAt < 0.6 }
 
@@ -565,7 +568,8 @@ final class NotchModel: ObservableObject {
 
     /// Chercher le plein écran parcourt les fenêtres : pas à chaque annonce d'un glissement.
     private func lookAround() {
-        guard Date().timeIntervalSince(looked) > 0.4 else { return }
+        // L'écran d'ambiance recouvre tout : inutile de chercher derrière.
+        guard !ambient, Date().timeIntervalSince(looked) > 0.4 else { return }
         looked = Date()
         lookForFullScreen()
     }

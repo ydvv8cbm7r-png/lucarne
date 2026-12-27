@@ -7,6 +7,11 @@ import SwiftUI
 final class AmbientState: ObservableObject {
     private var link: AnyCancellable?
 
+    /// Essai : comme avant, tout ce qui change dans l'app.
+    func follow(everything model: NotchModel) {
+        link = model.objectWillChange.sink { [weak self] in self?.objectWillChange.send() }
+    }
+
     /// Ne suit que ce que l'écran d'ambiance montre. Le reste (le volume qui glisse, l'encoche, l'agenda)
     /// ne doit pas lui faire refaire toute son interface pendant qu'il dessine.
     func follow(_ model: NotchModel) {
