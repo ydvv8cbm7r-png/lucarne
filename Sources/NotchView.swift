@@ -643,8 +643,9 @@ struct MusicCard: View {
                 // Le texte reste lisible, même sur une pochette blanche. En large, la pochette garde ses vraies couleurs.
                 if wide {
                     LinearGradient(stops: [.init(color: .black.opacity(0.5), location: 0),
-                                           .init(color: .black.opacity(0.42), location: max(0, (column - 40) / space.size.width)),
-                                           .init(color: .black.opacity(0), location: min(1, (column + 12) / space.size.width))],
+                                           .init(color: .black.opacity(0.42), location: max(0, (column - 130) / space.size.width)),
+                                           .init(color: .black.opacity(0.2), location: max(0, (column - 40) / space.size.width)),
+                                           .init(color: .black.opacity(0), location: min(1, (column + 25) / space.size.width))],
                                    startPoint: .leading, endPoint: .trailing)
                 } else {
                     LinearGradient(stops: [.init(color: .black.opacity(0.1), location: 0), .init(color: .black.opacity(0.15), location: 0.3),
