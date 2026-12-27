@@ -32,7 +32,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMe
     /// Un glissement de volume sur l'écran d'ambiance : au repos, comme avant la 0.11.2, puis comme maintenant.
     private func compareSlides() async {
         try? await Task.sleep(nanoseconds: 2_500_000_000)
-        for turn in 1...2 {
+        for turn in 1...1 {
             _ = await slide("au repos", turn, volume: false)
             model.rough = true
             ambient.state.follow(everything: model)
@@ -1291,7 +1291,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMe
             check("copies : le mot de passe est ignoré", model.clips.map(\.title) == ["#1E90FF", "https://www.apple.com/fr/"], "\(model.clips.map(\.title))")
             let board = NSPasteboard.general
             board.clearContents()
-            board.writeObjects([balloonCover()])
+            let small = NSImage(size: NSSize(width: 120, height: 80), flipped: false) { NSColor.systemPink.setFill(); $0.fill(); return true }
+            if let data = small.tiffRepresentation { board.setData(data, forType: .tiff) }
         case 188:
             model.clipboard.look()
             check("copies : une image", model.clips.first?.symbol == "photo")

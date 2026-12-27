@@ -87,7 +87,13 @@ final class ClipboardWatcher {
         // Les gestionnaires de mots de passe marquent ce qu'ils copient : on n'y touche pas.
         guard !Clip.secret(kinds), let found = read() else { return }
         let key = found.key
-        items = Array(([found] + items.filter { $0.key != key }).prefix(Self.limit))
+        // Les images pèsent lourd : les plus anciennes partent d'abord.
+        var room = 160_000_000
+        items = ([found] + items.filter { $0.key != key }).prefix(Self.limit).filter { item in
+            guard case .image(_, let data) = item.content else { return true }
+            room -= data.count
+            return room > 0
+        }
     }
 
     private func read() -> ClipItem? {
@@ -98,7 +104,7 @@ final class ClipboardWatcher {
         if let text = board.string(forType: .string), !text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
             return text.utf8.count < 400_000 ? ClipItem(content: .text(text)) : nil
         }
-        if let data = board.data(forType: .png) ?? board.data(forType: .tiff), data.count < 25_000_000, let image = NSImage(data: data) {
+        if let data = board.data(forType: .png) ?? board.data(forType: .tiff), data.count < 70_000_000, let image = NSImage(data: data) {
             return ClipItem(content: .image(image, data))
         }
         return nil

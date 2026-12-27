@@ -974,11 +974,13 @@ private struct ClipRow: View {
                 art.frame(width: 20, height: 20)
                 Text(verbatim: item.title).font(.system(size: 11.5, weight: .medium)).lineLimit(1).truncationMode(.tail)
                 Spacer(minLength: 0)
-                Image(systemName: done ? "checkmark" : "doc.on.doc")
-                    .font(.system(size: 10.5, weight: .bold))
-                    .foregroundStyle(done ? Color.green : secondary)
-                    .contentTransition(.symbolEffect(.replace))
-                    .opacity(done || hovering ? 1 : 0)
+                // Sa place n'est prise que quand il sert : le texte a toute la largeur.
+                if done || hovering {
+                    Image(systemName: done ? "checkmark" : "doc.on.doc")
+                        .font(.system(size: 10.5, weight: .bold))
+                        .foregroundStyle(done ? Color.green : secondary)
+                        .contentTransition(.symbolEffect(.replace))
+                }
             }
             .padding(.horizontal, 8)
             .frame(height: 30)
