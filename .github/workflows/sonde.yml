@@ -2,41 +2,16 @@ name: Sonde
 on: [push]
 permissions: {contents: read}
 jobs:
-  ecoutes:
-    strategy:
-      fail-fast: false
-      matrix: {os: [macos-26-intel, macos-26]}
-    runs-on: ${{ matrix.os }}
+  gel:
+    runs-on: macos-26-intel
     timeout-minutes: 15
     steps:
       - uses: actions/checkout@v4
       - shell: bash {0}
         run: |
-          sysctl -n machdep.cpu.brand_string; sw_vers -productVersion; csrutil status
-          bash son.sh
-          sudo powermetrics --samplers tasks -i 6000 -n 1 2>/dev/null | grep -aE "^coreaudiod +[0-9]" | awk '{printf "MESURE son seul, sans écoute | coreaudiod %.1f ms/s, %.1f réveils/s\n", $3, $7+0}'
-          bash ecoutes.sh base avant2048 apres2048-aller-retour avant1024 avant4096 sansderive sansderive-avant2048 seule seule-avant2048 seule-sansderive direct-avant2048
-  energie:
-    runs-on: macos-26
-    timeout-minutes: 28
-    steps:
-      - uses: actions/checkout@v4
-      - shell: bash {0}
-        run: |
-          for v in avant apres; do bash $v/build.sh > $v.txt 2>&1; echo "BUILD $v $?"; grep -E "error" $v.txt | head -20; done
-          sysctl -n machdep.cpu.brand_string; sw_vers -productVersion
-          sudo mdutil -a -i off >/dev/null 2>&1; caffeinate -dimsu & sleep 12
-          A=avant/build/Lucarne.app; B=apres/build/Lucarne.app
-          m() { bash mesure.sh "$@"; }
-          m "rien" - -
-          FOUILLE=1 m "avant, musique" $A LUCARNE_ENERGIE=musique 22
-          FOUILLE=1 PHOTO=apres m "après, musique (30)" $B LUCARNE_ENERGIE=musique
-          m "après, musique (24)" $B LUCARNE_ENERGIE=musique,LUCARNE_CADENCE=24
-          m "après, musique (20)" $B LUCARNE_ENERGIE=musique,LUCARNE_CADENCE=20
-          m "après, musique (15)" $B LUCARNE_ENERGIE=musique,LUCARNE_CADENCE=15
-          m "avant, sur secteur" $A LUCARNE_ENERGIE=musique-secteur
-          m "après, sur secteur" $B LUCARNE_ENERGIE=musique-secteur
-          m "après, repos" $B LUCARNE_ENERGIE=repos
-          m "avant, ambiance" $A LUCARNE_ENERGIE=ambiance 22
-          m "après, ambiance" $B LUCARNE_ENERGIE=ambiance 22
-          for p in photo-*.png; do sips -Z 1200 $p >/dev/null; echo "IMAGE $(basename $p .png)"; base64 -i $p | fold -w 200; echo FIN; done
+          bash apres/build.sh > apres.txt 2>&1; echo "BUILD apres $?"
+          bash son.sh; caffeinate -dimsu & sleep 5
+          open -n -g -o app.log --env LUCARNE_ENERGIE=musique-son apres/build/Lucarne.app; sleep 14
+          sample Lucarne 2 -file s.txt > /dev/null 2>&1; sed -n '/Call graph/,/Total number/p' s.txt | cut -c1-200 | grep -vE "^ +[+!:| ]*[0-9]+ (start|main|-\[NSApplication)" | sed -n 1,140p | sed 's/^/F /'
+          sed -n '/Sort by top of stack/,/Binary Images/p' s.txt | sed -n 1,28p | sed 's/^/F /'
+          cat app.log; ls ~/Library/Logs/DiagnosticReports 2>/dev/null | head
