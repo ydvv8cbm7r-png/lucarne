@@ -46,6 +46,8 @@ final class LevelMeter: ObservableObject {
     /// Secondes passées depuis le branchement sans rien entendre.
     private var deaf = 0.0
     private var retries = 0
+    /// L'écoute simple n'entend rien sur ce Mac : on garde la plus complète.
+    private var sturdy = false
     /// Lecteur dont le vrai son a déjà été entendu : ses silences restent des silences.
     private var proven: String?
 
@@ -98,7 +100,7 @@ final class LevelMeter: ObservableObject {
         deaf = 0
         attempt += 1
         let mine = attempt
-        made.start(prefix: player) { [weak self] ok in
+        made.start(prefix: player, sturdy: sturdy) { [weak self] ok in
             Task { @MainActor [weak self] in
                 guard let self = self, self.attempt == mine else { return }
                 self.pending = false
@@ -115,9 +117,9 @@ final class LevelMeter: ObservableObject {
     }
 
     /// Où en est l'écoute, pour les essais.
-    var ear: (progress: String, blocks: Int, packet: UInt32)? {
+    var ear: (progress: String, blocks: Int, packet: UInt32, quiet: Double)? {
         guard #available(macOS 14.2, *), let tap = tap as? MusicTap else { return nil }
-        return (tap.progress, tap.blocks, tap.packet)
+        return (tap.progress + (sturdy ? ", complète" : ""), tap.blocks, tap.packet, tap.read().quiet)
     }
 
     private func sound() -> (bars: [Float], quiet: TimeInterval)? {
@@ -148,13 +150,15 @@ final class LevelMeter: ObservableObject {
                 deaf += elapsed
                 if deaf > 10 && retries < 3 {
                     retries += 1
+                    sturdy.toggle()       // l'autre façon d'écouter, au cas où
                     disconnect()
                 }
             }
         }
         let gain = Spectrum.gain(volume: volume())
         target = target.map { $0 * gain }
-        let next = Spectrum.follow(bars, target, elapsed: elapsed)
+        // Peu d'images par seconde : des gestes plus doux, pour que les barres ne paraissent pas sauter.
+        let next = Spectrum.follow(bars, target, elapsed: min(elapsed, 1.0 / 26))
         // Un seul envoi à macOS pour les barres, la lumière et le disque.
         LayerView.still {
             if next != bars { bars = next }

@@ -2,16 +2,36 @@ name: Sonde
 on: [push]
 permissions: {contents: read}
 jobs:
-  gel:
-    runs-on: macos-26-intel
-    timeout-minutes: 15
+  energie:
+    strategy:
+      fail-fast: false
+      matrix: {os: [macos-26, macos-26-intel]}
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 30
     steps:
       - uses: actions/checkout@v4
       - shell: bash {0}
         run: |
-          bash apres/build.sh > apres.txt 2>&1; echo "BUILD apres $?"
-          bash son.sh; caffeinate -dimsu & sleep 5
-          open -n -g -o app.log --env LUCARNE_ENERGIE=musique-son apres/build/Lucarne.app; sleep 14
-          sample Lucarne 2 -file s.txt > /dev/null 2>&1; sed -n '/Call graph/,/Total number/p' s.txt | cut -c1-200 | grep -vE "^ +[+!:| ]*[0-9]+ (start|main|-\[NSApplication)" | sed -n 1,140p | sed 's/^/F /'
-          sed -n '/Sort by top of stack/,/Binary Images/p' s.txt | sed -n 1,28p | sed 's/^/F /'
-          cat app.log; ls ~/Library/Logs/DiagnosticReports 2>/dev/null | head
+          for v in avant apres ravant rapres; do bash $v/build.sh > $v.txt 2>&1; echo "BUILD $v $?"; grep -E "error" $v.txt | head -20; done
+          sysctl -n machdep.cpu.brand_string; sw_vers -productVersion
+          bash son.sh; pkill -x Joueur
+          sudo mdutil -a -i off >/dev/null 2>&1; caffeinate -dimsu & sleep 12
+          A=avant/build/Lucarne.app; B=apres/build/Lucarne.app; C=ravant/build/Rebord.app; D=rapres/build/Rebord.app
+          m() { bash mesure.sh "$@"; }
+          m "rien" - -
+          m "Rebord avant, repos" $C REBORD_ENERGIE=repos
+          m "Rebord avant, souris" $C REBORD_ENERGIE=souris
+          m "Rebord après, souris" $D REBORD_ENERGIE=souris
+          m "Rebord après, repos" $D REBORD_ENERGIE=repos
+          m "Lucarne avant, repos" $A LUCARNE_ENERGIE=repos
+          m "Lucarne après, repos" $B LUCARNE_ENERGIE=repos
+          open -n -g -o joueur.log Joueur.app; sleep 3
+          m "musique seule, sans Lucarne" - -
+          PHOTO=avant m "Lucarne avant, musique" $A LUCARNE_ENERGIE=musique-son 22
+          PHOTO=apres m "Lucarne après, musique" $B LUCARNE_ENERGIE=musique-son 22
+          m "Lucarne avant, musique (bis)" $A LUCARNE_ENERGIE=musique-son 22
+          m "Lucarne après, musique (bis)" $B LUCARNE_ENERGIE=musique-son 22
+          m "Lucarne avant, ambiance" $A LUCARNE_ENERGIE=ambiance-son 24
+          m "Lucarne après, ambiance" $B LUCARNE_ENERGIE=ambiance-son 24
+          pkill -x Joueur
+          for p in photo-*.png; do sips -Z 1200 $p >/dev/null; echo "IMAGE $(basename $p .png)"; base64 -i $p | fold -w 200; echo FIN; done

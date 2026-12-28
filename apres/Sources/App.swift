@@ -75,6 +75,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMe
     }
     private var testStarted = 0.0
     private var failures = 0
+    private var truly: NotchGeometry?
     private var patience = 24
     private var showsBefore = 0
     private var weighed = (used: 0.0, at: 0.0)
@@ -117,6 +118,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMe
         model.planChanged = { [weak self] in
             self?.notch.listenPlan()
             self?.ambient.economize()
+            self?.updatePreview()
         }
         updater.availableChanged = { [weak self] version in
             self?.model.updateReady = version != nil
@@ -265,7 +267,6 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMe
         setvbuf(stdout, nil, _IONBF, 0)
         notch.followsPointer = false
         model.followSound = scene.contains("son")       // ces Mac n'ont pas de sortie audio, sauf quand on leur en ajoute une
-        PowerPlan.trial = ProcessInfo.processInfo.environment["LUCARNE_CADENCE"].flatMap { Int($0) }
         model.saving = scene.contains("secteur") ? .never : .always      // « toujours » : comme sur batterie
         model.halo = !scene.contains("sanshalo")
         model.coverStyle = scene.contains("sansdisque") ? .square : .turntable
@@ -284,7 +285,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMe
             let (images, blocks, from) = (model.meter.clock.frames, model.meter.ear?.blocks ?? 0, ProcessInfo.processInfo.systemUptime)
             try? await Task.sleep(for: .seconds(5))
             let time = ProcessInfo.processInfo.systemUptime - from
-            print("SONDE énergie \(scene) : \(Int(Double(model.meter.clock.frames - images) / time + 0.5)) battements/s, écoute \(model.meter.ear.map { "\($0.progress), paquets de \($0.packet), \(Int(Double($0.blocks - blocks) / time + 0.5)) par seconde" } ?? "non")")
+            print("SONDE énergie \(scene) : \(Int(Double(model.meter.clock.frames - images) / time + 0.5)) battements/s, écoute \(model.meter.ear.map { "\($0.progress), paquets de \($0.packet), \(Int(Double($0.blocks - blocks) / time + 0.5)) par seconde, \($0.quiet.isFinite ? "son entendu" : "rien entendu")" } ?? "non"), barres \(model.meter.bars.map { Int($0 * 100) })")
         }
     }
 
@@ -370,13 +371,17 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMe
         drop.show(under: anchor, on: screen, from: host)
     }
 
-    /// L'aperçu ne s'anime que s'il est visible, pour ménager la batterie.
+    /// L'aperçu ne s'anime que si on le regarde : une fenêtre de réglages oubliée derrière une autre app
+    /// ferait travailler l'écran sans arrêt.
     private func updatePreview() {
-        let seen = drop.isShown || (window?.isVisible == true && window?.occlusionState.contains(.visible) == true)
-        previewMeter.run(seen ? "aperçu" : nil, listen: false)
+        let facing = window?.isVisible == true && window?.occlusionState.contains(.visible) == true
+            && (window?.isKeyWindow == true || testing)
+        previewMeter.clock.cap = model.plan == .full ? nil : 30
+        previewMeter.run(drop.isShown || facing ? "aperçu" : nil, listen: false)
     }
 
     func windowDidChangeOcclusionState(_ notification: Notification) { updatePreview() }
+    func windowDidResignKey(_ notification: Notification) { updatePreview() }
 
     /// La fenêtre des réglages. Par-dessus une app en plein écran, macOS ne la montrerait pas :
     /// le panneau se déroule alors sous l'encoche.
@@ -427,7 +432,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMe
         window.setFrameOrigin(NSPoint(x: window.frame.minX, y: lowest))
     }
 
-    func windowDidBecomeKey(_ notification: Notification) { model.refreshSettings() }
+    func windowDidBecomeKey(_ notification: Notification) { model.refreshSettings(); updatePreview() }
 
     @objc private func applyDockPolicy() {
         NSApp.setActivationPolicy(model.showDock ? .regular : .accessory)
@@ -485,6 +490,14 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMe
     private func check(_ what: String, _ passed: Bool, _ detail: String = "") {
         if !passed { failures += 1 }
         print("SONDE \(passed ? "ok" : "ECHEC") : \(what) \(detail)")
+    }
+
+    /// Les animations confiées à macOS dans cette vue.
+    private func animations(in view: NSView) -> [String] {
+        func walk(_ layer: CALayer) -> [String] {
+            (layer.animationKeys() ?? []) + (layer.mask.map(walk) ?? []) + (layer.sublayers ?? []).flatMap(walk)
+        }
+        return view.layer.map(walk) ?? []
     }
 
     private func post(_ name: Notification.Name, _ info: [String: Any]) {
@@ -1122,6 +1135,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMe
         // La cadence : celle de l'écran, plus les 30 images par seconde d'avant.
         case 84:
             model.showTimer = true; model.halo = true; model.remind = false
+            model.saving = .never
             let song = NowPlaying(title: "Morceau d'essai", artist: "Lucarne", album: "Essais",
                                   playing: true, source: "Musique")
             if let cover = ArtworkLoader.Found(testCover()) { model.rememberCover(cover, for: song) }
@@ -1141,6 +1155,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMe
             let calm = NSWorkspace.shared.accessibilityDisplayShouldReduceMotion
             print("SONDE info animations réduites : \(calm)")
             check("les images suivent l'écran", seen > 5, "(\(seen))")
+            model.saving = .auto
             photograph("33-ecran-halo", size: CGSize(width: 320, height: 60))
             Thread.sleep(forTimeInterval: 0.12)
             photograph("33-ecran-halo-bis", size: CGSize(width: 320, height: 60))
@@ -1336,14 +1351,22 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMe
         case 166:
             weigh("barres, pleine vitesse")
             measured = (model.meter.clock.rate, 0)
+            check("à pleine vitesse, le disque tourne tout seul", animations(in: notch.content).contains("tours"))
             model.saving = .always
             check("les barres ralentissent sur batterie", model.meter.clock.rate <= 30 && model.meter.clock.running, "(\(measured.frames) puis \(model.meter.clock.rate))")
         case 167, 168, 169, 170, 171, 172, 173: break
         case 174:
             weigh("barres, économie")
+            // Une seule animation confiée à macOS, et il recompose l'écran à pleine vitesse tant qu'elle dure.
+            let alone = animations(in: notch.content)
+            check("sur batterie, rien ne bouge entre deux battements", alone.isEmpty, "\(alone)")
+            check("sur batterie, le disque avance avec les barres", notch.content.all(DiscView.self).contains { $0.guided })
+            measured = (notch.content.all(BarsView.self).map(\.moves).max() ?? 0, 0)
+        case 175:
+            check("et les barres bougent toujours", (notch.content.all(BarsView.self).map(\.moves).max() ?? 0) > measured.frames)
             model.rehearseSleep(true)
             check("écran éteint : plus rien ne tourne", !model.meter.clock.running && !model.discTurningSoon)
-        case 175, 176, 177, 178, 179, 180, 181: break
+        case 176, 177, 178, 179, 180, 181: break
         case 182:
             weigh("écran éteint")
             model.rehearseSleep(false)
@@ -1407,18 +1430,62 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMe
             model.showFiles = true; model.showAgenda = true; model.showMirror = true
             notch.dismiss()
             post(NowPlaying.musicNotice, ["Player State": "Stopped"])
-        case 195:
-            ambient.pretend = SkyMoment(hour: 23.5, day: 361, moon: 0.62)
-            ambient.open()
-        case 196, 197, 198: if !ambient.skyShown, patience > 0 { patience -= 1; testStep -= 1 }
+        case 195: break
+        // Une vidéo en plein écran sur un Mac à encoche : la fenêtre s'en va tout à fait, et revient dès qu'il le faut.
+        case 196:
+            truly = model.geometry
+            if let screen = NotchController.screen()?.frame {
+                model.geometry = NotchGeometry.make(screen: screen, safeTop: 32, leftArea: (screen.width - 185) / 2, rightArea: (screen.width - 185) / 2, menuBar: 32)
+            }
+            model.fullScreen = true
+        case 197: break
+        case 198:
+            notch.stepAside(false)
+            check("plein écran sans vidéo : la fenêtre reste", notch.isVisible && model.state == .closed)
+            notch.stepAside(true)
+            check("vidéo en plein écran : la fenêtre s'en va", !notch.isVisible && notch.aside)
+            notch.scouted(NSPoint(x: 12, y: 12))
+            check("la souris ailleurs n'y change rien", notch.aside)
+            let place = model.geometry.frame(model.geometry.closedSize)
+            notch.scouted(NSPoint(x: place.midX, y: place.maxY - 2))
+            check("la souris monte à l'encoche : la fenêtre revient", notch.isVisible && !notch.aside && model.hovering)
+            model.hovering = false
         case 199, 200: break
         case 201:
+            notch.stepAside(true)
+            check("elle s'en va de nouveau", notch.aside)
+            model.setOpen(true)
+            check("encoche ouverte : elle revient", notch.isVisible && !notch.aside)
+        case 202:
+            notch.stepAside(true)
+            check("ouverte, elle reste", !notch.aside)
+            model.setOpen(false)
+        case 203, 204: break
+        case 205:
+            notch.stepAside(true)
+            check("refermée, elle repart", notch.aside, "(\(model.state))")
+            model.fullScreen = false
+            check("fin du plein écran : elle est là", notch.isVisible && !notch.aside)
+            if let truly = truly { model.geometry = truly }
+        case 206:
+            ambient.pretend = SkyMoment(hour: 23.5, day: 361, moon: 0.62)
+            ambient.open()
+        case 207, 208, 209: if !ambient.skyShown, patience > 0 { patience -= 1; testStep -= 1 }
+        case 210, 211: break
+        case 212:
             check("paysage de nuit", ambient.backdrop?.ready != true || ambient.skyShown)
             photographAll("63-ciel-nuit")
             ambient.pretend = SkyMoment(hour: 16.7, day: 361, moon: 0.62)
-        case 202, 203, 204, 205: break
-        case 206:
+        case 213, 214, 215, 216: break
+        case 217:
             photographAll("64-ciel-couchant")
+            model.rehearseBattery(from: 80, to: 80)
+            ambient.stillThere(300)
+            let held = ambient.holding
+            ambient.stillThere(21 * 60)
+            check("sur batterie, l'ambiance finit par laisser l'écran s'éteindre", held && !ambient.holding, "(\(held), \(ambient.holding))")
+            model.rehearseBattery(from: 80, to: 80, plugged: true)
+            check("rebranché, l'écran reste allumé", ambient.holding)
             ambient.close()
             savePalette()
         default:
@@ -1463,5 +1530,12 @@ private func watchMainThread() {
             let waited = ProcessInfo.processInfo.systemUptime - asked
             print("SONDE info blocage : le fil principal n'a pas répondu pendant \(String(format: "%.1f", waited)) s")
         }
+    }
+}
+
+private extension NSView {
+    /// Toutes les vues de ce genre, pour les essais.
+    func all<Kind: NSView>(_ kind: Kind.Type) -> [Kind] {
+        ((self as? Kind).map { [$0] } ?? []) + subviews.flatMap { $0.all(kind) }
     }
 }

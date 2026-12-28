@@ -187,7 +187,7 @@ final class AmbientController: NSObject {
         clock.cap = model.plan.ambientRate
         backdrop?.fineness = model.plan.ambientHeight
         if model.asleep { close() }
-        if isOpen, weak { letSleep() }
+        if isOpen { if weak { letSleep() } else if !away { hold() } }
     }
 
     func close() {
@@ -346,6 +346,7 @@ final class AmbientController: NSObject {
         }
         guard hypot(now.x - spot.x, now.y - spot.y) > 3 else { return }
         spot = now
+        hold()          // quelqu'un est là : l'écran reste allumé
         showControls()
     }
 
@@ -378,6 +379,18 @@ final class AmbientController: NSObject {
         vigil = nil
     }
 
+    /// Sur batterie, l'écran reste allumé vingt minutes après le dernier geste, puis s'éteint comme d'habitude :
+    /// allumé pour personne, c'est lui qui viderait le plus vite la batterie. La musique, elle, continue.
+    static let patience = 20.0 * 60
+    private var away: Bool { model.battery.map { !$0.plugged } ?? false }
+
+    /// Personne depuis `idle` secondes.
+    func stillThere(_ idle: Double) {
+        if isOpen, away, idle >= Self.patience { letSleep() }
+    }
+    /// L'écran est tenu allumé, pour l'essai.
+    var holding: Bool { vigil != nil }
+
     /// Sur batterie faible, l'écran s'éteint comme d'habitude.
     private var weak: Bool { model.plan == .minimal || model.battery.map { !$0.plugged && $0.percent <= 20 } ?? false }
 
@@ -391,9 +404,11 @@ final class AmbientController: NSObject {
                 guard let self = self else { return }
                 guard !self.model.asleep else { continue }
                 if self.isOpen, self.weak { self.letSleep() }
-                guard self.model.ambientIdle > 0, !self.isOpen, !self.model.isOpen, self.model.track?.playing == true,
-                      !self.model.fullScreen, let any = CGEventType(rawValue: ~0) else { continue }
+                guard self.isOpen || self.model.ambientIdle > 0, let any = CGEventType(rawValue: ~0) else { continue }
                 let idle = CGEventSource.secondsSinceLastEventType(.combinedSessionState, eventType: any)
+                self.stillThere(idle)
+                guard self.model.ambientIdle > 0, !self.isOpen, !self.model.isOpen, self.model.track?.playing == true,
+                      !self.model.fullScreen else { continue }
                 if idle >= Double(self.model.ambientIdle) * 60 { self.open(byItself: true) }
             }
         }

@@ -299,7 +299,7 @@ struct SettingsView: View {
                 .pickerStyle(.segmented).labelsHidden()
             }
             .padding(12)
-            row("sun.max.fill", .orange, "Garder l'écran allumé", "Pendant l'ambiance, sauf batterie faible", $model.ambientAwake, .ambient)
+            row("sun.max.fill", .orange, "Garder l'écran allumé", "Pendant l'ambiance. Sur batterie, 20 minutes après ton dernier geste", $model.ambientAwake, .ambient)
         }
         Text("L'écran d'ambiance ne verrouille pas ton Mac. Échap le ferme.")
             .font(.system(size: 11)).foregroundColor(.secondary)
