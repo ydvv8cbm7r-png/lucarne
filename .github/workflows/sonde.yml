@@ -2,22 +2,29 @@ name: Sonde
 on: [push]
 permissions: {contents: read}
 jobs:
-  sonde:
+  ecoutes:
     strategy:
       fail-fast: false
       matrix: {os: [macos-26-intel, macos-26]}
     runs-on: ${{ matrix.os }}
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+      - shell: bash {0}
+        run: |
+          sysctl -n machdep.cpu.brand_string; sw_vers -productVersion; csrutil status
+          bash son.sh
+          sudo powermetrics --samplers tasks -i 6000 -n 1 2>/dev/null | grep -aE "^coreaudiod +[0-9]" | awk '{printf "MESURE son seul, sans écoute | coreaudiod %.1f ms/s, %.1f réveils/s\n", $3, $7+0}'
+          bash ecoutes.sh base avant2048 apres2048-aller-retour avant1024 avant4096 sansderive sansderive-avant2048 seule seule-avant2048 seule-sansderive direct-avant2048
+  energie:
+    runs-on: macos-26
     timeout-minutes: 28
     steps:
       - uses: actions/checkout@v4
       - shell: bash {0}
         run: |
           for v in avant apres; do bash $v/build.sh > $v.txt 2>&1; echo "BUILD $v $?"; grep -E "error" $v.txt | head -20; done
-          swiftc -O joueur.swift -o joueur 2>&1 | grep error
-          mkdir -p Joueur.app/Contents/MacOS; cp joueur Joueur.app/Contents/MacOS/Joueur
-          printf '%s' '<?xml version="1.0" encoding="UTF-8"?><plist version="1.0"><dict><key>CFBundleExecutable</key><string>Joueur</string><key>CFBundleIdentifier</key><string>com.apple.Music.essai</string><key>CFBundlePackageType</key><string>APPL</string><key>LSUIElement</key><true/></dict></plist>' > Joueur.app/Contents/Info.plist
-          codesign --force --sign - Joueur.app 2>/dev/null
-          sysctl -n machdep.cpu.brand_string; sw_vers -productVersion; csrutil status
+          sysctl -n machdep.cpu.brand_string; sw_vers -productVersion
           sudo mdutil -a -i off >/dev/null 2>&1; caffeinate -dimsu & sleep 12
           A=avant/build/Lucarne.app; B=apres/build/Lucarne.app
           m() { bash mesure.sh "$@"; }
@@ -32,15 +39,4 @@ jobs:
           m "après, repos" $B LUCARNE_ENERGIE=repos
           m "avant, ambiance" $A LUCARNE_ENERGIE=ambiance 22
           m "après, ambiance" $B LUCARNE_ENERGIE=ambiance 22
-          # Une sortie audio pour de vrai : un appareil virtuel.
-          (brew install --cask blackhole-2ch 2>&1 | tail -2; sudo killall -9 coreaudiod; sleep 4)
-          system_profiler SPAudioDataType | grep -E "^ {8}[A-Za-z]|Default Output" | head
-          T="$HOME/Library/Application Support/com.apple.TCC/TCC.db"
-          for s in kTCCServiceAudioCapture kTCCServiceMicrophone; do for c in local.lucarne.app; do for d in "$T" "/Library/Application Support/com.apple.TCC/TCC.db"; do
-            sudo sqlite3 "$d" "INSERT OR REPLACE INTO access (service,client,client_type,auth_value,auth_reason,auth_version,indirect_object_identifier_type,indirect_object_identifier,flags,last_modified) VALUES ('$s','$c',0,2,3,1,0,'UNUSED',0,CAST(strftime('%s','now') AS INTEGER));" 2>&1 | head -2; done; done; done
-          open -n -g -o joueur.log Joueur.app; sleep 3; cat joueur.log
-          m "son joué, sans Lucarne" - -
-          m "avant, vrai son" $A LUCARNE_ENERGIE=musique-son 20
-          m "après, vrai son" $B LUCARNE_ENERGIE=musique-son 20
-          pkill -x Joueur
           for p in photo-*.png; do sips -Z 1200 $p >/dev/null; echo "IMAGE $(basename $p .png)"; base64 -i $p | fold -w 200; echo FIN; done
