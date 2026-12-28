@@ -1135,6 +1135,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMe
         // La cadence : celle de l'écran, plus les 30 images par seconde d'avant.
         case 84:
             model.showTimer = true; model.halo = true; model.remind = false
+            model.saving = .never
             let song = NowPlaying(title: "Morceau d'essai", artist: "Lucarne", album: "Essais",
                                   playing: true, source: "Musique")
             if let cover = ArtworkLoader.Found(testCover()) { model.rememberCover(cover, for: song) }
@@ -1154,6 +1155,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMe
             let calm = NSWorkspace.shared.accessibilityDisplayShouldReduceMotion
             print("SONDE info animations réduites : \(calm)")
             check("les images suivent l'écran", seen > 5, "(\(seen))")
+            model.saving = .auto
             photograph("33-ecran-halo", size: CGSize(width: 320, height: 60))
             Thread.sleep(forTimeInterval: 0.12)
             photograph("33-ecran-halo-bis", size: CGSize(width: 320, height: 60))
@@ -1349,6 +1351,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMe
         case 166:
             weigh("barres, pleine vitesse")
             measured = (model.meter.clock.rate, 0)
+            check("à pleine vitesse, le disque tourne tout seul", animations(in: notch.content).contains("tours"))
             model.saving = .always
             check("les barres ralentissent sur batterie", model.meter.clock.rate <= 30 && model.meter.clock.running, "(\(measured.frames) puis \(model.meter.clock.rate))")
         case 167, 168, 169, 170, 171, 172, 173: break
@@ -1427,7 +1430,6 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMe
             model.showFiles = true; model.showAgenda = true; model.showMirror = true
             notch.dismiss()
             post(NowPlaying.musicNotice, ["Player State": "Stopped"])
-            check("branché, le disque tourne tout seul", animations(in: notch.content).contains("tours") || model.coverStyle == .square)
         case 195: break
         // Une vidéo en plein écran sur un Mac à encoche : la fenêtre s'en va tout à fait, et revient dès qu'il le faut.
         case 196:
