@@ -112,7 +112,7 @@ jobs:
   outils-seuls:
     # Comme sur un Mac sans Xcode : seulement les outils Apple (xcode-select --install).
     runs-on: xcode-27
-    timeout-minutes: 24
+    timeout-minutes: 28
     steps:
       - uses: actions/checkout@v4
       - name: Compilation avec les seuls outils Apple
@@ -173,6 +173,10 @@ jobs:
         timeout-minutes: 5
         shell: bash
         run: bash .github/essai/plein-ecran.sh
+      - name: Rien par-dessus une vidéo en plein écran
+        timeout-minutes: 4
+        shell: bash
+        run: bash .github/essai/video.sh
       - name: Bouton « Mettre à jour », pour de vrai
         timeout-minutes: 8
         shell: bash

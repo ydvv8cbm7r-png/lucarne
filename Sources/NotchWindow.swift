@@ -157,10 +157,12 @@ final class NotchController: NSObject {
 
     @objc func place() {
         guard let screen = Self.screen() else { return }
+        // Essai : les Mac de test n'ont pas d'encoche, on fait comme s'ils en avaient une.
+        let pretend: CGFloat? = ProcessInfo.processInfo.environment["LUCARNE_ENCOCHE"] == nil ? nil : (screen.frame.width - 185) / 2
         model.geometry = NotchGeometry.make(
-            screen: screen.frame, safeTop: screen.safeAreaInsets.top,
-            leftArea: screen.auxiliaryTopLeftArea?.width,
-            rightArea: screen.auxiliaryTopRightArea?.width,
+            screen: screen.frame, safeTop: pretend == nil ? screen.safeAreaInsets.top : 32,
+            leftArea: pretend ?? screen.auxiliaryTopLeftArea?.width,
+            rightArea: pretend ?? screen.auxiliaryTopRightArea?.width,
             menuBar: screen.frame.maxY - screen.visibleFrame.maxY)
         // La fenêtre ne change de taille que si l'écran change : la redimensionner pendant
         // une animation la faisait sauter.
