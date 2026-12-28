@@ -265,6 +265,10 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMe
         setvbuf(stdout, nil, _IONBF, 0)
         notch.followsPointer = false
         model.followSound = scene.contains("son")
+        let zero = ProcessInfo.processInfo.systemUptime
+        if #available(macOS 14.2, *), scene.contains("suivi") {
+            MusicTap.journal = { print(String(format: "SUIVI %.2f s : %@", ProcessInfo.processInfo.systemUptime - zero, $0)) }
+        }
         model.saving = scene.contains("secteur") ? .never : .always      // « toujours » : comme sur batterie
         model.halo = !scene.contains("sanshalo")
         model.coverStyle = scene.contains("sansdisque") ? .square : .turntable
@@ -279,6 +283,17 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMe
             if scene.hasPrefix("ambiance") { ambient.open() }
             try? await Task.sleep(for: .seconds(1))
             print("SONDE énergie \(scene) : \(model.plan), barres \(model.meter.clock.running ? "\(model.meter.clock.rate) images/s" : "arrêtées")")
+            if scene.contains("suivi") {
+                var before = 0
+                while true {
+                    try? await Task.sleep(for: .seconds(2))
+                    let ear = model.meter.ear
+                    print(String(format: "SUIVI %.1f s : ", ProcessInfo.processInfo.systemUptime - zero)
+                          + (ear.map { "\($0.progress), \(($0.blocks - before) / 2) paquets/s" } ?? "pas d'écoute")
+                          + ", barres \(model.meter.bars.map { Int($0 * 100) })")
+                    before = ear?.blocks ?? 0
+                }
+            }
             try? await Task.sleep(for: .seconds(7))
             let (images, blocks, from) = (model.meter.clock.frames, model.meter.ear?.blocks ?? 0, ProcessInfo.processInfo.systemUptime)
             try? await Task.sleep(for: .seconds(5))

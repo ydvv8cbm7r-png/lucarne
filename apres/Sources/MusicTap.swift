@@ -105,7 +105,7 @@ final class MusicTap: @unchecked Sendable {
     }
 
     func stop() {
-        control.async { [self] in close() }
+        control.async { [self] in close(); reached("débranché") }
     }
 
     /// Dernières barres, et temps écoulé depuis le dernier son entendu
@@ -127,7 +127,11 @@ final class MusicTap: @unchecked Sendable {
         lock.lock()
         stage = step
         lock.unlock()
+        Self.journal?(step)
     }
+
+    /// Pour les essais : chaque étape du branchement.
+    nonisolated(unsafe) static var journal: ((String) -> Void)?
 
     /// Nombre de paquets de son reçus, pour l'essai automatique.
     var blocks: Int {
