@@ -122,7 +122,7 @@ final class LevelMeter: ObservableObject {
         return (tap.progress + (sturdy ? ", complète" : ""), tap.blocks, tap.packet, tap.read().quiet)
     }
 
-    private func sound() -> (bars: [Float], quiet: TimeInterval)? {
+    private func sound() -> (bars: [Float], quiet: TimeInterval, dead: TimeInterval)? {
         guard #available(macOS 14.2, *), connected, let tap = tap as? MusicTap else { return nil }
         return tap.read()
     }
@@ -138,8 +138,9 @@ final class LevelMeter: ObservableObject {
         if let reading = sound(), reading.quiet.isFinite {
             proven = player
             target = reading.bars
-            // Une écoute devenue muette se rebranche.
-            if reading.quiet > 12 { disconnect() }
+            // Une écoute devenue muette se rebranche. Un silence entre deux morceaux dure rarement si longtemps,
+            // et se rebrancher pour rien ne s'entend pas.
+            if reading.dead > 4 { disconnect() }
         } else {
             target = listen && proven == player
                 ? [Float](repeating: 0, count: Spectrum.count)

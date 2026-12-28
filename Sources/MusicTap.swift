@@ -17,6 +17,7 @@ final class MusicTap: @unchecked Sendable {
     private let lock = NSLock()
     private var latest = [Float](repeating: 0, count: Spectrum.count)
     private var heard: TimeInterval = 0
+    private var alive: TimeInterval = 0      // dernier échantillon qui n'était pas zéro
     private var received = 0
     private var step = 1
     private var calm = false
@@ -108,12 +109,13 @@ final class MusicTap: @unchecked Sendable {
         control.async { [self] in close(); reached("débranché") }
     }
 
-    /// Dernières barres, et temps écoulé depuis le dernier son entendu
-    /// (infini tant que rien n'a été entendu).
-    func read() -> (bars: [Float], quiet: TimeInterval) {
+    /// Dernières barres, et temps écoulé depuis le dernier son entendu (infini tant que rien n'a été entendu).
+    /// `dead` : depuis quand il n'arrive que des zéros. Même un passage très doux n'est pas fait de zéros.
+    func read() -> (bars: [Float], quiet: TimeInterval, dead: TimeInterval) {
         lock.lock()
         defer { lock.unlock() }
-        return (latest, heard == 0 ? .infinity : ProcessInfo.processInfo.systemUptime - heard)
+        let now = ProcessInfo.processInfo.systemUptime
+        return (latest, heard == 0 ? .infinity : now - heard, alive == 0 ? .infinity : now - alive)
     }
 
     /// Jusqu'où le branchement est allé, pour l'essai automatique.
@@ -209,6 +211,7 @@ final class MusicTap: @unchecked Sendable {
         lock.lock()
         latest = [Float](repeating: 0, count: Spectrum.count)
         heard = 0
+        alive = 0
         lock.unlock()
     }
 
@@ -219,9 +222,11 @@ final class MusicTap: @unchecked Sendable {
         let channels = max(1, Int(buffer.mNumberChannels))
         let frames = Int(buffer.mDataByteSize) / (MemoryLayout<Float32>.size * channels)
         let values = data.assumingMemoryBound(to: Float32.self)
+        var living = false
         for frame in 0..<frames {
             var sum: Float = 0
             for channel in 0..<channels { sum += values[frame * channels + channel] }
+            if sum != 0 { living = true }
             samples.append(sum / Float(channels))
         }
         var result: [Float]?
@@ -241,6 +246,7 @@ final class MusicTap: @unchecked Sendable {
         received += 1
         if let result = result { latest = result }
         if loud { heard = ProcessInfo.processInfo.systemUptime }
+        if living { alive = ProcessInfo.processInfo.systemUptime }
         lock.unlock()
     }
 
