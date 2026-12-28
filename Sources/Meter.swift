@@ -46,8 +46,6 @@ final class LevelMeter: ObservableObject {
     /// Secondes passées depuis le branchement sans rien entendre.
     private var deaf = 0.0
     private var retries = 0
-    /// L'écoute simple n'entend rien sur ce Mac : on garde la plus complète.
-    private var sturdy = false
     /// Lecteur dont le vrai son a déjà été entendu : ses silences restent des silences.
     private var proven: String?
 
@@ -100,7 +98,7 @@ final class LevelMeter: ObservableObject {
         deaf = 0
         attempt += 1
         let mine = attempt
-        made.start(prefix: player, sturdy: sturdy) { [weak self] ok in
+        made.start(prefix: player) { [weak self] ok in
             Task { @MainActor [weak self] in
                 guard let self = self, self.attempt == mine else { return }
                 self.pending = false
@@ -119,7 +117,7 @@ final class LevelMeter: ObservableObject {
     /// Où en est l'écoute, pour les essais.
     var ear: (progress: String, blocks: Int, packet: UInt32, quiet: Double)? {
         guard #available(macOS 14.2, *), let tap = tap as? MusicTap else { return nil }
-        return (tap.progress + (sturdy ? ", complète" : ""), tap.blocks, tap.packet, tap.read().quiet)
+        return (tap.progress, tap.blocks, tap.packet, tap.read().quiet)
     }
 
     private func sound() -> (bars: [Float], quiet: TimeInterval, dead: TimeInterval)? {
@@ -140,7 +138,7 @@ final class LevelMeter: ObservableObject {
             target = reading.bars
             // Une écoute devenue muette se rebranche. Un silence entre deux morceaux dure rarement si longtemps,
             // et se rebrancher pour rien ne s'entend pas.
-            if reading.dead > 4 { disconnect() }
+            if reading.dead > 4 { disconnect() } else if reading.dead < 1 { retries = 0 }
         } else {
             target = listen && proven == player
                 ? [Float](repeating: 0, count: Spectrum.count)
@@ -151,7 +149,6 @@ final class LevelMeter: ObservableObject {
                 deaf += elapsed
                 if deaf > 10 && retries < 3 {
                     retries += 1
-                    sturdy.toggle()       // l'autre façon d'écouter, au cas où
                     disconnect()
                 }
             }

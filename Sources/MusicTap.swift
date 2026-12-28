@@ -37,22 +37,20 @@ final class MusicTap: @unchecked Sendable {
     private var usual: UInt32 = 0      // la taille des paquets que macOS avait choisie
 
     /// Branche l'écoute sur ces processus. `done` reçoit vrai si le branchement a réussi.
-    func start(_ processes: [AudioObjectID], sturdy: Bool = false, done: @escaping @Sendable (Bool) -> Void) {
+    func start(_ processes: [AudioObjectID], done: @escaping @Sendable (Bool) -> Void) {
         control.async { [self] in
             close()
-            done(open(processes, sturdy))
+            done(open(processes))
         }
     }
 
     /// Branche l'écoute sur les apps dont l'identifiant commence par `prefix`.
     /// Même la recherche se fait hors du fil principal : tant que macOS attend
     /// l'autorisation, Core Audio peut ne pas répondre.
-    /// `sturdy` : macOS rattrape l'écart entre l'horloge de l'écoute et celle de la sortie. Ce calcul coûte à chaque
-    /// instant et ne sert à rien pour des barres : on ne le demande que si l'écoute simple n'entend rien.
-    func start(prefix: String, sturdy: Bool = false, done: @escaping @Sendable (Bool) -> Void) {
+    func start(prefix: String, done: @escaping @Sendable (Bool) -> Void) {
         control.async { [self] in
             close()
-            done(open(Self.processes(bundlePrefix: prefix), sturdy))
+            done(open(Self.processes(bundlePrefix: prefix)))
         }
     }
 
@@ -106,7 +104,7 @@ final class MusicTap: @unchecked Sendable {
     }
 
     func stop() {
-        control.async { [self] in close(); reached("débranché") }
+        control.async { [self] in close() }
     }
 
     /// Dernières barres, et temps écoulé depuis le dernier son entendu (infini tant que rien n'a été entendu).
@@ -129,11 +127,7 @@ final class MusicTap: @unchecked Sendable {
         lock.lock()
         stage = step
         lock.unlock()
-        Self.journal?(step)
     }
-
-    /// Pour les essais : chaque étape du branchement.
-    nonisolated(unsafe) static var journal: ((String) -> Void)?
 
     /// Nombre de paquets de son reçus, pour l'essai automatique.
     var blocks: Int {
@@ -142,7 +136,7 @@ final class MusicTap: @unchecked Sendable {
         return received
     }
 
-    private func open(_ processes: [AudioObjectID], _ sturdy: Bool) -> Bool {
+    private func open(_ processes: [AudioObjectID]) -> Bool {
         guard !processes.isEmpty else { return false }
         let description = CATapDescription(stereoMixdownOfProcesses: processes)
         description.uuid = UUID()
@@ -163,7 +157,9 @@ final class MusicTap: @unchecked Sendable {
             kAudioAggregateDeviceTapAutoStartKey: true,
             kAudioAggregateDeviceSubDeviceListKey: [[kAudioSubDeviceUIDKey: output]],
             kAudioAggregateDeviceTapListKey: [[
-                kAudioSubTapDriftCompensationKey: sturdy,
+                // Rattrape l'écart entre l'horloge de l'écoute et celle de la sortie. S'en passer coûterait un peu
+                // moins, mais l'écoute devient alors muette bien plus souvent.
+                kAudioSubTapDriftCompensationKey: true,
                 kAudioSubTapUIDKey: description.uuid.uuidString,
             ]],
         ]
