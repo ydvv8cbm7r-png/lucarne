@@ -139,6 +139,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMe
             return
         }
         notch.watchFullScreen()
+        if let scene = ProcessInfo.processInfo.environment["LUCARNE_ENERGIE"] { rehearseEnergy(scene); return }
         updater.watchReleases()
         if (model.showDock || updater.status == .installed) && !launchedAtLogin {
             showWindow()  // ouverte à la main ; au démarrage du Mac, elle reste discrète
@@ -258,6 +259,27 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMe
     }
 
     /// Essai : dessine chaque pochette d'un dossier à plusieurs instants, puis quitte.
+    /// Essai : tient une situation, le temps que le Mac de test mesure ce qu'elle coûte, à l'app et à macOS.
+    /// « repos », « musique », « ouvert » ou « ambiance », suivi de « -secteur » pour la pleine vitesse.
+    private func rehearseEnergy(_ scene: String) {
+        setvbuf(stdout, nil, _IONBF, 0)
+        notch.followsPointer = false
+        model.followSound = false       // ces Mac n'ont pas de sortie audio
+        model.saving = scene.contains("secteur") ? .never : .always      // « toujours » : comme sur batterie
+        Task {
+            try? await Task.sleep(for: .seconds(1))
+            guard !scene.hasPrefix("repos") else { return }
+            let song = NowPlaying(title: "Au-dessus des collines", artist: "Lucarne", album: "Ambiance", playing: true, source: "Musique")
+            if let cover = ArtworkLoader.Found(balloonCover()) { model.rememberCover(cover, for: song) }
+            post(NowPlaying.musicNotice, ["Player State": "Playing", "Name": song.title, "Artist": song.artist, "Album": song.album])
+            try? await Task.sleep(for: .seconds(1))
+            if scene.hasPrefix("ouvert") { model.setOpen(true) }
+            if scene.hasPrefix("ambiance") { ambient.open() }
+            try? await Task.sleep(for: .seconds(1))
+            print("SONDE énergie \(scene) : \(model.plan), barres \(model.meter.clock.running ? "\(model.meter.clock.rate) images/s" : "arrêtées")")
+        }
+    }
+
     private func showNeon(_ folder: String) {
         guard let screen = NSScreen.main else { exit(1) }
         LayerView.finer = 2

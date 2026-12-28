@@ -3,15 +3,25 @@ on: [push]
 permissions: {contents: read}
 jobs:
   sonde:
-    runs-on: macos-26-intel
-    timeout-minutes: 12
+    strategy:
+      fail-fast: false
+      matrix: {os: [macos-26-intel, macos-26]}
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 14
     steps:
       - uses: actions/checkout@v4
       - shell: bash
         run: |
-          (cd app && bash test.sh 2>&1 | grep -E "error|CHEC|atterie|rapport|annonce" )
-          bash app/build.sh 2>&1 | grep -E "error|Compil"
-          echo "SONDE accessoires"; pmset -g accps
-          mkdir -p out
-          LUCARNE_NEON="$PWD/out" app/build/Lucarne.app/Contents/MacOS/Lucarne
-          for f in out/*.png; do echo "IMAGE $(basename $f .png)"; base64 -i $f | fold -w 200; echo FIN; done
+          bash avant/build.sh 2>&1 | grep -E "error|Compil"
+          sysctl -n machdep.cpu.brand_string; sw_vers -productVersion; system_profiler SPDisplaysDataType | grep -E "Chipset|Resolution|Metal" | tr -s ' '
+          sudo mdutil -a -i off >/dev/null 2>&1; sleep 20
+          A=$PWD/avant/build/Lucarne.app/Contents/MacOS/Lucarne
+          bash mesure.sh "rien" - -
+          head -30 p.txt
+          bash mesure.sh "avant repos" $A LUCARNE_ENERGIE=repos
+          bash mesure.sh "avant musique batterie" $A LUCARNE_ENERGIE=musique
+          bash mesure.sh "avant musique secteur" $A LUCARNE_ENERGIE=musique-secteur
+          bash mesure.sh "avant ouvert batterie" $A LUCARNE_ENERGIE=ouvert
+          bash mesure.sh "avant ambiance batterie" $A LUCARNE_ENERGIE=ambiance
+          bash mesure.sh "rien, encore" - -
+          screencapture -x fin.png; ls -la fin.png
