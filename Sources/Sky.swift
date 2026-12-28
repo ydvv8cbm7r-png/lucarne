@@ -284,8 +284,9 @@ struct SkyPainter {
         context.setFillColor(cg(color))
         for _ in 0..<count {
             let x = from + (to - from) * dice.next(), size = tall * (0.55 + 0.6 * dice.next())
-            let y = (row.map { Self.ridge(x, $0) } ?? Self.shore) - 0.06 * size - 0.004
-            context.fill(CGRect(x: x - size * 0.02, y: y - 0.01, width: size * 0.04, height: size * 0.16 + 0.01))
+            // Au loin, les arbres s'arrêtent au bord de l'eau ; devant, ils sont plantés dans la rive.
+            let y = row.map { Self.ridge(x, $0) - 0.10 * size - 0.008 } ?? Self.shore - 0.04 * size
+            context.fill(CGRect(x: x - size * 0.02, y: y, width: size * 0.04, height: size * 0.16))
             for floor in 0..<4 {
                 let base = y + size * (0.10 + 0.21 * Double(floor)), wide = size * (0.24 - 0.045 * Double(floor))
                 context.move(to: CGPoint(x: x - wide, y: base))
