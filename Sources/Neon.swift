@@ -18,15 +18,17 @@ enum NeonArt {
         let center: CGRect     // ce qui s'étire, en parts de l'image, depuis le haut
     }
 
-    /// La force de la lumière en chaque point, sans couleur : c'est la part longue à calculer.
-    private struct Field {
-        let wide: Int, high: Int
+    /// La force de la lumière en chaque point de la moitié gauche, sans couleur : c'est la part longue à calculer.
+    private struct Field: Sendable {
+        let half: Int, high: Int
         let core: [Float], near: [Float], far: [Float]
         let center: CGRect
     }
 
-    private struct Form: Hashable {
-        let top: Int, bottom: Int, scale: Int      // en demi-points
+    /// Au point près : une forme en plein mouvement n'a pas besoin de mieux, et au repos les rayons sont entiers.
+    private struct Form: Hashable, Sendable {
+        let top: Int, bottom: Int
+        let scale: Int      // en demi-points
     }
 
     private struct Tone: Hashable {
@@ -36,119 +38,149 @@ enum NeonArt {
 
     @MainActor private static var fields: [Form: Field] = [:]
     @MainActor private static var pictures: [Tone: Picture] = [:]
+    @MainActor private static var order: [Tone] = []
+
+    private static func form(_ top: CGFloat, _ bottom: CGFloat, _ scale: CGFloat) -> Form {
+        Form(top: Int(max(1, top).rounded()), bottom: Int(max(1, bottom).rounded()), scale: Int((scale * 2).rounded()))
+    }
 
     @MainActor static func picture(top: CGFloat, bottom: CGFloat, color: RGB, scale: CGFloat) -> Picture? {
-        let form = Form(top: Int((max(1, top) * 2).rounded()), bottom: Int((max(1, bottom) * 2).rounded()), scale: Int((scale * 2).rounded()))
-        let tone = Tone(form: form, color: color)
+        let form = Self.form(top, bottom, scale), tone = Tone(form: form, color: color)
         if let found = pictures[tone] { return found }
-        if fields.count > 80 { fields = [:] }
         let field = fields[form] ?? measure(form)
+        if fields.count > 60 { fields = [:] }
         fields[form] = field
         guard let made = paint(field, color) else { return nil }
-        if pictures.count > 120 { pictures = [:] }
         pictures[tone] = made
+        order.append(tone)
+        // Les couleurs des morceaux passés s'en vont.
+        if order.count > 40 { pictures[order.removeFirst()] = nil }
         return made
     }
+
+    /// Au calme, loin du fil des animations : toutes les formes par lesquelles passe l'encoche en s'ouvrant.
+    /// La première ouverture est alors aussi fluide que les suivantes.
+    @MainActor static func warmUp(scale: CGFloat) async {
+        var wanted: [Form] = []
+        for (from, to) in [((12.0, 14.0), (10.0, 25.0)), ((6.0, 10.0), (12.0, 14.0)), ((12.0, 14.0), (12.0, 19.0)), ((6.0, 10.0), (10.0, 25.0)), ((12.0, 18.0), (10.0, 24.0))] {
+            for step in 0...24 {
+                let t = Double(step) / 24
+                let made = form(from.0 + (to.0 - from.0) * t, from.1 + (to.1 - from.1) * t, scale)
+                if !wanted.contains(made), fields[made] == nil { wanted.append(made) }
+            }
+        }
+        let list = wanted
+        let made = await Task.detached(priority: .utility) { list.map { ($0, measure($0)) } }.value
+        for (form, field) in made where fields[form] == nil { fields[form] = field }
+    }
+
+    @MainActor static var ready: Int { fields.count }
 
     private static func smooth(_ from: Float, _ to: Float, _ x: Float) -> Float {
         let t = min(1, max(0, (x - from) / (to - from)))
         return t * t * (3 - 2 * t)
     }
 
-    /// La moitié gauche suffit : l'autre est son reflet.
+    private struct Piece {
+        let from: SIMD2<Float>, along: SIMD2<Float>, shrink: Float
+        init(_ from: SIMD2<Float>, _ to: SIMD2<Float>) {
+            self.from = from
+            along = to - from
+            shrink = 1 / max(1e-9, along.x * along.x + along.y * along.y)
+        }
+
+        func away(_ x: Float, _ y: Float) -> Float {
+            let dx = x - from.x, dy = y - from.y
+            let u = min(1, max(0, (dx * along.x + dy * along.y) * shrink))
+            let ex = dx - u * along.x, ey = dy - u * along.y
+            return ex * ex + ey * ey
+        }
+    }
+
     private static func measure(_ form: Form) -> Field {
-        let scale = Float(form.scale) / 2, top = Float(form.top) / 2, bottom = Float(form.bottom) / 2
+        let scale = Float(form.scale) / 2, top = Float(form.top), bottom = Float(form.bottom)
         let reach = Float(Self.reach), middle = Float(Self.middle)
         let half = Int(((reach + top + bottom) * scale).rounded(.up)) + 1
         let high = Int(((top + middle + bottom + reach) * scale).rounded(.up))
-        // Le bord, depuis la pointe évasée en haut jusqu'au début du bord du bas.
         let corner = top + middle, floor = corner + bottom
-        var path: [SIMD2<Float>] = []
-        let steps = 22
-        for i in 0...steps {
-            let u = Float(i) / Float(steps)
-            path.append(SIMD2(top * (2 * u - u * u), top * u * u))
+        // Le bord : l'évasement du haut, le côté, l'arrondi, puis le bas.
+        let steps = 14
+        func line(_ point: (Float) -> SIMD2<Float>) -> [Piece] {
+            (0..<steps).map { Piece(point(Float($0) / Float(steps)), point(Float($0 + 1) / Float(steps))) }
         }
-        for i in 0...steps {
-            let u = Float(i) / Float(steps)
-            path.append(SIMD2(top + bottom * u * u, corner + bottom * (2 * u - u * u)))
-        }
-        path.append(SIMD2(top + bottom + reach * 4, floor))
-        struct Piece { let from: SIMD2<Float>, along: SIMD2<Float>, shrink: Float }
-        var pieces: [Piece] = []
-        for (from, to) in zip(path, path.dropFirst()) {
-            let along = to - from, size = along.x * along.x + along.y * along.y
-            if size > 1e-9 { pieces.append(Piece(from: from, along: along, shrink: 1 / size)) }
-        }
+        let side = Piece(SIMD2(top, top), SIMD2(top, corner))
+        let upper = line { SIMD2(top * (2 * $0 - $0 * $0), top * $0 * $0) } + [side]
+        let lower = [side] + line { SIMD2(top + bottom * $0 * $0, corner + bottom * (2 * $0 - $0 * $0)) }
+            + [Piece(SIMD2(top + bottom, floor), SIMD2(top + bottom + reach * 4, floor))]
 
         // Plus le panneau est grand, plus la lumière met de temps à monter le long de ses côtés.
-        let high1 = min(0.44, max(0.05, 0.44 - (bottom - 14) * 0.07)), high2 = min(0.98, 0.81 + (bottom - 14) * 0.02)
-        let wide = half * 2
-        var core = [Float](repeating: 0, count: wide * high), near = core, far = core
-        pieces.withUnsafeBufferPointer { pieces in
-            for row in 0..<high {
-                let y = (Float(row) + 0.5) / scale
-                let rise: Float
-                if y < top { rise = high1 * pow(y / top, 1.6) }
-                else if y < corner { rise = high1 + (high2 - high1) * (y - top) / middle }
-                else { rise = high2 + (1 - high2) * smooth(0, bottom * 0.7, y - corner) }
-                // Où commence le noir sur cette ligne.
-                let edge: Float
-                if y < top { let u = (y / top).squareRoot(); edge = top * (2 * u - u * u) }
-                else if y < corner { edge = top }
-                else if y < floor { let u = 1 - (1 - (y - corner) / bottom).squareRoot(); edge = top + bottom * u * u }
-                else { edge = .infinity }
-                for column in 0..<half {
-                    let x = (Float(column) + 0.5) / scale - reach
-                    var away: Float = 0        // sous le noir, la lumière continue : aucun jour entre les deux
-                    if x < edge {
-                        var best = Float.infinity
-                        for piece in pieces {
-                            let dx = x - piece.from.x, dy = y - piece.from.y
-                            let u = min(1, max(0, (dx * piece.along.x + dy * piece.along.y) * piece.shrink))
-                            let ex = dx - u * piece.along.x, ey = dy - u * piece.along.y
-                            best = min(best, ex * ex + ey * ey)
-                        }
-                        away = best.squareRoot()
-                        // Le long du côté, une distance toute simple : elle s'étire sans se déformer.
-                        if y >= top, y < corner {
-                            away += (max(0, top - x) - away) * smooth(0, middle * 0.6, y - top)
-                        }
+        let first = min(0.44, max(0.05, 0.44 - (bottom - 14) * 0.07)), second = min(0.98, 0.81 + (bottom - 14) * 0.02)
+        var core = [Float](repeating: 0, count: half * high), near = core, far = core
+        for row in 0..<high {
+            let y = (Float(row) + 0.5) / scale
+            let rise: Float
+            if y < top { rise = first * pow(y / top, 1.6) }
+            else if y < corner { rise = first + (second - first) * (y - top) / middle }
+            else { rise = second + (1 - second) * smooth(0, bottom * 0.7, y - corner) }
+            // Où commence le noir sur cette ligne.
+            let edge: Float
+            if y < top { let u = (y / top).squareRoot(); edge = top * (2 * u - u * u) }
+            else if y < corner { edge = top }
+            else if y < floor { let u = 1 - (1 - (y - corner) / bottom).squareRoot(); edge = top + bottom * u * u }
+            else { edge = .infinity }
+            let pieces = y < corner ? upper : lower
+            for column in 0..<half {
+                let x = (Float(column) + 0.5) / scale - reach
+                var away: Float = 0        // sous le noir, la lumière continue : aucun jour entre les deux
+                if x < edge {
+                    var best = Float.infinity
+                    for piece in pieces { best = min(best, piece.away(x, y)) }
+                    away = best.squareRoot()
+                    // Le long du côté, une distance toute simple : elle s'étire sans se déformer.
+                    if y >= top, y < corner { away += (max(0, top - x) - away) * smooth(0, middle * 0.6, y - top) }
+                }
+                if away >= reach { continue }
+                let end = 1 - smooth(reach * 0.45, reach, away), i = row * half + column
+                core[i] = 0.84 * rise * exp(-(away / 1.05) * (away / 1.05))
+                near[i] = 0.50 * rise * exp(-away / 3) * end
+                far[i] = 0.44 * rise * exp(-away / 8.5) * end
+            }
+        }
+        let wide = Double(half * 2)
+        let center = CGRect(x: Double(half - 1) / wide, y: Double(top * scale) / Double(high),
+                            width: 2 / wide, height: Double(middle * scale) / Double(high))
+        return Field(half: half, high: high, core: core, near: near, far: far, center: center)
+    }
+
+    /// La couleur, et le reflet pour la moitié droite.
+    private static func paint(_ field: Field, _ color: RGB) -> Picture? {
+        func plain(_ color: RGB) -> SIMD4<Float> { SIMD4(Float(color.r), Float(color.g), Float(color.b), 1) * 255 }
+        let tube = plain(color.lighter(0.55)), skin = plain(color.lighter(0.12)), veil = plain(color)
+        let wide = field.half * 2, row = wide * 4
+        var line = [UInt8](repeating: 0, count: row * field.high), glow = line
+        line.withUnsafeMutableBufferPointer { line in
+            glow.withUnsafeMutableBufferPointer { glow in
+                func put(_ value: SIMD4<Float>, _ bytes: UnsafeMutableBufferPointer<UInt8>, _ at: Int) {
+                    let round = SIMD4<UInt8>(clamping: SIMD4<Int32>(value + 0.5))
+                    (bytes[at], bytes[at + 1], bytes[at + 2], bytes[at + 3]) = (round.x, round.y, round.z, round.w)
+                }
+                for y in 0..<field.high {
+                    for x in 0..<field.half {
+                        let i = y * field.half + x, a = field.core[i], b = field.near[i] * (1 - a), c = field.far[i]
+                        if a + b + c < 0.0015 { continue }
+                        let left = y * row + x * 4, right = y * row + (wide - 1 - x) * 4
+                        let first = tube * a + skin * b, second = veil * c
+                        put(first, line, left)
+                        put(first, line, right)
+                        put(second, glow, left)
+                        put(second, glow, right)
                     }
-                    if away >= reach { continue }
-                    let end = 1 - smooth(reach * 0.45, reach, away)
-                    let left = row * wide + column, right = row * wide + wide - 1 - column
-                    core[left] = 0.84 * rise * exp(-(away / 1.05) * (away / 1.05))
-                    near[left] = 0.50 * rise * exp(-away / 3) * end
-                    far[left] = 0.44 * rise * exp(-away / 8.5) * end
-                    (core[right], near[right], far[right]) = (core[left], near[left], far[left])
                 }
             }
         }
-        let center = CGRect(x: Double(half - 1) / Double(wide), y: Double(top * scale) / Double(high),
-                            width: 2 / Double(wide), height: Double(middle * scale) / Double(high))
-        return Field(wide: wide, high: high, core: core, near: near, far: far, center: center)
-    }
-
-    private static func paint(_ field: Field, _ color: RGB) -> Picture? {
-        let tube = color.lighter(0.55), skin = color.lighter(0.12)
-        var line = [UInt8](repeating: 0, count: field.wide * field.high * 4), glow = line
-        func byte(_ value: Double) -> UInt8 { UInt8(min(255, max(0, (value * 255).rounded()))) }
-        for i in 0..<field.core.count {
-            let a = Double(field.core[i]), b = Double(field.near[i]) * (1 - a), c = Double(field.far[i])
-            let k = i * 4
-            line[k] = byte(tube.r * a + skin.r * b)
-            line[k + 1] = byte(tube.g * a + skin.g * b)
-            line[k + 2] = byte(tube.b * a + skin.b * b)
-            line[k + 3] = byte(a + b)
-            glow[k] = byte(color.r * c)
-            glow[k + 1] = byte(color.g * c)
-            glow[k + 2] = byte(color.b * c)
-            glow[k + 3] = byte(c)
-        }
         func image(_ bytes: [UInt8]) -> CGImage? {
             guard let source = CGDataProvider(data: Data(bytes) as CFData), let space = CGColorSpace(name: CGColorSpace.sRGB) else { return nil }
-            return CGImage(width: field.wide, height: field.high, bitsPerComponent: 8, bitsPerPixel: 32, bytesPerRow: field.wide * 4, space: space,
+            return CGImage(width: wide, height: field.high, bitsPerComponent: 8, bitsPerPixel: 32, bytesPerRow: row, space: space,
                            bitmapInfo: CGBitmapInfo(rawValue: CGImageAlphaInfo.premultipliedLast.rawValue), provider: source, decode: nil,
                            shouldInterpolate: true, intent: .defaultIntent)
         }

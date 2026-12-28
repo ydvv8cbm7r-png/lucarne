@@ -704,15 +704,17 @@ final class NotchModel: ObservableObject {
 
     /// En ouvrant l'encoche : un chiffre d'il y a plus d'une minute est relu.
     private func refreshCharge() {
-        guard let found = earphones else { return }
-        let age = ProcessInfo.processInfo.systemUptime - chargeRead
+        // Un casque qui n'a jamais donné sa batterie ne la donnera pas maintenant : inutile de la redemander.
+        guard let found = earphones, found.charge != nil else { return }
+        let now = ProcessInfo.processInfo.systemUptime, age = now - chargeRead
         guard age > 60 else { return }
+        chargeRead = now
         chargeTask?.cancel()
         chargeTask = Task { [weak self] in
             try? await Task.sleep(for: .seconds(0.5))      // l'ouverture d'abord
             guard !Task.isCancelled else { return }
             var charge = AccessoryReader.quick(found.name)
-            if charge?.level == nil, age > 240 { charge = await AccessoryReader.thorough(found.name) }
+            if charge?.level == nil { charge = await AccessoryReader.thorough(found.name) }
             guard !Task.isCancelled, let self = self, let fresh = charge, fresh.level != nil else { return }
             self.charged(found, fresh)
         }
