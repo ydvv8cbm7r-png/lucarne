@@ -266,6 +266,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMe
         notch.followsPointer = false
         model.followSound = false       // ces Mac n'ont pas de sortie audio
         model.saving = scene.contains("secteur") ? .never : .always      // « toujours » : comme sur batterie
+        model.halo = !scene.contains("sanshalo")
+        model.coverStyle = scene.contains("sansdisque") ? .square : .turntable
         Task {
             try? await Task.sleep(for: .seconds(1))
             guard !scene.hasPrefix("repos") else { return }
