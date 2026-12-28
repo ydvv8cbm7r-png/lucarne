@@ -17,6 +17,7 @@ final class MusicTap: @unchecked Sendable {
     private let lock = NSLock()
     private var latest = [Float](repeating: 0, count: Spectrum.count)
     private var heard: TimeInterval = 0
+    private var alive: TimeInterval = 0      // dernier échantillon qui n'était pas zéro
     private var received = 0
     private var step = 1
     private var calm = false
@@ -36,22 +37,20 @@ final class MusicTap: @unchecked Sendable {
     private var usual: UInt32 = 0      // la taille des paquets que macOS avait choisie
 
     /// Branche l'écoute sur ces processus. `done` reçoit vrai si le branchement a réussi.
-    func start(_ processes: [AudioObjectID], sturdy: Bool = false, done: @escaping @Sendable (Bool) -> Void) {
+    func start(_ processes: [AudioObjectID], done: @escaping @Sendable (Bool) -> Void) {
         control.async { [self] in
             close()
-            done(open(processes, sturdy))
+            done(open(processes))
         }
     }
 
     /// Branche l'écoute sur les apps dont l'identifiant commence par `prefix`.
     /// Même la recherche se fait hors du fil principal : tant que macOS attend
     /// l'autorisation, Core Audio peut ne pas répondre.
-    /// `sturdy` : macOS rattrape l'écart entre l'horloge de l'écoute et celle de la sortie. Ce calcul coûte à chaque
-    /// instant et ne sert à rien pour des barres : on ne le demande que si l'écoute simple n'entend rien.
-    func start(prefix: String, sturdy: Bool = false, done: @escaping @Sendable (Bool) -> Void) {
+    func start(prefix: String, done: @escaping @Sendable (Bool) -> Void) {
         control.async { [self] in
             close()
-            done(open(Self.processes(bundlePrefix: prefix), sturdy))
+            done(open(Self.processes(bundlePrefix: prefix)))
         }
     }
 
@@ -105,15 +104,16 @@ final class MusicTap: @unchecked Sendable {
     }
 
     func stop() {
-        control.async { [self] in close(); reached("débranché") }
+        control.async { [self] in close() }
     }
 
-    /// Dernières barres, et temps écoulé depuis le dernier son entendu
-    /// (infini tant que rien n'a été entendu).
-    func read() -> (bars: [Float], quiet: TimeInterval) {
+    /// Dernières barres, et temps écoulé depuis le dernier son entendu (infini tant que rien n'a été entendu).
+    /// `dead` : depuis quand il n'arrive que des zéros. Même un passage très doux n'est pas fait de zéros.
+    func read() -> (bars: [Float], quiet: TimeInterval, dead: TimeInterval) {
         lock.lock()
         defer { lock.unlock() }
-        return (latest, heard == 0 ? .infinity : ProcessInfo.processInfo.systemUptime - heard)
+        let now = ProcessInfo.processInfo.systemUptime
+        return (latest, heard == 0 ? .infinity : now - heard, alive == 0 ? .infinity : now - alive)
     }
 
     /// Jusqu'où le branchement est allé, pour l'essai automatique.
@@ -127,11 +127,7 @@ final class MusicTap: @unchecked Sendable {
         lock.lock()
         stage = step
         lock.unlock()
-        Self.journal?(step)
     }
-
-    /// Pour les essais : chaque étape du branchement.
-    nonisolated(unsafe) static var journal: ((String) -> Void)?
 
     /// Nombre de paquets de son reçus, pour l'essai automatique.
     var blocks: Int {
@@ -140,7 +136,7 @@ final class MusicTap: @unchecked Sendable {
         return received
     }
 
-    private func open(_ processes: [AudioObjectID], _ sturdy: Bool) -> Bool {
+    private func open(_ processes: [AudioObjectID]) -> Bool {
         guard !processes.isEmpty else { return false }
         let description = CATapDescription(stereoMixdownOfProcesses: processes)
         description.uuid = UUID()
@@ -161,7 +157,9 @@ final class MusicTap: @unchecked Sendable {
             kAudioAggregateDeviceTapAutoStartKey: true,
             kAudioAggregateDeviceSubDeviceListKey: [[kAudioSubDeviceUIDKey: output]],
             kAudioAggregateDeviceTapListKey: [[
-                kAudioSubTapDriftCompensationKey: sturdy,
+                // Rattrape l'écart entre l'horloge de l'écoute et celle de la sortie. S'en passer coûterait un peu
+                // moins, mais l'écoute devient alors muette bien plus souvent.
+                kAudioSubTapDriftCompensationKey: true,
                 kAudioSubTapUIDKey: description.uuid.uuidString,
             ]],
         ]
@@ -209,6 +207,7 @@ final class MusicTap: @unchecked Sendable {
         lock.lock()
         latest = [Float](repeating: 0, count: Spectrum.count)
         heard = 0
+        alive = 0
         lock.unlock()
     }
 
@@ -219,9 +218,11 @@ final class MusicTap: @unchecked Sendable {
         let channels = max(1, Int(buffer.mNumberChannels))
         let frames = Int(buffer.mDataByteSize) / (MemoryLayout<Float32>.size * channels)
         let values = data.assumingMemoryBound(to: Float32.self)
+        var living = false
         for frame in 0..<frames {
             var sum: Float = 0
             for channel in 0..<channels { sum += values[frame * channels + channel] }
+            if sum != 0 { living = true }
             samples.append(sum / Float(channels))
         }
         var result: [Float]?
@@ -241,6 +242,7 @@ final class MusicTap: @unchecked Sendable {
         received += 1
         if let result = result { latest = result }
         if loud { heard = ProcessInfo.processInfo.systemUptime }
+        if living { alive = ProcessInfo.processInfo.systemUptime }
         lock.unlock()
     }
 
