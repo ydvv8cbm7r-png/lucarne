@@ -454,6 +454,17 @@ check("un visage ne se déforme pas", stride(from: 0, to: frozen.bytes.count, by
 var wall = Field(side: 64, all: 0.4); for i in 0..<4096 where i % 64 > 31 { wall.at[i] = 0.6 }
 let walled = LifeMap.zones(red: wall, green: wall, blue: wall, still: calm, words: calm)
 check("rien ne dérive près d'un bord franc", walled.bytes[4 * (32 * 64 + 29)] == 0 && walled.bytes[4 * (32 * 64 + 4)] > 200)
+// Ce que les apps demandent à macOS : l'écran reste allumé pendant une vidéo.
+let film: [NSNumber: [[String: Any]]] = [512: [["AssertType": "PreventUserIdleDisplaySleep", "AssertLevel": 255]]]
+check("vidéo en cours : l'écran est tenu allumé", FullScreenRule.held(film, except: 99))
+check("sauf si c'est nous (pause café)", !FullScreenRule.held(film, except: 512))
+check("une app qui garde seulement le Mac éveillé ne compte pas",
+      !FullScreenRule.held([7: [["AssertType": "PreventUserIdleSystemSleep", "AssertLevel": 255]]], except: 99))
+check("une demande retirée ne compte pas", !FullScreenRule.held([7: [["AssertType": "NoDisplaySleepAssertion", "AssertLevel": 0]]], except: 99))
+// Sur batterie, chaque image fait recomposer l'écran : des cadences que l'écran sait tenir.
+check("cadences sur batterie", PowerPlan.full.barRate == nil && [PowerPlan.saver, .minimal].allSatisfy { 60 % ($0.barRate ?? 7) == 0 && 60 % ($0.ambientRate ?? 7) == 0 && ($0.barRate ?? 60) <= 20 })
+check("le son arrive par gros paquets", Spectrum.packet(sampleRate: 44_100) == 2048 && Spectrum.packet(sampleRate: 96_000) == 4096)
+
 let veil = Haze.pixels()
 check("la brume se répète sans couture", (0..<Haze.side).allSatisfy { abs(Int(veil[$0 * Haze.side]) - Int(veil[$0 * Haze.side + Haze.side - 1])) < 9000 })
 check("même album avec un invité", NowPlaying(title: "a", artist: "Don Toliver feat. Kali Uchis", album: "x", playing: true, source: "Musique").mainArtist == "Don Toliver")

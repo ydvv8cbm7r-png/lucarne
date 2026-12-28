@@ -97,11 +97,12 @@ enum PowerPlan: Int, Comparable {
         return away || setting == .always ? .saver : .full
     }
 
-    /// Images par seconde des barres et du disque, encoche fermée. nil : la vitesse de l'écran.
-    nonisolated(unsafe) static var trial: Int?
-    var barRate: Int? { self == .saver ? Self.trial ?? 30 : [nil, 30, 15][rawValue] }
+    /// Images par seconde des barres, du disque et de la lumière, encoche fermée. nil : la vitesse de l'écran.
+    /// Chaque image fait recomposer l'écran par macOS : c'est ce nombre qui décide de la consommation.
+    /// Des diviseurs de 60, sinon l'écran arrondit au-dessus (24 donnait 30).
+    var barRate: Int? { [nil, 20, 15][rawValue] }
     /// L'écran d'ambiance : sa cadence, et la hauteur à laquelle il est calculé.
-    var ambientRate: Int? { [nil, 30, 24][rawValue] }
+    var ambientRate: Int? { [nil, 30, 20][rawValue] }
     var ambientHeight: Int { [1000, 800, 600][rawValue] }
     /// Analyses du son : une sur combien.
     var soundStep: Int { [1, 3, 6][rawValue] }

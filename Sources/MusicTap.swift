@@ -20,6 +20,7 @@ final class MusicTap: @unchecked Sendable {
     private var received = 0
     private var step = 1
     private var calm = false
+    private var size: UInt32 = 0
     private var stage = "rien"
 
     // Sur la file `audio` seulement.
@@ -35,20 +36,22 @@ final class MusicTap: @unchecked Sendable {
     private var usual: UInt32 = 0      // la taille des paquets que macOS avait choisie
 
     /// Branche l'écoute sur ces processus. `done` reçoit vrai si le branchement a réussi.
-    func start(_ processes: [AudioObjectID], done: @escaping @Sendable (Bool) -> Void) {
+    func start(_ processes: [AudioObjectID], sturdy: Bool = false, done: @escaping @Sendable (Bool) -> Void) {
         control.async { [self] in
             close()
-            done(open(processes))
+            done(open(processes, sturdy))
         }
     }
 
     /// Branche l'écoute sur les apps dont l'identifiant commence par `prefix`.
     /// Même la recherche se fait hors du fil principal : tant que macOS attend
     /// l'autorisation, Core Audio peut ne pas répondre.
-    func start(prefix: String, done: @escaping @Sendable (Bool) -> Void) {
+    /// `sturdy` : macOS rattrape l'écart entre l'horloge de l'écoute et celle de la sortie. Ce calcul coûte à chaque
+    /// instant et ne sert à rien pour des barres : on ne le demande que si l'écoute simple n'entend rien.
+    func start(prefix: String, sturdy: Bool = false, done: @escaping @Sendable (Bool) -> Void) {
         control.async { [self] in
             close()
-            done(open(Self.processes(bundlePrefix: prefix)))
+            done(open(Self.processes(bundlePrefix: prefix), sturdy))
         }
     }
 
@@ -87,17 +90,18 @@ final class MusicTap: @unchecked Sendable {
         if AudioObjectGetPropertyData(device, &about, 0, nil, &room, &limits) == noErr, limits.mMaximum >= 1 {
             wanted = min(max(wanted, UInt32(limits.mMinimum)), UInt32(limits.mMaximum))
         }
-        if wanted != current { AudioObjectSetPropertyData(device, &property, 0, nil, size, &wanted) }
+        if wanted != current, AudioObjectSetPropertyData(device, &property, 0, nil, size, &wanted) != noErr { wanted = current }
+        lock.lock()
+        self.size = wanted
+        lock.unlock()
     }
 
-    /// La taille des paquets en ce moment, pour l'essai.
+    /// La taille des paquets demandée, pour l'essai. Ne jamais attendre la file `control` depuis le fil principal :
+    /// Core Audio a parfois besoin de lui pour finir.
     var packet: UInt32 {
-        control.sync {
-            var property = Self.address(kAudioDevicePropertyBufferFrameSize), found: UInt32 = 0
-            var size = UInt32(MemoryLayout<UInt32>.size)
-            guard device != Self.none, AudioObjectGetPropertyData(device, &property, 0, nil, &size, &found) == noErr else { return 0 }
-            return found
-        }
+        lock.lock()
+        defer { lock.unlock() }
+        return size
     }
 
     func stop() {
@@ -132,7 +136,7 @@ final class MusicTap: @unchecked Sendable {
         return received
     }
 
-    private func open(_ processes: [AudioObjectID]) -> Bool {
+    private func open(_ processes: [AudioObjectID], _ sturdy: Bool) -> Bool {
         guard !processes.isEmpty else { return false }
         let description = CATapDescription(stereoMixdownOfProcesses: processes)
         description.uuid = UUID()
@@ -153,7 +157,7 @@ final class MusicTap: @unchecked Sendable {
             kAudioAggregateDeviceTapAutoStartKey: true,
             kAudioAggregateDeviceSubDeviceListKey: [[kAudioSubDeviceUIDKey: output]],
             kAudioAggregateDeviceTapListKey: [[
-                kAudioSubTapDriftCompensationKey: true,
+                kAudioSubTapDriftCompensationKey: sturdy,
                 kAudioSubTapUIDKey: description.uuid.uuidString,
             ]],
         ]
