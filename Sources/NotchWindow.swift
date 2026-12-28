@@ -175,18 +175,21 @@ final class NotchController: NSObject {
         // Seule la zone qui réagit à la souris suit la forme : la marge reste transparente,
         // et macOS laisse passer les clics à travers.
         container.hotRect = model.geometry.hotRect(for: model.state, banner: model.banner != nil)
+        shapedAt = ProcessInfo.processInfo.systemUptime
         pace.hold(on: Self.screen())
         applyQuiet()
         updateWatch()
+        if fullScreen.started { listenPlan() }
         if model.state == .open { NotchController.journal("encoche ouverte") }
     }
 
     /// Sans vraie encoche, la forme noire serait posée sur la vidéo : en plein écran, on l'efface.
-    private var hidden: Bool { model.hushed && !model.geometry.real && !model.isOpen }
+    private var hidden: Bool { aside || (model.hushed && !model.geometry.real && !model.isOpen) }
 
     private func applyQuiet() {
         // Ne jamais toucher à `ignoresMouseEvents` : macOS cesserait de laisser passer
         // les clics à travers les parties transparentes.
+        if aside, !idle { comeBack(); return }
         if hidden { panel.orderOut(nil) } else if !panel.isVisible { panel.orderFrontRegardless() }
     }
 
@@ -197,15 +200,64 @@ final class NotchController: NSObject {
             NotchController.journal("plein écran : \(on ? "oui" : "non")")
             self?.model.fullScreen = on
         }
+        fullScreen.looked = { [weak self] in
+            guard let self = self, self.aside || self.idle else { return }
+            self.stepAside(FullScreenWatcher.screenHeld())
+        }
         model.lookForFullScreen = { [weak self] in self?.fullScreen.check() }
         NotchController.journal("suivi du plein écran démarré")
         fullScreen.start()
         listenPlan()
     }
 
-    /// Écran éteint, ou rien à cacher en plein écran : inutile de regarder les fenêtres.
+    /// Écran éteint, ou rien à cacher en plein écran : inutile de regarder les fenêtres. Au repos non plus :
+    /// macOS annonce les changements de bureau, et on revérifie avant de montrer quoi que ce soit.
     func listenPlan() {
-        fullScreen.pause = model.asleep || !model.quietInFullScreen ? nil : model.plan.fullScreenPause
+        let useful = model.state == .activity || fullScreen.active
+        fullScreen.pause = model.asleep || !model.quietInFullScreen || !useful ? nil : model.plan.fullScreenPause
+    }
+
+    // MARK: Vidéo en plein écran
+
+    /// Une vidéo ou un jeu occupe tout l'écran et l'encoche n'a rien à dire : la fenêtre s'en va pour de bon.
+    /// macOS peut alors envoyer l'image droit à l'écran, sans la recomposer avec la nôtre à chaque fois.
+    private(set) var aside = false
+    private var scout: Any?
+    private var shapedAt = 0.0
+
+    private var idle: Bool {
+        model.hushed && model.geometry.real && model.state == .closed && model.banner == nil && !model.hovering
+    }
+
+    /// `held` : une app garde l'écran allumé, signe qu'une vidéo passe.
+    func stepAside(_ held: Bool) {
+        guard held else { comeBack(); return }
+        // Le panneau finit de rentrer dans l'encoche avant.
+        guard !aside, idle, ProcessInfo.processInfo.systemUptime - shapedAt > 1 else { return }
+        // La souris qui monte à l'encoche est alors guettée autrement. Pendant un film elle ne bouge pas :
+        // ce guet ne coûte rien.
+        scout = NSEvent.addGlobalMonitorForEvents(matching: [.mouseMoved, .leftMouseDragged]) { [weak self] _ in
+            MainActor.assumeIsolated { self?.scouted(NSEvent.mouseLocation) }
+        }
+        guard scout != nil else { return }
+        aside = true
+        NotchController.journal("fenêtre écartée")
+        applyQuiet()
+    }
+
+    func scouted(_ spot: NSPoint) {
+        guard aside, model.geometry.frame(model.geometry.closedSize).insetBy(dx: -4, dy: -4).contains(spot) else { return }
+        comeBack()
+        pointerEntered()
+    }
+
+    private func comeBack() {
+        guard aside else { return }
+        aside = false
+        if let scout = scout { NSEvent.removeMonitor(scout) }
+        scout = nil
+        NotchController.journal("fenêtre revenue")
+        applyQuiet()
     }
 
     // MARK: Ouverture
@@ -227,9 +279,10 @@ final class NotchController: NSObject {
     private func pointerEntered() {
         closeTask?.cancel()
         guard !model.isOpen, ProcessInfo.processInfo.systemUptime >= restUntil else { return }
+        model.hovering = true
+        if fullScreen.started, model.state == .closed { fullScreen.check() }
         model.prepare()
         pace.hold(on: Self.screen(), for: 0.5)
-        model.hovering = true
         updateWatch()
         guard model.openOnHover else { return }
         openTask?.cancel()

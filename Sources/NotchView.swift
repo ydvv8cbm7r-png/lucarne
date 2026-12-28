@@ -345,7 +345,7 @@ struct Halo: View {
     let shown: Bool
 
     var body: some View {
-        GlowLayer(meter: meter, tint: tint, shape: shape)
+        GlowLayer(meter: meter, tint: tint, shape: shape, awake: shown)
             .animation(.easeOut(duration: shown ? 0.5 : 0.15)) { $0.opacity(shown ? 1 : 0) }
             .allowsHitTesting(false)
             .accessibilityHidden(true)

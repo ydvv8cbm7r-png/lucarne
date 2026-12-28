@@ -4,7 +4,9 @@ import CoreImage
 import SwiftUI
 
 // Ce qui bouge sans arrêt (barres, disque, lueur) est confié au moteur graphique de macOS :
-// il anime des calques déjà dessinés, au lieu de tout redessiner dans l'app à chaque image.
+// il déplace des calques déjà dessinés, au lieu de tout redessiner dans l'app à chaque image.
+// Rien n'est animé entre deux battements : sinon macOS recompose l'écran soixante fois par seconde,
+// même quand l'app, elle, n'en demande que vingt-quatre. C'est là que partait la batterie.
 
 /// Une vue de calques, posée du haut vers le bas comme SwiftUI, et transparente aux clics.
 @MainActor
@@ -54,11 +56,13 @@ struct BarsLayer: NSViewRepresentable {
     let width: CGFloat
     let spacing: CGFloat
     let mirrored: Bool
+    /// Faux : cachées, elles attendent.
+    var awake = true
 
     func makeNSView(context: Context) -> BarsView { BarsView(meter: meter) }
 
     func updateNSView(_ view: BarsView, context: Context) {
-        view.set(tint: tint, width: width, spacing: spacing, mirrored: mirrored)
+        view.set(tint: tint, width: width, spacing: spacing, mirrored: mirrored, awake: awake)
     }
 }
 
@@ -69,7 +73,11 @@ final class BarsView: LayerView {
     private var tint = RGB(r: 1, g: 1, b: 1)
     private var wide: CGFloat = 2, gap: CGFloat = 2
     private var mirrored = false
+    private var awake = true
     private var levels: [Float] = []
+    private var heights: [CGFloat] = []
+    /// Barres vraiment déplacées, pour l'essai.
+    private(set) var moves = 0
 
     init(meter: LevelMeter) {
         self.meter = meter
@@ -82,8 +90,9 @@ final class BarsView: LayerView {
 
     required init?(coder: NSCoder) { nil }
 
-    func set(tint: RGB, width: CGFloat, spacing: CGFloat, mirrored: Bool) {
-        (self.tint, wide, gap, self.mirrored) = (tint, width, spacing, mirrored)
+    func set(tint: RGB, width: CGFloat, spacing: CGFloat, mirrored: Bool, awake: Bool) {
+        if awake, !self.awake { levels = meter.bars }
+        (self.tint, wide, gap, self.mirrored, self.awake) = (tint, width, spacing, mirrored, awake)
         arrange()
     }
 
@@ -109,29 +118,29 @@ final class BarsView: LayerView {
                 bar.contentsScale = pixels
                 bar.position = CGPoint(x: CGFloat(index) * (wide + gap) + wide / 2, y: bounds.midY)
             }
+            heights = [CGFloat](repeating: -1, count: bars.count)
             stretch()
         }
     }
 
+    /// À un demi-point d'image près : un écart que personne ne verrait ne réveille pas l'écran.
     private func stretch() {
-        for (bar, level) in zip(bars, shown) {
-            bar.bounds = CGRect(x: 0, y: 0, width: wide, height: max(wide, bounds.height * CGFloat(min(1, max(0, level)))))
+        let fine = pixels * 2
+        for (index, level) in shown.enumerated() where index < bars.count {
+            let high = (max(wide, bounds.height * CGFloat(min(1, max(0, level)))) * fine).rounded() / fine
+            guard high != heights[index] else { continue }
+            heights[index] = high
+            moves += 1
+            bars[index].bounds = CGRect(x: 0, y: 0, width: wide, height: high)
         }
     }
 
     private func move(_ found: [Float]) {
+        // Cachées, elles ne suivent plus la musique ; elles se reposent quand même à la fin du morceau.
+        guard awake || found.allSatisfy({ $0 == 0 }) else { return }
         levels = found
         guard window != nil, !isHiddenOrHasHiddenAncestor else { return }
-        // À cadence réduite, macOS fait glisser les barres d'une valeur à l'autre : elles restent fluides.
-        CATransaction.begin()
-        if let cap = meter.clock.cap {
-            CATransaction.setAnimationDuration(1 / Double(cap))
-            CATransaction.setAnimationTimingFunction(CAMediaTimingFunction(name: .linear))
-        } else {
-            CATransaction.setDisableActions(true)
-        }
-        stretch()
-        CATransaction.commit()
+        Self.still { stretch() }
     }
 }
 
@@ -142,12 +151,14 @@ struct DiscLayer: NSViewRepresentable {
     let image: CGImage?
     let platter: Platter
     let moving: Bool
+    /// Sur batterie : la cadence des barres, que le disque suit. nil : il tourne tout seul, à la vitesse de l'écran.
     let rate: Int?
+    let meter: LevelMeter
 
     func makeNSView(context: Context) -> DiscView { DiscView(frame: .zero) }
 
     func updateNSView(_ view: DiscView, context: Context) {
-        view.set(image: image, platter: platter, moving: moving, rate: rate)
+        view.set(image: image, platter: platter, moving: moving, rate: rate, meter: meter)
     }
 }
 
@@ -156,7 +167,11 @@ final class DiscView: LayerView {
     private var platter = Platter()
     private var moving = false
     private var rate: Int?
+    private weak var meter: LevelMeter?
+    private var link: AnyCancellable?
     private var shown: CGImage?
+    /// Le disque avance avec les barres, pour l'essai.
+    var guided: Bool { link != nil }
 
     override init(frame: NSRect) {
         super.init(frame: frame)
@@ -165,7 +180,7 @@ final class DiscView: LayerView {
 
     required init?(coder: NSCoder) { nil }
 
-    func set(image: CGImage?, platter: Platter, moving: Bool, rate: Int?) {
+    func set(image: CGImage?, platter: Platter, moving: Bool, rate: Int?, meter: LevelMeter) {
         if image !== shown {
             // La nouvelle pochette se fond dans l'ancienne, sans arrêter le disque.
             if let old = shown, let new = image, window != nil {
@@ -178,8 +193,10 @@ final class DiscView: LayerView {
             shown = image
             Self.still { disc.contents = image }
         }
-        guard platter != self.platter || moving != self.moving || rate != self.rate || (moving && disc.animation(forKey: "tours") == nil && disc.animation(forKey: "élan") == nil) else { return }
-        (self.platter, self.moving, self.rate) = (platter, moving, rate)
+        let idle = link == nil && disc.animation(forKey: "tours") == nil && disc.animation(forKey: "élan") == nil
+        let follows = rate != nil && moving && platter.spinning && meter.running
+        guard platter != self.platter || moving != self.moving || rate != self.rate || follows != guided || (moving && idle) else { return }
+        (self.platter, self.moving, self.rate, self.meter) = (platter, moving, rate, meter)
         turn()
     }
 
@@ -194,16 +211,30 @@ final class DiscView: LayerView {
     /// Une vue retirée de l'écran perd ses animations.
     override func viewDidMoveToWindow() {
         super.viewDidMoveToWindow()
-        if window != nil { turn() }
+        turn()
+    }
+
+    private func radians(_ time: Double) -> Double { platter.angle(at: time) * .pi / 180 }
+
+    private func pose(at time: Double) {
+        Self.still { disc.setAffineTransform(CGAffineTransform(rotationAngle: CGFloat(radians(time)))) }
     }
 
     private func turn() {
+        link = nil
         disc.removeAnimation(forKey: "élan")
         disc.removeAnimation(forKey: "tours")
         let now = Date().timeIntervalSinceReferenceDate
-        func radians(_ time: Double) -> Double { platter.angle(at: time) * .pi / 180 }
-        Self.still { disc.setAffineTransform(CGAffineTransform(rotationAngle: CGFloat(radians(now + (platter.spinning ? 0 : 3))))) }
+        pose(at: now + (platter.spinning ? 0 : 3))
         guard moving, window != nil else { return }
+        // Sur batterie, un cran à chaque battement des barres : une rotation confiée à macOS
+        // le ferait recomposer l'écran sans arrêt.
+        if rate != nil, platter.spinning, let meter = meter, meter.running {
+            link = meter.beat.sink { [weak self] in
+                MainActor.assumeIsolated { self?.pose(at: Date().timeIntervalSinceReferenceDate) }
+            }
+            return
+        }
         // Le départ (ou l'arrêt) avec son élan, puis des tours réguliers, sans fin.
         let launch = 2.5
         let ease = CAKeyframeAnimation(keyPath: "transform.rotation.z")

@@ -1,4 +1,5 @@
 import AppKit
+import Combine
 import CoreAudio
 
 /// La hauteur des barres, à chaque image de l'écran : le son réel quand il est
@@ -7,6 +8,9 @@ import CoreAudio
 @MainActor
 final class LevelMeter: ObservableObject {
     @Published private(set) var bars = [Float](repeating: 0, count: Spectrum.count)
+    /// Une image vient d'être calculée. Tout ce qui bouge avec la musique avance à ce moment-là, ensemble :
+    /// macOS ne recompose l'écran qu'une fois par battement, et jamais entre deux.
+    let beat = PassthroughSubject<Void, Never>()
 
     /// Volume de la sortie, de 0 à 1.
     var volume: @MainActor () -> Double = { 1 }
@@ -16,9 +20,21 @@ final class LevelMeter: ObservableObject {
     private var listen = true
     /// Une analyse du son sur combien (batterie).
     var soundStep = 1 { didSet { if #available(macOS 14.2, *) { (tap as? MusicTap)?.setStep(soundStep) } } }
+    /// Sur batterie : le son arrive par gros paquets.
+    var calm = false { didSet { if #available(macOS 14.2, *) { (tap as? MusicTap)?.setCalm(calm) } } }
     /// L'écran qui donne la cadence.
     var screen: @MainActor () -> NSScreen? = { nil }
     private(set) lazy var clock = FrameClock { [weak self] elapsed in self?.tick(elapsed) }
+    /// L'écran d'ambiance dessine déjà une image à la fois : c'est lui qui donne le rythme, au lieu de deux
+    /// horloges décalées qui réveilleraient l'écran deux fois plus souvent.
+    var led = false {
+        didSet {
+            guard led != oldValue, player != nil else { return }
+            if led { clock.stop() } else { clock.start(on: screen()) }
+        }
+    }
+    /// Les barres avancent, à leur rythme ou à celui de l'écran d'ambiance.
+    var running: Bool { player != nil && (led || clock.running) }
     private var tap: AnyObject?
     private var connected = false
     /// Secondes avant le prochain essai de branchement.
@@ -56,7 +72,12 @@ final class LevelMeter: ObservableObject {
             bars = [Float](repeating: 0, count: Spectrum.count)
             return
         }
-        clock.start(on: screen())
+        if !led { clock.start(on: screen()) }
+    }
+
+    /// Une image de l'écran d'ambiance.
+    func lead(_ elapsed: Double) {
+        if led, player != nil { tick(elapsed) }
     }
 
     /// L'écran ou la cadence voulue a changé.
@@ -71,6 +92,7 @@ final class LevelMeter: ObservableObject {
         let made = (tap as? MusicTap) ?? MusicTap()
         tap = made
         made.setStep(soundStep)
+        made.setCalm(calm)
         connected = true
         pending = true
         deaf = 0
@@ -90,6 +112,12 @@ final class LevelMeter: ObservableObject {
         attempt += 1
         connected = false
         pending = false
+    }
+
+    /// Où en est l'écoute, pour les essais.
+    var ear: (progress: String, blocks: Int, packet: UInt32)? {
+        guard #available(macOS 14.2, *), let tap = tap as? MusicTap else { return nil }
+        return (tap.progress, tap.blocks, tap.packet)
     }
 
     private func sound() -> (bars: [Float], quiet: TimeInterval)? {
@@ -127,6 +155,10 @@ final class LevelMeter: ObservableObject {
         let gain = Spectrum.gain(volume: volume())
         target = target.map { $0 * gain }
         let next = Spectrum.follow(bars, target, elapsed: elapsed)
-        if next != bars { bars = next }
+        // Un seul envoi à macOS pour les barres, la lumière et le disque.
+        LayerView.still {
+            if next != bars { bars = next }
+            beat.send()
+        }
     }
 }

@@ -98,7 +98,8 @@ enum PowerPlan: Int, Comparable {
     }
 
     /// Images par seconde des barres et du disque, encoche fermée. nil : la vitesse de l'écran.
-    var barRate: Int? { [nil, 30, 15][rawValue] }
+    nonisolated(unsafe) static var trial: Int?
+    var barRate: Int? { self == .saver ? Self.trial ?? 30 : [nil, 30, 15][rawValue] }
     /// L'écran d'ambiance : sa cadence, et la hauteur à laquelle il est calculé.
     var ambientRate: Int? { [nil, 30, 24][rawValue] }
     var ambientHeight: Int { [1000, 800, 600][rawValue] }
@@ -220,6 +221,16 @@ enum FullScreenRule {
     static func covers(_ window: CGRect, screen: CGRect) -> Bool {
         window.minX <= screen.minX + 1 && window.minY <= screen.minY + 1
             && window.maxX >= screen.maxX - 1 && window.maxY >= screen.maxY - 1
+    }
+
+    /// Parmi ce que les apps demandent à macOS, y en a-t-il une (autre que nous) qui garde l'écran allumé ?
+    static func held(_ list: [NSNumber: [[String: Any]]], except me: Int32) -> Bool {
+        list.contains { owner, asks in
+            owner.int32Value != me && asks.contains { ask in
+                ["PreventUserIdleDisplaySleep", "NoDisplaySleepAssertion"].contains(ask["AssertType"] as? String ?? "")
+                    && (ask["AssertLevel"] as? NSNumber)?.intValue != 0
+            }
+        }
     }
 }
 

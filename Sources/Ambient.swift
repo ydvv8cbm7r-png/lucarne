@@ -174,6 +174,7 @@ final class AmbientController: NSObject {
         shown.makeKeyAndOrderFront(nil)
         shown.orderFrontRegardless()
         clock.start(on: screen)
+        model.meter.led = true
         NSAnimationContext.runAnimationGroup { $0.duration = 0.6; shown.animator().alphaValue = 1 }
         if byItself { NSCursor.setHiddenUntilMouseMoves(true) } else { showControls() }
         NotificationCenter.default.addObserver(self, selector: #selector(screensChanged),
@@ -195,6 +196,7 @@ final class AmbientController: NSObject {
         state.controls = false
         gauge.dismiss()
         fading?.cancel()
+        model.meter.led = false
         model.ambient = false
         letSleep()
         NotificationCenter.default.removeObserver(self)
@@ -252,6 +254,7 @@ final class AmbientController: NSObject {
 
     private func tick(_ elapsed: Double) {
         guard let backdrop = backdrop else { return }
+        model.meter.lead(elapsed)
         backdrop.style = shownStyle
         backdrop.force = model.ambientMotion.force
         backdrop.tint = shownInk

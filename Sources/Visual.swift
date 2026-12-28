@@ -133,6 +133,8 @@ enum Spectrum {
     /// les 11 ms, pour nourrir un écran rapide.
     static let hop = 512
     static let count = 6
+    /// Sur batterie : des paquets de 40 millisecondes environ, une mesure par paquet.
+    static func packet(sampleRate: Double) -> UInt32 { sampleRate > 60_000 ? 4096 : 2048 }
 
     /// Niveau de chaque bande en décibels (0 : pleine puissance), pour les `size` derniers échantillons.
     static func levels(_ samples: [Float], sampleRate: Double) -> [Float] {

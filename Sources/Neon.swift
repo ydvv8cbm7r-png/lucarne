@@ -266,6 +266,8 @@ struct GlowLayer: NSViewRepresentable, Animatable {
     let meter: LevelMeter
     let tint: RGB
     var shape: NotchShape
+    /// Faux : cachée, elle ne suit plus la musique.
+    var awake = true
 
     var animatableData: AnimatablePair<CGFloat, CGFloat> {
         get { shape.animatableData }
@@ -273,39 +275,46 @@ struct GlowLayer: NSViewRepresentable, Animatable {
     }
 
     func makeNSView(context: Context) -> GlowView { GlowView(meter: meter) }
-    func updateNSView(_ view: GlowView, context: Context) { view.set(color: tint, shape: shape) }
+    func updateNSView(_ view: GlowView, context: Context) {
+        view.awake = awake
+        view.set(color: tint, shape: shape)
+    }
 }
 
 final class GlowView: NeonBase {
     private let meter: LevelMeter
     private var link: AnyCancellable?
+    var awake = true
     private var breath: Float = 0
+    private var lit: Float = -1
     private var last = CACurrentMediaTime()
 
     init(meter: LevelMeter) {
         self.meter = meter
         super.init(frame: .zero)
-        beat(meter.bars)
-        link = meter.$bars.sink { [weak self] found in
-            MainActor.assumeIsolated { self?.beat(found) }
+        beat()
+        link = meter.beat.sink { [weak self] in
+            MainActor.assumeIsolated { self?.beat() }
         }
     }
 
     required init?(coder: NSCoder) { nil }
 
     /// Monte vite sur les temps forts, redescend lentement : elle respire au lieu de clignoter.
-    private func beat(_ bars: [Float]) {
+    private func beat() {
+        guard awake else { return }
         let now = CACurrentMediaTime(), elapsed = Float(min(0.1, max(0, now - last)))
         last = now
-        let low = bars.prefix(2).reduce(0, +) / 2
+        let low = meter.bars.prefix(2).reduce(0, +) / 2
         let wanted = Float(pow(Double(low), 1.4))
         breath += (wanted - breath) * (1 - exp(-elapsed * (wanted > breath ? 15 : 4.5)))
-        CATransaction.begin()
-        CATransaction.setAnimationDuration(1 / Double(meter.clock.cap ?? 60))
-        CATransaction.setAnimationTimingFunction(CAMediaTimingFunction(name: .linear))
-        line.opacity = 0.42 + 0.58 * breath
-        glow.opacity = 0.28 + 0.72 * breath
-        CATransaction.commit()
+        // Un écart que l'œil ne voit pas ne réveille pas l'écran.
+        guard abs(breath - lit) > 0.006 else { return }
+        lit = breath
+        Self.still {
+            line.opacity = 0.42 + 0.58 * breath
+            glow.opacity = 0.28 + 0.72 * breath
+        }
     }
 }
 

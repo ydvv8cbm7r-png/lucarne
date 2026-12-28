@@ -427,6 +427,7 @@ final class NotchModel: ObservableObject {
     private func pacing() {
         meter.clock.cap = isOpen && plan < .minimal ? nil : plan.barRate
         meter.soundStep = isOpen ? 1 : plan.soundStep
+        if meter.calm != (plan > .full) { meter.calm = plan > .full }
     }
 
     /// Relit ce qui a pu changer, pour la fenêtre des réglages.
@@ -831,6 +832,8 @@ final class NotchModel: ObservableObject {
             }
         }
         loadCover()
+        // Au repos, personne ne guettait le plein écran : la musique ne doit pas y apparaître, même un instant.
+        if track?.playing == true, before?.playing != true { lookAround() }
         update()
     }
 

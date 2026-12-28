@@ -1,5 +1,6 @@
 import AppKit
 import ApplicationServices
+import IOKit.pwr_mgt
 
 /// Suit le plein écran sur l'écran de l'encoche (vidéo, jeu, présentation).
 /// Aucune autorisation n'est nécessaire.
@@ -8,6 +9,8 @@ final class FullScreenWatcher: NSObject {
     var changed: (Bool) -> Void = { _ in }
     /// L'écran surveillé : celui de l'encoche.
     var screen: () -> NSScreen? = { nil }
+    /// Appelé à chaque vérification.
+    var looked: () -> Void = {}
     private(set) var active = false
     private var timer: Timer?
 
@@ -23,9 +26,16 @@ final class FullScreenWatcher: NSObject {
         check()
     }
 
-    private var started = false
+    private(set) var started = false
     /// Secondes entre deux vérifications ; nil : seulement quand macOS annonce un changement.
-    var pause: Double? = 1 { didSet { if pause != oldValue { rhythm() } } }
+    var pause: Double? = 1 {
+        didSet {
+            guard pause != oldValue else { return }
+            rhythm()
+            // Plus personne ne regardait : on vérifie tout de suite.
+            if started, oldValue == nil { perform(#selector(check), with: nil, afterDelay: 0, inModes: [.common]) }
+        }
+    }
 
     private func rhythm() {
         timer?.invalidate()
@@ -47,9 +57,19 @@ final class FullScreenWatcher: NSObject {
 
     @objc func check() {
         let now = screen().map { Self.isFullScreen($0) } ?? false
-        guard now != active else { return }
-        active = now
-        changed(now)
+        if now != active {
+            active = now
+            changed(now)
+        }
+        looked()
+    }
+
+    /// Une autre app empêche l'écran de s'éteindre : elle passe une vidéo, un jeu ou une présentation.
+    static func screenHeld() -> Bool {
+        var found: Unmanaged<CFDictionary>?
+        guard IOPMCopyAssertionsByProcess(&found) == kIOReturnSuccess,
+              let list = found?.takeRetainedValue() as? [NSNumber: [[String: Any]]] else { return false }
+        return FullScreenRule.held(list, except: ProcessInfo.processInfo.processIdentifier)
     }
 
     static func isFullScreen(_ screen: NSScreen) -> Bool {

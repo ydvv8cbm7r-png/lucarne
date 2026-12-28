@@ -83,7 +83,7 @@ private struct Record: View {
     var body: some View {
         let kind = DiscArt.Kind(size: size, picture: picture)
         DiscLayer(image: model.discs[kind] ?? DiscPress.plain(kind, tint: model.tint),
-                  platter: model.platter, moving: visible && model.discTurning, rate: model.plan.barRate)
+                  platter: model.platter, moving: visible && model.discTurning, rate: model.plan.barRate, meter: model.meter)
             .frame(width: size, height: size)
         // Les reflets ne tournent pas avec le disque.
         .overlay(Glint().frame(width: size, height: size))
@@ -193,11 +193,8 @@ struct Equalizer: View {
                      width: large ? 3.5 : 1.75, spacing: large ? 2.5 : 1)
             case .wave:
                 // Ces deux styles se redessinent à chaque mesure ; les barres, non.
-                Following(meter: meter) { levels in
-                    TimelineView(.animation(minimumInterval: 1 / Double(min(meter.clock.cap ?? 60, 60)), paused: !moving)) { timeline in
-                        wave(levels, timeline.date.timeIntervalSinceReferenceDate)
-                    }
-                }
+                // L'onde avance avec les mesures : plate quand la musique se tait, elle n'a rien à faire défiler.
+                Following(meter: meter) { wave($0, Date().timeIntervalSinceReferenceDate) }
             case .dots:
                 Following(meter: meter) { dots($0) }
             }
@@ -207,7 +204,7 @@ struct Equalizer: View {
     }
 
     private func bars(_ count: Int, mirrored: Bool, width: CGFloat, spacing: CGFloat) -> some View {
-        BarsLayer(meter: meter, tint: tint, width: width, spacing: spacing, mirrored: mirrored)
+        BarsLayer(meter: meter, tint: tint, width: width, spacing: spacing, mirrored: mirrored, awake: moving)
             .frame(width: CGFloat(count) * (width + spacing) - spacing, height: height)
     }
 

@@ -19,6 +19,7 @@ final class MusicTap: @unchecked Sendable {
     private var heard: TimeInterval = 0
     private var received = 0
     private var step = 1
+    private var calm = false
     private var stage = "rien"
 
     // Sur la file `audio` seulement.
@@ -31,6 +32,7 @@ final class MusicTap: @unchecked Sendable {
     private var tap = MusicTap.none
     private var device = MusicTap.none
     private var proc: AudioDeviceIOProcID?
+    private var usual: UInt32 = 0      // la taille des paquets que macOS avait choisie
 
     /// Branche l'écoute sur ces processus. `done` reçoit vrai si le branchement a réussi.
     func start(_ processes: [AudioObjectID], done: @escaping @Sendable (Bool) -> Void) {
@@ -55,6 +57,47 @@ final class MusicTap: @unchecked Sendable {
         lock.lock()
         step = max(1, count)
         lock.unlock()
+    }
+
+    /// Sur batterie, macOS nous remet le son par gros paquets : il réveille l'app 23 fois par seconde au lieu de 94.
+    /// Ce réglage ne concerne que notre écoute, pas ce qu'on entend.
+    func setCalm(_ on: Bool) {
+        lock.lock()
+        let changed = calm != on
+        calm = on
+        lock.unlock()
+        if changed { control.async { [self] in pack() } }
+    }
+
+    /// La taille des paquets, d'après `calm`. Si macOS la refuse, rien ne change.
+    private func pack() {
+        guard device != Self.none else { return }
+        lock.lock()
+        let calm = self.calm
+        lock.unlock()
+        var property = Self.address(kAudioDevicePropertyBufferFrameSize)
+        var size = UInt32(MemoryLayout<UInt32>.size)
+        var current: UInt32 = 0
+        guard AudioObjectGetPropertyData(device, &property, 0, nil, &size, &current) == noErr else { return }
+        if usual == 0 { usual = current }
+        var wanted = calm ? Spectrum.packet(sampleRate: audio.sync { sampleRate }) : usual
+        var limits = AudioValueRange()
+        var about = Self.address(kAudioDevicePropertyBufferFrameSizeRange)
+        var room = UInt32(MemoryLayout<AudioValueRange>.size)
+        if AudioObjectGetPropertyData(device, &about, 0, nil, &room, &limits) == noErr, limits.mMaximum >= 1 {
+            wanted = min(max(wanted, UInt32(limits.mMinimum)), UInt32(limits.mMaximum))
+        }
+        if wanted != current { AudioObjectSetPropertyData(device, &property, 0, nil, size, &wanted) }
+    }
+
+    /// La taille des paquets en ce moment, pour l'essai.
+    var packet: UInt32 {
+        control.sync {
+            var property = Self.address(kAudioDevicePropertyBufferFrameSize), found: UInt32 = 0
+            var size = UInt32(MemoryLayout<UInt32>.size)
+            guard device != Self.none, AudioObjectGetPropertyData(device, &property, 0, nil, &size, &found) == noErr else { return 0 }
+            return found
+        }
     }
 
     func stop() {
@@ -128,6 +171,8 @@ final class MusicTap: @unchecked Sendable {
             sampleRate = rate
             scale = BarScale()
         }
+        usual = 0
+        pack()
         reached("préparation de la lecture")
         let created = AudioDeviceCreateIOProcIDWithBlock(&proc, device, audio) { [weak self] _, input, _, _, _ in
             self?.hear(input)
