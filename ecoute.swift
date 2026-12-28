@@ -59,15 +59,20 @@ control.async {
     else { say("lecture : \(AudioDeviceCreateIOProcIDWithBlock(&proc, device, audio) { _, i, _, _, _ in ear.hear(i) })") }
     say("démarrage : \(AudioDeviceStart(device, proc))")
     if way.contains("apres2048") { Thread.sleep(forTimeInterval: 1); size(2048) }
-    Thread.sleep(forTimeInterval: 2)
-    for _ in 0..<2 {
-        ear.lock.lock(); let a = ear.count; ear.peak = 0; ear.lock.unlock()
-        Thread.sleep(forTimeInterval: 5)
-        ear.lock.lock(); let b = ear.count, f = ear.frames, k = ear.peak; ear.lock.unlock()
-        say("\((b - a) / 5) paquets par seconde de \(f), niveau \(k)")
+    // Seconde après seconde : le son arrive-t-il, et à quel niveau ?
+    Thread.sleep(forTimeInterval: 1)
+    var line = "", silent = 0, packets = 0
+    let seconds = Int(ProcessInfo.processInfo.environment["DUREE"] ?? "40") ?? 40
+    for _ in 0..<seconds {
+        ear.lock.lock(); let from = ear.count; ear.peak = 0; ear.lock.unlock()
+        Thread.sleep(forTimeInterval: 1)
+        ear.lock.lock(); let k = ear.peak, n = ear.count - from; ear.lock.unlock()
+        packets += n
+        if k == 0 { silent += 1 }
+        line += n == 0 ? "?" : k == 0 ? "." : k < 0.01 ? "-" : "#"
     }
-    if way.contains("aller-retour") { for s in [512, 2048, 512, 2048] { size(UInt32(s)); Thread.sleep(forTimeInterval: 1) }; ear.lock.lock(); let a = ear.count; ear.lock.unlock(); Thread.sleep(forTimeInterval: 2); ear.lock.lock(); say("après aller-retour : \((ear.count - a) / 2) par seconde"); ear.lock.unlock() }
-    Thread.sleep(forTimeInterval: 60)
+    say("\(packets / seconds) paquets/s de \(ear.frames), muet \(silent) s sur \(seconds)  \(line)")
+    exit(0)
 }
 NSApplication.shared.setActivationPolicy(.accessory)
 NSApp.run()

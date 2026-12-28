@@ -2,17 +2,17 @@ name: Sonde
 on: [push]
 permissions: {contents: read}
 jobs:
-  suivi:
-    runs-on: macos-26-intel
-    timeout-minutes: 16
+  stats:
+    strategy:
+      fail-fast: false
+      matrix: {os: [macos-26-intel, macos-26]}
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 20
     steps:
       - uses: actions/checkout@v4
       - shell: bash {0}
         run: |
-          for v in avant apres; do bash $v/build.sh > $v.txt 2>&1; echo "BUILD $v $?"; grep -E "error" $v.txt | head -20; done
           bash son.sh; caffeinate -dimsu & sleep 3
-          essai() { bash permis.sh; echo "=== $1"; : > app.log; open -n -g -o app.log --env LUCARNE_ENERGIE=musique-son-suivi $2/build/Lucarne.app; sleep $3; cat app.log | grep -a SUIVI; pkill -x Lucarne; sleep 3; }
-          essai "1 avant" avant 32
-          essai "2 après" apres 45
-          essai "3 avant" avant 32
-          essai "4 après" apres 45
+          for tour in 1 2 3; do for w in base avant2048 sansderive sansderive-avant2048 seule-sansderive seule-sansderive-avant2048; do
+            : > e.log; open -W -n -g -o e.log --env FACON=$w --env DUREE=40 Ecoute.app & p=$!; for _ in $(seq 1 50); do kill -0 $p 2>/dev/null || break; sleep 1; done; pkill -9 -x Ecoute; grep -a "muet" e.log || tail -2 e.log; sleep 1
+          done; done
