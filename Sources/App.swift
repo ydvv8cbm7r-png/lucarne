@@ -260,7 +260,6 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMe
         }
     }
 
-    /// Essai : dessine chaque pochette d'un dossier à plusieurs instants, puis quitte.
     /// Essai : tient une situation, le temps que le Mac de test mesure ce qu'elle coûte, à l'app et à macOS.
     /// « repos », « musique », « ouvert » ou « ambiance », suivi de « -secteur » pour la pleine vitesse.
     private func rehearseEnergy(_ scene: String) {
@@ -330,6 +329,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMe
         }
     }
 
+    /// Essai : dessine chaque pochette d'un dossier à plusieurs instants, puis quitte.
     private func renderCovers(_ folder: URL) {
         let backdrop = BackdropView(frame: NSRect(x: 0, y: 0, width: 1470, height: 956))
         func save(_ image: CGImage, _ name: String) {
