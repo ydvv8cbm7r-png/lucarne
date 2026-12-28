@@ -212,11 +212,12 @@ final class NotchController: NSObject {
         listenPlan()
     }
 
-    /// Écran éteint, ou rien à cacher en plein écran : inutile de regarder les fenêtres. Au repos non plus :
-    /// macOS annonce les changements de bureau, et on revérifie avant de montrer quoi que ce soit.
+    /// Écran éteint, ou rien à cacher en plein écran : inutile de regarder les fenêtres. Au repos, sous une vraie
+    /// encoche, de loin en loin suffit : macOS annonce les changements de bureau, et on revérifie avant de montrer quoi que ce soit.
     func listenPlan() {
-        let useful = model.state == .activity || fullScreen.active
-        fullScreen.pause = model.asleep || !model.quietInFullScreen || !useful ? nil : model.plan.fullScreenPause
+        guard !model.asleep, model.quietInFullScreen else { fullScreen.pause = nil; return }
+        let showing = model.state == .activity || fullScreen.active || !model.geometry.real
+        fullScreen.pause = showing ? model.plan.fullScreenPause : 10
     }
 
     // MARK: Vidéo en plein écran
