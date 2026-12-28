@@ -18,7 +18,12 @@ open -n Natif.app --args natif 80
 fin() { kill $pid 2>/dev/null || true; pkill -x caffeinate || true; pkill -x Natif || true; cat "$journal"; }
 if ! attendre "plein écran : oui" 1 45; then fin; echo "::warning::Cette machine ne passe pas en plein écran : non essayé."; exit 0; fi
 sleep 4
-[ "$(compter "fenêtre écartée")" = 0 ] || { fin; echo "::error::La fenêtre part alors qu'aucune vidéo ne passe."; exit 1; }
+# Certaines machines de test gardent déjà leur écran allumé : on ne peut alors pas essayer « sans vidéo ».
+pmset -g assertions | head -12 || true
+tenu=$(pmset -g assertions | awk '$1=="PreventUserIdleDisplaySleep"{print $2; exit}')
+if [ "${tenu:-0}" = 0 ]; then
+  [ "$(compter "fenêtre écartée")" = 0 ] || { fin; echo "::error::La fenêtre part alors qu'aucune vidéo ne passe."; exit 1; }
+fi
 caffeinate -d & # ce que fait un lecteur pendant une vidéo : l'écran ne doit pas s'éteindre
 attendre "fenêtre écartée" 1 15 || { fin; echo "::error::La fenêtre reste par-dessus la vidéo."; exit 1; }
 screencapture -x "$RUNNER_TEMP/apercus/70-video.png"
@@ -30,6 +35,8 @@ sleep 1; screencapture -x "$RUNNER_TEMP/apercus/71-video-encoche.png"
 ./outils souris 300 500
 attendre "fenêtre écartée" 2 15 || { fin; echo "::error::Elle ne repart pas."; exit 1; }
 pkill -x caffeinate
-attendre "fenêtre revenue" 2 10 || { fin; echo "::error::Vidéo finie, elle ne revient pas."; exit 1; }
+if [ "${tenu:-0}" = 0 ]; then
+  attendre "fenêtre revenue" 2 10 || { fin; echo "::error::Vidéo finie, elle ne revient pas."; exit 1; }
+fi
 fin
-echo "::notice::Vidéo en plein écran : la fenêtre s'en va, revient sous la souris, l'encoche s'ouvre."
+echo "::notice::Vidéo en plein écran : la fenêtre s'en va, revient sous la souris, l'encoche s'ouvre (écran déjà tenu allumé : ${tenu:-0})."
