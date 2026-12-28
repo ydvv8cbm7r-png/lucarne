@@ -13,8 +13,7 @@ attendre() {   # attendre TEXTE FOIS SECONDES
 defaults write local.lucarne.app noSound -bool true
 ./outils souris 300 500
 LUCARNE_ENCOCHE=1 LUCARNE_JOURNAL="$journal" build/Lucarne.app/Contents/MacOS/Lucarne > video.log 2>&1 & pid=$!
-attendre "suivi du plein écran démarré" 1 20
-sleep 2; osascript -e 'tell application "System Events" to keystroke "w" using command down' 2>/dev/null || true
+attendre "suivi du plein écran démarré" 1 20; sleep 2
 open -n Natif.app --args natif 80
 fin() { kill $pid 2>/dev/null || true; pkill -x caffeinate || true; pkill -x Natif || true; cat "$journal"; }
 if ! attendre "plein écran : oui" 1 45; then fin; echo "::warning::Cette machine ne passe pas en plein écran : non essayé."; exit 0; fi
