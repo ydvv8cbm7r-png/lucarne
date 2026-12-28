@@ -28,7 +28,7 @@ En **plein écran** (vidéo, jeu, présentation), rien ne s'affiche autour de l'
 ## Copies récentes, casque et volume
 
 - **Copies récentes** (éteint au départ, onglet Essentiel) : tes 12 dernières copies, à reprendre d'un clic dans l'encoche ouverte. Elles restent en mémoire, jamais sur le disque, et s'effacent quand Lucarne se ferme. Ce que les gestionnaires de mots de passe marquent comme secret est ignoré. macOS peut demander ton accord pour lire le presse-papiers.
-- **Casque et enceintes** : l'encoche dit quand le son change de sortie, avec l'icône de tes AirPods.
+- **Casque et enceintes** : l'encoche dit quand ils se connectent, avec l'icône de tes AirPods et leur batterie (l'écouteur le plus vide, et le boîtier quand macOS le connaît). Le contour lumineux montre le niveau. Encoche ouverte, la batterie reste à côté de la date. Lucarne lit le chiffre que macOS affiche déjà dans son menu Bluetooth ; certains casques d'autres marques ne le donnent pas.
 - **Musique en grand** : le volume du Mac et la lecture aléatoire sont dans la carte.
 
 ## Écran d'ambiance

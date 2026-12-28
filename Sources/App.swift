@@ -124,6 +124,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMe
             self?.item.button?.toolTip = version.map { "Lucarne : la version \($0) est prête" }
         }
         if let folder = ProcessInfo.processInfo.environment["LUCARNE_VIE"] { renderCovers(URL(fileURLWithPath: folder)); return }
+        if let folder = ProcessInfo.processInfo.environment["LUCARNE_NEON"] { showNeon(folder); return }
         notch.place()
         model.start()
 
@@ -252,6 +253,36 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMe
     }
 
     /// Essai : dessine chaque pochette d'un dossier à plusieurs instants, puis quitte.
+    private func showNeon(_ folder: String) {
+        guard let screen = NSScreen.main else { exit(1) }
+        LayerView.finer = 2
+        previewMeter.screen = { NSScreen.main }
+        previewMeter.run("aperçu", listen: false)
+        let sheet = NSWindow(contentRect: screen.frame, styleMask: .borderless, backing: .buffered, defer: false)
+        sheet.level = .screenSaver
+        sheet.contentView = NSHostingView(rootView: NeonBench(meter: previewMeter))
+        sheet.setFrame(screen.frame, display: true)
+        sheet.orderFrontRegardless()
+        window = sheet
+        Task {
+            // Pendant le tour du contour, puis quand il est revenu à son niveau.
+            for (name, pause) in [("tour", 0.55), ("plein", 0.45), ("niveau", 1.6), ("plus-tard", 0.4)] {
+                try? await Task.sleep(for: .seconds(pause))
+                let camera = Process()
+                camera.executableURL = URL(fileURLWithPath: "/usr/sbin/screencapture")
+                camera.arguments = ["-x", folder + "/neon-" + name + ".png"]
+                try? camera.run()
+                try? await Task.sleep(for: .seconds(0.05))
+                if name == "niveau" || name == "plus-tard" { camera.waitUntilExit() }
+            }
+            let began = Date(), report = await AccessoryReader.profile()
+            print("SONDE rapport Bluetooth : \(report?.count ?? -1) octets en \(Int(Date().timeIntervalSince(began) * 1000)) ms, voie rapide \(AccessoryReader.hasQuickWay)")
+            if let report = report, let text = String(data: report, encoding: .utf8) { print("SONDE rapport \(text.filter { !$0.isNewline }.prefix(900))") }
+            try? await Task.sleep(for: .seconds(1))
+            exit(0)
+        }
+    }
+
     private func renderCovers(_ folder: URL) {
         let backdrop = BackdropView(frame: NSRect(x: 0, y: 0, width: 1470, height: 956))
         func save(_ image: CGImage, _ name: String) {
@@ -1280,6 +1311,11 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMe
             check("casque annoncé", model.activity == .sound(SoundOutput(name: "AirPods Pro de Timéo", link: .bluetooth))
                   && model.banner == .note(title: "AirPods Pro de Timéo", detail: "Connecté"))
             photographAll("60-casque")
+            // macOS apprend sa batterie : l'annonce se complète.
+            let pods = SoundOutput(name: "AirPods Pro de Timéo", link: .bluetooth), charge = AccessoryCharge(left: 85, right: 88, box: 60)
+            model.charged(pods, charge)
+            check("casque : sa batterie s'affiche", model.activity == .sound(SoundOutput(name: pods.name, link: .bluetooth, charge: charge))
+                  && model.banner == .note(title: pods.name, detail: "Boîtier 60 %") && model.earphones?.charge?.level == 85)
             // Les copies récentes, avec un vrai presse-papiers.
             model.showClips = true
             check("copies récentes : la surveillance tourne", model.clipboard.running)
@@ -1287,6 +1323,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMe
         case 185: model.clipboard.look(); tryClips("#1E90FF")
         case 186: model.clipboard.look(); tryClips("mot-de-passe", secret: true)
         case 187:
+            photographAll("66-casque-batterie")
             model.clipboard.look()
             check("copies : le mot de passe est ignoré", model.clips.map(\.title) == ["#1E90FF", "https://www.apple.com/fr/"], "\(model.clips.map(\.title))")
             let board = NSPasteboard.general
@@ -1320,6 +1357,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMe
         case 193: break
         case 194:
             photographAll("62-musique-volume")
+            model.soundMoved(SoundOutput(name: "Haut-parleurs", link: .builtIn))
+            check("casque parti : plus de batterie dans l'encoche", model.earphones == nil)
             model.showFiles = true; model.showAgenda = true; model.showMirror = true
             notch.dismiss()
             post(NowPlaying.musicNotice, ["Player State": "Stopped"])

@@ -261,11 +261,12 @@ final class NotchModel: ObservableObject {
     private var advertised: Bool?
     private var charge: BatteryState?
     private var sound: SoundOutput?
+    private var told = (name: "", at: -100.0)
     private var soundTimer: Task<Void, Never>?
     private var clippedTimer: Task<Void, Never>?
     private var rung: Double?
     private var coming: NextEvent?
-    private var told = Set<String>()
+    private var warned = Set<String>()
     private var timerTask: Task<Void, Never>?
     private var ringTask: Task<Void, Never>?
     private var comingTask: Task<Void, Never>?
@@ -354,6 +355,7 @@ final class NotchModel: ObservableObject {
         }
         volume.start()
         loudness = volume.current
+        if let now = volume.output { watchCharge(of: now) }      // déjà connecté au lancement
         meter.volume = { [weak self] in self?.volume.current ?? 1 }
         power.changed = { [weak self] found in self?.batteryChanged(found) }
         power.start()
@@ -455,6 +457,7 @@ final class NotchModel: ObservableObject {
             hovering = false
             announcement = nil
             prepare()
+            refreshCharge()
             // Déjà connue : on la relit une fois l'ouverture terminée, pour qu'elle reste fluide.
             followPlayback(after: playback == nil ? 0.15 : 0.5)
         } else {
@@ -642,17 +645,77 @@ final class NotchModel: ObservableObject {
     func soundMoved(_ found: SoundOutput) {
         journal("sortie \(found.name)")
         loudness = volume.current
+        watchCharge(of: found)
         guard showSound else { return }
+        // Un casque qui rouvre son micro change parfois de sortie deux fois de suite : une annonce suffit.
+        let now = ProcessInfo.processInfo.systemUptime
+        if told.name == found.name, now - told.at < 20 { return }
+        told = (found.name, now)
         lookAround()
         sound = found
+        // Un appareil Bluetooth met un instant à donner sa batterie.
+        holdSound(found.link == .bluetooth ? 4.4 : 3.2)
+        update()
+    }
+
+    private func holdSound(_ seconds: Double) {
         soundTimer?.cancel()
         soundTimer = Task { [weak self] in
-            try? await Task.sleep(nanoseconds: 3_200_000_000)
+            try? await Task.sleep(for: .seconds(seconds))
             guard !Task.isCancelled else { return }
             self?.sound = nil
             self?.update()
         }
+    }
+
+    /// Le casque en cours, avec sa batterie : pour l'encoche ouverte.
+    @Published private(set) var earphones: SoundOutput? = nil
+    private var chargeTask: Task<Void, Never>?
+    private var chargeRead = -1000.0
+
+    /// macOS apprend la batterie d'un casque un instant après la connexion : on la lui demande plusieurs fois.
+    private func watchCharge(of found: SoundOutput) {
+        chargeTask?.cancel()
+        guard found.link == .bluetooth else { earphones = nil; return }
+        earphones = found
+        chargeTask = Task { [weak self] in
+            for (pause, deep) in [(0.25, false), (0.75, false), (0.6, true), (1.4, false), (2.5, true), (9, true)] {
+                try? await Task.sleep(for: .seconds(pause))
+                guard !Task.isCancelled else { return }
+                var charge = AccessoryReader.quick(found.name)
+                if charge?.level == nil, deep { charge = await AccessoryReader.thorough(found.name) }
+                guard !Task.isCancelled, let self = self else { return }
+                if let charge = charge, charge.level != nil { self.charged(found, charge); return }
+            }
+        }
+    }
+
+    func charged(_ found: SoundOutput, _ charge: AccessoryCharge) {
+        var whole = found
+        whole.charge = charge
+        chargeRead = ProcessInfo.processInfo.systemUptime
+        if earphones != whole { earphones = whole }
+        // L'annonce est encore là : elle se complète, et reste le temps d'être lue.
+        guard let now = sound, now.name == found.name, now.charge != charge else { return }
+        sound = whole
+        holdSound(3.8)
         update()
+    }
+
+    /// En ouvrant l'encoche : un chiffre d'il y a plus d'une minute est relu.
+    private func refreshCharge() {
+        guard let found = earphones else { return }
+        let age = ProcessInfo.processInfo.systemUptime - chargeRead
+        guard age > 60 else { return }
+        chargeTask?.cancel()
+        chargeTask = Task { [weak self] in
+            try? await Task.sleep(for: .seconds(0.5))      // l'ouverture d'abord
+            guard !Task.isCancelled else { return }
+            var charge = AccessoryReader.quick(found.name)
+            if charge?.level == nil, age > 240 { charge = await AccessoryReader.thorough(found.name) }
+            guard !Task.isCancelled, let self = self, let fresh = charge, fresh.level != nil else { return }
+            self.charged(found, fresh)
+        }
     }
 
     // MARK: Copies récentes
@@ -1011,8 +1074,8 @@ final class NotchModel: ObservableObject {
     func lookAhead() {
         guard remind, showAgenda, !isOpen, agenda.authorized || rehearsedEvents != nil else { return }
         refreshAgenda()
-        guard let next = Reminder.due(events, now: Date(), told: told) else { return }
-        told.insert(next.key)
+        guard let next = Reminder.due(events, now: Date(), told: warned) else { return }
+        warned.insert(next.key)
         lookAround()
         coming = next
         comingTask?.cancel()

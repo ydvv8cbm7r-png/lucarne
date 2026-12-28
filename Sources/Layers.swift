@@ -30,7 +30,9 @@ class LayerView: NSView {
         arrange()
     }
 
-    var pixels: CGFloat { window?.backingScaleFactor ?? 2 }
+    var pixels: CGFloat { Self.finer ?? window?.backingScaleFactor ?? 2 }
+    /// Essai : dessiner aussi finement que sur un écran Retina.
+    static var finer: CGFloat?
 
     func arrange() {}
 
@@ -129,79 +131,6 @@ final class BarsView: LayerView {
             CATransaction.setDisableActions(true)
         }
         stretch()
-        CATransaction.commit()
-    }
-}
-
-// MARK: La lueur
-
-/// Le bord de l'encoche, éclairé au rythme des graves.
-struct GlowLayer: NSViewRepresentable, Animatable {
-    let meter: LevelMeter
-    let tint: RGB
-    var shape: NotchShape
-
-    var animatableData: AnimatablePair<CGFloat, CGFloat> {
-        get { shape.animatableData }
-        set { shape.animatableData = newValue }
-    }
-
-    func makeNSView(context: Context) -> GlowView { GlowView(meter: meter) }
-    func updateNSView(_ view: GlowView, context: Context) { view.set(tint: tint, shape: shape) }
-}
-
-final class GlowView: LayerView {
-    private let meter: LevelMeter
-    private var link: AnyCancellable?
-    // Quatre traits de plus en plus larges et pâles : une lueur, sans flou, qui coûte cher.
-    private let strokes = [20, 12, 6, 3].map { (width: Int) -> CAShapeLayer in
-        let made = CAShapeLayer()
-        made.lineWidth = CGFloat(width)
-        made.fillColor = nil
-        made.opacity = 0
-        return made
-    }
-    private var tint = RGB(r: 1, g: 1, b: 1)
-    private var shape = NotchShape(top: 0, bottom: 0, closed: false)
-
-    init(meter: LevelMeter) {
-        self.meter = meter
-        super.init(frame: .zero)
-        strokes.forEach { layer?.addSublayer($0) }
-        link = meter.$bars.sink { [weak self] found in
-            MainActor.assumeIsolated { self?.beat(found) }
-        }
-    }
-
-    required init?(coder: NSCoder) { nil }
-
-    func set(tint: RGB, shape: NotchShape) {
-        self.tint = tint
-        self.shape = NotchShape(top: shape.top, bottom: shape.bottom, closed: false)
-        arrange()
-    }
-
-    override func arrange() {
-        let path = shape.path(in: bounds).cgPath, color = tint.lighter(0.1)
-        Self.still {
-            for stroke in strokes {
-                stroke.frame = bounds
-                stroke.path = path
-                stroke.contentsScale = pixels
-                stroke.strokeColor = CGColor(srgbRed: color.r, green: color.g, blue: color.b, alpha: 1)
-            }
-        }
-        beat(meter.bars)
-    }
-
-    private func beat(_ bars: [Float]) {
-        let low = bars.prefix(2).reduce(0, +) / 2
-        let force = Float(pow(Double(low), 1.5))     // les temps forts se détachent du reste
-        CATransaction.begin()
-        CATransaction.setAnimationDuration(1 / Double(meter.clock.cap ?? 60))
-        for (stroke, wanted) in zip(strokes, [0.14 * force, 0.03 + 0.18 * force, 0.07 + 0.22 * force, 0.2 + 0.55 * force]) {
-            stroke.opacity = wanted
-        }
         CATransaction.commit()
     }
 }

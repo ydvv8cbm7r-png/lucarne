@@ -71,6 +71,9 @@ final class VolumeWatcher {
         last = Double(wanted)
     }
 
+    /// La sortie du moment.
+    var output: SoundOutput? { Self.output().flatMap(Self.describe) }
+
     static func describe(_ id: AudioObjectID) -> SoundOutput? {
         var addr = address(kAudioObjectPropertyName, kAudioObjectPropertyScopeGlobal)
         var name: Unmanaged<CFString>?

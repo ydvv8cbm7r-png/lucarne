@@ -319,7 +319,7 @@ struct SettingsView: View {
             if model.showAgenda {
                 row("bell.fill", .red, "Avant un rendez-vous", "Cinq minutes avant le début", $model.remind, .reminder)
             }
-            row("airpods", .gray, "Casque et enceintes", "Quand le son change de sortie", $model.showSound, .sound)
+            row("airpods", .gray, "Casque et enceintes", "Quand ils se connectent, avec leur batterie", $model.showSound, .sound)
             row("speaker.wave.2.fill", .blue, "Volume, lumière et vidéo",
                 model.rebordRunning ? "Avec les réglages de Rebord, qui est ouvert" : "La lumière et la vidéo demandent Rebord",
                 $model.showLevels, .levels)

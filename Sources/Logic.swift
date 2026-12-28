@@ -11,7 +11,7 @@ struct NotchGeometry: Equatable {
     let real: Bool
 
     static let virtualWidth: CGFloat = 190
-    static let wing: CGFloat = 46                            // débord d'une activité, de chaque côté
+    static let wing: CGFloat = 52                            // débord d'une activité, de chaque côté, évasement compris
     static let bannerHeight: CGFloat = 26                    // la bande qui descend sous l'encoche
     static let openArea = CGSize(width: 600, height: 176)    // panneau ouvert, sous l'encoche
     static let shadowRoom = CGSize(width: 48, height: 32)    // marge du panneau ouvert, pour son ombre
@@ -129,6 +129,7 @@ enum Activity: Equatable {
     var isAlert: Bool {
         switch self {
         case .charge, .rung, .event: return true
+        case .sound(let sound): return sound.charge?.level != nil
         default: return false
         }
     }
@@ -827,6 +828,8 @@ struct SoundOutput: Equatable {
     enum Link { case builtIn, bluetooth, airPlay, screen, usb, other }
     let name: String
     let link: Link
+    /// Sa batterie, dès que macOS la connaît.
+    var charge: AccessoryCharge? = nil
 
     var symbol: String {
         let low = name.lowercased()
@@ -844,5 +847,77 @@ struct SoundOutput: Equatable {
         }
     }
 
-    var detail: String { link == .builtIn ? "" : "Connecté" }
+    var detail: String {
+        if link == .builtIn { return "" }
+        return charge?.detail ?? "Connecté"
+    }
+}
+
+/// La batterie d'écouteurs ou d'un casque, en pour cent.
+struct AccessoryCharge: Equatable {
+    var left: Int? = nil
+    var right: Int? = nil
+    var single: Int? = nil
+    var box: Int? = nil        // le boîtier
+
+    /// Le chiffre qui compte : l'écouteur le plus vide.
+    var level: Int? { [left, right].compactMap { $0 }.min() ?? single }
+
+    /// Le plus utile à dire de plus, en court.
+    var detail: String? {
+        if let left = left, let right = right, abs(left - right) >= 10 { return "G \(left) %  D \(right) %" }
+        return box.map { "Boîtier \($0) %" }
+    }
+
+    /// Tout ce qu'on sait, pour l'info-bulle.
+    var full: String {
+        let parts: [(String, Int?)] = [("gauche", left), ("droite", right), ("batterie", single), ("boîtier", box)]
+        return parts.compactMap { name, value in value.map { "\(name) \($0) %" } }.joined(separator: ", ")
+    }
+
+    /// Le son et le Bluetooth n'écrivent pas toujours le nom pareil : apostrophe droite ou courbe, espaces…
+    static func same(_ a: String?, _ b: String) -> Bool {
+        func plain(_ text: String) -> String {
+            text.replacingOccurrences(of: "\u{2019}", with: "'").replacingOccurrences(of: "\u{A0}", with: " ")
+                .folding(options: [.caseInsensitive, .diacriticInsensitive, .widthInsensitive], locale: nil)
+                .split(separator: " ").joined(separator: " ")
+        }
+        guard let a = a, !a.isEmpty else { return false }
+        return plain(a) == plain(b)
+    }
+
+    /// D'après la liste des batteries d'accessoires de macOS : une entrée par écouteur, une pour le boîtier.
+    static func read(power list: [[String: Any]], named name: String) -> AccessoryCharge? {
+        var made = AccessoryCharge()
+        for one in list where same(one["Name"] as? String, name) {
+            guard let now = plainNumber(one["Current Capacity"]), let full = plainNumber(one["Max Capacity"]), full > 0 else { continue }
+            let percent = min(100, max(0, Int((now * 100 / full).rounded())))
+            switch (one["Part Identifier"] as? String)?.lowercased() {
+            case "left": made.left = percent
+            case "right": made.right = percent
+            case "case": made.box = percent
+            default: made.single = percent
+            }
+        }
+        return made == AccessoryCharge() ? nil : made
+    }
+
+    /// D'après le rapport Bluetooth de macOS (« system_profiler SPBluetoothDataType -json »).
+    static func read(profile data: Data, named name: String) -> AccessoryCharge? {
+        guard let root = (try? JSONSerialization.jsonObject(with: data)) as? [String: Any],
+              let parts = root["SPBluetoothDataType"] as? [[String: Any]] else { return nil }
+        for device in parts.flatMap({ $0["device_connected"] as? [[String: Any]] ?? [] }) {
+            for (title, found) in device where same(title, name) {
+                guard let facts = found as? [String: Any] else { continue }
+                func percent(_ key: String) -> Int? {
+                    let digits = (facts[key] as? String).map { $0.filter(\.isNumber) } ?? (facts[key] as? Int).map(String.init)
+                    return digits.flatMap { Int($0) }.map { min(100, $0) }
+                }
+                let made = AccessoryCharge(left: percent("device_batteryLevelLeft"), right: percent("device_batteryLevelRight"),
+                                           single: percent("device_batteryLevelMain"), box: percent("device_batteryLevelCase"))
+                return made == AccessoryCharge() ? nil : made
+            }
+        }
+        return nil
+    }
 }

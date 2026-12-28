@@ -12,7 +12,14 @@ struct NotchShape: Shape {
         set { top = newValue.first; bottom = newValue.second }
     }
 
+    /// Une encoche trop basse pour ses deux arrondis les réduit ensemble.
+    static func fit(top: CGFloat, bottom: CGFloat, height: CGFloat) -> CGFloat {
+        top + bottom > height && height > 0 ? height / (top + bottom) : 1
+    }
+
     func path(in rect: CGRect) -> Path {
+        let fit = Self.fit(top: self.top, bottom: self.bottom, height: rect.height)
+        let top = self.top * fit, bottom = self.bottom * fit
         var path = Path()
         path.move(to: CGPoint(x: rect.minX, y: rect.minY))
         path.addQuadCurve(to: CGPoint(x: rect.minX + top, y: rect.minY + top),
@@ -33,6 +40,25 @@ struct NotchShape: Shape {
 
 private let secondary = Color.white.opacity(0.6)
 
+/// Les couleurs du contour lumineux.
+private enum Tone {
+    static let green = RGB(r: 0.20, g: 0.84, b: 0.36)
+    static let orange = RGB(r: 1, g: 0.62, b: 0.10)
+    static let red = RGB(r: 1, g: 0.27, b: 0.23)
+    static let white = RGB(r: 0.88, g: 0.92, b: 1)
+    static let amber = RGB(r: 1, g: 0.72, b: 0.3)
+    static let rose = RGB(r: 1, g: 0.45, b: 0.4)
+
+    static func level(_ percent: Int, healthy: RGB) -> RGB {
+        percent <= 10 ? red : percent <= 20 ? orange : healthy
+    }
+}
+
+/// Le chiffre d'un casque : blanc, puis orange et rouge quand il se vide.
+private func earColor(_ percent: Int) -> Color {
+    percent <= 10 ? Color.red : percent <= 20 ? Color.orange : Color.white
+}
+
 /// Vert au chargeur ; orange puis rouge quand il faut le brancher.
 private func chargeColor(_ battery: BatteryState) -> Color {
     if battery.plugged { return Color.green }
@@ -49,8 +75,13 @@ struct NotchView: View {
     private var expanded: Bool { model.state == .open }
 
     private var shape: NotchShape {
-        if expanded { return NotchShape(top: 10, bottom: 24) }
-        return NotchShape(top: 6, bottom: model.banner == nil ? 10 : 16)
+        switch model.state {
+        case .open: return NotchShape(top: 10, bottom: 24)
+        // Évasée en haut : elle sort du bord de l'écran d'un seul geste, sans angle.
+        case .activity: return NotchShape(top: 12, bottom: model.banner == nil ? 14 : 18)
+        // Cachée derrière la vraie encoche.
+        case .closed: return NotchShape(top: 6, bottom: 10)
+        }
     }
 
     /// Une alerte (batterie, minuteur, rendez-vous) est affichée à côté de l'encoche fermée.
@@ -156,7 +187,7 @@ struct ActivityStrip: View {
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
     /// Le même écart au bord noir des deux côtés : chaque contenu est calé vers l'extérieur.
-    static let inset: CGFloat = 16
+    static let inset: CGFloat = 22
 
     /// L'activité en cours, ou celle qui est en train de rentrer dans l'encoche.
     private var shown: Activity? { model.activity ?? model.lastActivity }
@@ -253,9 +284,7 @@ struct ActivityStrip: View {
                 .contentTransition(.numericText())
                 .lineLimit(1).minimumScaleFactor(0.8)
         case .sound(let sound)?:
-            Image(systemName: sound.link == .builtIn ? "speaker.wave.2.fill" : "checkmark")
-                .font(.system(size: 12, weight: .bold))
-                .foregroundStyle(sound.link == .builtIn ? Color.white : Color.green)
+            SoundMark(sound: sound)
         case .rung?:
             Text(verbatim: "Fini").font(.system(size: 11, weight: .semibold)).foregroundStyle(timerAmber)
         case .event(let event)?:
@@ -282,6 +311,30 @@ struct ActivityStrip: View {
     }
 }
 
+/// À droite de l'annonce d'un casque : une coche, puis sa batterie dès qu'on la connaît.
+private struct SoundMark: View {
+    let sound: SoundOutput
+
+    var body: some View {
+        ZStack(alignment: .trailing) {
+            if let level = sound.charge?.level {
+                Text(verbatim: "\(level) %")
+                    .font(.system(size: 11, weight: .semibold)).monospacedDigit()
+                    .foregroundStyle(earColor(level))
+                    .contentTransition(.numericText())
+                    .lineLimit(1).minimumScaleFactor(0.8)
+                    .transition(.scale(scale: 0.6, anchor: .trailing).combined(with: .opacity))
+            } else {
+                Image(systemName: sound.link == .builtIn ? "speaker.wave.2.fill" : "checkmark")
+                    .font(.system(size: 12, weight: .bold))
+                    .foregroundStyle(sound.link == .builtIn ? Color.white : Color.green)
+                    .transition(.scale(scale: 0.6, anchor: .trailing).combined(with: .opacity))
+            }
+        }
+        .animation(.snappy(duration: 0.3), value: sound.charge?.level)
+    }
+}
+
 // MARK: Autour de l'encoche
 
 /// La lumière de la pochette, qui bat autour de l'encoche avec les graves.
@@ -299,46 +352,51 @@ struct Halo: View {
     }
 }
 
-/// Pendant une alerte : un fin contour autour de l'encoche. Sa partie vive fait d'abord le tour
-/// complet ; pour la batterie, elle redescend ensuite jusqu'à son niveau.
+/// Pendant une alerte : un néon autour de l'encoche. Sa partie vive fait d'abord le tour
+/// complet ; pour une batterie, elle redescend ensuite jusqu'à son niveau.
 struct AlertOutline: View {
     let alert: Activity
     let shape: NotchShape
     let shown: Bool
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
-    /// La partie vive, de 0 (rien) à 1 (le tour complet).
+    /// La partie vive, de 0 (rien) à 1 (le tour complet), et le temps mis à y aller.
     @LocalState private var lit: CGFloat = 0
+    @LocalState private var pace = 0.0
 
-    private var level: CGFloat {
-        guard case .charge(let battery) = alert else { return 1 }
-        return CGFloat(min(max(battery.percent, 0), 100)) / 100
+    /// La batterie dont parle l'alerte, s'il y en a une.
+    private var percent: Int? {
+        switch alert {
+        case .charge(let battery): return min(max(battery.percent, 0), 100)
+        case .sound(let sound): return sound.charge?.level
+        default: return nil
+        }
     }
 
-    private var color: Color {
+    private var level: CGFloat { percent.map { CGFloat($0) / 100 } ?? 1 }
+
+    private var color: RGB {
         switch alert {
-        case .charge(let battery): return chargeColor(battery)
-        case .rung: return timerAmber
-        default: return agendaRed
+        case .charge(let battery): return battery.plugged ? Tone.green : Tone.level(battery.percent, healthy: Tone.white)
+        case .sound: return Tone.level(percent ?? 100, healthy: Tone.green)
+        case .rung: return Tone.amber
+        default: return Tone.rose
         }
     }
 
     /// Change à chaque nouvelle alerte, pour rejouer le tour : chargeur, 20 %, 10 %, minuteur…
     private var number: Int {
         guard shown else { return 0 }
-        guard case .charge(let battery) = alert else { return color == timerAmber ? 5 : 6 }
+        guard case .charge(let battery) = alert else {
+            if case .sound = alert { return 7 }
+            return color == Tone.amber ? 5 : 6
+        }
         if battery.plugged { return 1 }
         if battery.percent <= 10 { return 2 }
         return battery.percent <= 20 ? 3 : 4
     }
 
     var body: some View {
-        let edge = NotchShape(top: shape.top, bottom: shape.bottom, closed: false)
-        let color = self.color
-        let style = StrokeStyle(lineWidth: 3, lineCap: .round)    // la moitié reste sous le noir
-        ZStack {
-            edge.stroke(color.opacity(0.35), style: style)
-            edge.trim(from: 0, to: lit).stroke(color, style: style)
-        }
+        NeonLayer(color: color, shape: shape, lit: lit, pace: pace)
         .animation(.easeOut(duration: shown ? 0.3 : 0.14)) { $0.opacity(shown ? 1 : 0) }
         .allowsHitTesting(false)
         .accessibilityHidden(true)
@@ -350,20 +408,20 @@ struct AlertOutline: View {
         guard shown else {
             // Il s'efface tel qu'il est, puis repart de zéro pour la fois suivante.
             try? await Task.sleep(nanoseconds: 300_000_000)
-            if !Task.isCancelled { lit = 0 }
+            if !Task.isCancelled { (pace, lit) = (0, 0) }
             return
         }
         if reduceMotion {
-            lit = level
+            (pace, lit) = (0, level)
             return
         }
-        lit = 0
+        (pace, lit) = (0, 0)
         try? await Task.sleep(nanoseconds: 150_000_000)     // l'encoche finit de s'ouvrir
         guard !Task.isCancelled else { return }
-        withAnimation(.easeInOut(duration: 0.65)) { lit = 1 }
+        (pace, lit) = (0.65, 1)
         try? await Task.sleep(nanoseconds: 900_000_000)
         guard !Task.isCancelled else { return }
-        withAnimation(.easeInOut(duration: 0.6)) { lit = level }
+        (pace, lit) = (0.7, level)
     }
 }
 
@@ -379,7 +437,7 @@ struct BannerStrip: View {
             case .song(let title, let artist):
                 song(title, artist).id(title + artist).transition(.opacity)
             case .note(let title, let detail):
-                song(title, detail).id(title + detail).transition(.opacity)
+                note(title, detail).id(title).transition(.opacity)
             case .video(let current, let duration):
                 video(current, duration).transition(.opacity)
             }
@@ -393,6 +451,19 @@ struct BannerStrip: View {
         HStack(spacing: 7) {
             Text(title).fontWeight(.semibold).layoutPriority(1)
             if !artist.isEmpty { Text(artist).foregroundStyle(secondary) }
+        }
+        .lineLimit(1)
+        .font(.system(size: 11.5))
+    }
+
+    /// Ici c'est le détail qui compte : un nom trop long lui laisse la place.
+    private func note(_ title: String, _ detail: String) -> some View {
+        HStack(spacing: 7) {
+            Text(title).fontWeight(.semibold).truncationMode(.tail)
+            if !detail.isEmpty {
+                Text(detail).foregroundStyle(secondary).monospacedDigit().fixedSize()
+                    .contentTransition(.numericText())
+            }
         }
         .lineLimit(1)
         .font(.system(size: 11.5))
@@ -485,6 +556,12 @@ struct OpenPanel: View {
         .padding(.bottom, 14)
     }
 
+    /// Le casque connecté et sa batterie, quand on les connaît.
+    private var earphones: (symbol: String, level: Int, help: String)? {
+        guard model.showSound, let ear = model.earphones, let charge = ear.charge, let level = charge.level else { return nil }
+        return (ear.symbol, level, "\(ear.name) : \(charge.full)")
+    }
+
     /// Tout est désactivé : autant le dire, et mener aux réglages.
     private var emptyCard: some View {
         VStack(spacing: 8) {
@@ -498,10 +575,25 @@ struct OpenPanel: View {
     private var header: some View {
         let side = max(0, (model.geometry.openedSize.width - model.geometry.notch.width) / 2 - 30)
         return HStack(spacing: 0) {
-            Text(Date(), format: .dateTime.weekday(.wide).day().month(.wide))
-                .font(.system(size: 12, weight: .semibold))
-                .lineLimit(1)
-                .frame(width: side, alignment: .leading)
+            HStack(spacing: 11) {
+                // La date se raccourcit pour laisser une place à la batterie du casque.
+                Text(Date(), format: earphones == nil ? .dateTime.weekday(.wide).day().month(.wide)
+                     : .dateTime.weekday(.abbreviated).day().month(.abbreviated))
+                    .font(.system(size: 12, weight: .semibold))
+                if let ear = earphones {
+                    HStack(spacing: 4) {
+                        Image(systemName: ear.symbol).font(.system(size: 13, weight: .medium))
+                        Text(verbatim: "\(ear.level) %").monospacedDigit().contentTransition(.numericText())
+                    }
+                    .font(.system(size: 12, weight: .medium))
+                    .foregroundStyle(earColor(ear.level))
+                    .help(ear.help)
+                    .accessibilityElement(children: .ignore)
+                    .accessibilityLabel(ear.help)
+                }
+            }
+            .lineLimit(1)
+            .frame(width: side, alignment: .leading)
             Spacer(minLength: 0)
             HStack(spacing: 10) {
                 if model.showBattery, let battery = model.battery {

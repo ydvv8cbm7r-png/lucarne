@@ -259,6 +259,33 @@ check("copie : mot de passe reconnu", Clip.secret(["public.utf8-plain-text", "or
 check("copie : une ligne", Clip.line("  un\n\tdeux   trois ") == "un deux trois")
 check("copie : lien", Clip.link("https://apple.com/fr ")?.host == "apple.com" && Clip.link("ftp://x.y") == nil && Clip.link("voir https://a.b") == nil)
 check("copie : couleur", Clip.color("#FF0000") == RGB(r: 1, g: 0, b: 0) && Clip.color("123456") == nil && Clip.color("#12") == nil)
+// La batterie d'un casque, par les deux chemins.
+let parts: [[String: Any]] = [
+    ["Name": "InternalBattery-0", "Current Capacity": 64, "Max Capacity": 100],
+    ["Name": "AirPods Pro de Timéo", "Part Identifier": "Left", "Current Capacity": 85, "Max Capacity": 100, "Accessory Category": "Headphone"],
+    ["Name": "AirPods Pro de Timéo", "Part Identifier": "Right", "Current Capacity": 88, "Max Capacity": 100],
+    ["Name": "AirPods Pro de Timéo", "Part Identifier": "Case", "Current Capacity": 60, "Max Capacity": 100],
+    ["Name": "Magic Mouse", "Current Capacity": 12, "Max Capacity": 100]]
+let pods = AccessoryCharge.read(power: parts, named: "AirPods Pro de Timéo")
+check("batterie : les deux écouteurs et le boîtier", pods == AccessoryCharge(left: 85, right: 88, box: 60))
+check("batterie : le plus vide compte", pods?.level == 85 && pods?.detail == "Boîtier 60 %")
+check("batterie : un autre appareil n'est pas confondu", AccessoryCharge.read(power: parts, named: "Enceinte") == nil)
+check("batterie : un casque d'une pièce", AccessoryCharge.read(power: parts, named: "magic  mouse")?.level == 12)
+check("batterie : écouteurs déséquilibrés", AccessoryCharge(left: 40, right: 85, box: 60).detail == "G 40 %  D 85 %")
+let profile = Data("""
+{"SPBluetoothDataType":[{"controller_properties":{"controller_state":"attrib_on"},
+"device_connected":[{"L\u{2019}AirPods de Zoé":{"device_batteryLevelCase":"71%","device_batteryLevelLeft":"100%","device_batteryLevelRight":"97%","device_minorType":"Headphones"}},
+{"WH-1000XM4":{"device_batteryLevelMain":"55%"}},{"Sans batterie":{"device_minorType":"Headphones"}}],
+"device_not_connected":[{"Vieux casque":{"device_batteryLevelMain":"3%"}}]}]}
+""".utf8)
+check("rapport : AirPods, malgré l'apostrophe", AccessoryCharge.read(profile: profile, named: "L'AirPods de Zoé") == AccessoryCharge(left: 100, right: 97, box: 71))
+check("rapport : un casque", AccessoryCharge.read(profile: profile, named: "WH-1000XM4")?.level == 55)
+check("rapport : pas de batterie annoncée", AccessoryCharge.read(profile: profile, named: "Sans batterie") == nil)
+check("rapport : un appareil déconnecté ne compte pas", AccessoryCharge.read(profile: profile, named: "Vieux casque") == nil)
+check("rapport : illisible", AccessoryCharge.read(profile: Data("rien".utf8), named: "X") == nil)
+check("annonce : contour quand la batterie est connue",
+      !Activity.sound(SoundOutput(name: "X", link: .bluetooth)).isAlert
+      && Activity.sound(SoundOutput(name: "X", link: .bluetooth, charge: AccessoryCharge(single: 50))).isAlert)
 check("sortie : AirPods Pro", SoundOutput(name: "AirPods Pro de Timéo", link: .bluetooth).symbol == "airpodspro")
 check("sortie : Mac", SoundOutput(name: "Haut-parleurs MacBook Air", link: .builtIn).symbol == "laptopcomputer")
 check("sortie : après la batterie, avant la musique",

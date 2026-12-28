@@ -21,9 +21,9 @@ struct PreviewStage: View {
     private var size: CGSize {
         switch demo {
         case .style, .files, .agenda, .mirror, .timer, .hover, .clips: return CGSize(width: 262, height: 96)
-        case .title, .reminder, .sound: return CGSize(width: 204, height: strip + 22)
+        case .title, .reminder, .sound: return CGSize(width: 210, height: strip + 22)
         case .fullScreen, .dock, .ambient: return CGSize(width: 112, height: strip - 3)
-        default: return CGSize(width: 204, height: strip)
+        default: return CGSize(width: 210, height: strip)
         }
     }
 
@@ -41,6 +41,7 @@ struct PreviewStage: View {
         switch demo {
         case .battery: return .charge(BatteryState(percent: 20, charging: false, plugged: false))
         case .reminder: return .event(NextEvent(title: "", start: Date(), end: Date()))
+        case .sound: return .sound(SoundOutput(name: "", link: .bluetooth, charge: AccessoryCharge(single: 85)))
         default: return nil
         }
     }
@@ -49,7 +50,7 @@ struct PreviewStage: View {
     private var wave: Double { sin(ProcessInfo.processInfo.systemUptime * 2) }
 
     var body: some View {
-        let shape = NotchShape(top: big ? 8 : 5, bottom: big ? 18 : (size.height > 30 ? 14 : 9))
+        let shape = NotchShape(top: 8, bottom: big ? 18 : (size.height > 30 ? 14 : 10))
         ZStack(alignment: .top) {
             backdrop
             ZStack(alignment: .top) {
@@ -116,8 +117,8 @@ struct PreviewStage: View {
         case .clips: opened(clips)
         case .sound:
             VStack(spacing: 0) {
-                wings(symbol("airpods", .white), symbol("checkmark", .green))
-                line("Tes AirPods", "Connecté")
+                wings(symbol("airpods", .white), small("85 %"))
+                line("Tes AirPods", "Boîtier 60 %")
             }
         case .fullScreen, .dock, .ambient: Color.clear
         }
@@ -125,7 +126,7 @@ struct PreviewStage: View {
 
     private func wings<Left: View, Right: View>(_ left: Left, _ right: Right) -> some View {
         HStack { left; Spacer(minLength: 0); right }
-            .padding(.horizontal, 14)
+            .padding(.horizontal, 17)
             .frame(height: strip)
     }
 
@@ -149,7 +150,7 @@ struct PreviewStage: View {
             if !detail.isEmpty { Text(detail).foregroundColor(.white.opacity(0.6)) }
         }
         .font(.system(size: 10.5)).lineLimit(1)
-        .padding(.horizontal, 14)
+        .padding(.horizontal, 17)
         .frame(height: 19)
     }
 
