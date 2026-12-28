@@ -152,35 +152,44 @@ enum NeonArt {
         return Field(half: half, high: high, core: core, near: near, far: far, center: center)
     }
 
-    /// La couleur, et le reflet pour la moitié droite.
+    /// La couleur, et le reflet pour la moitié droite. Des nombres simples : le calcul doit tenir dans une image.
     private static func paint(_ field: Field, _ color: RGB) -> Picture? {
-        func plain(_ color: RGB) -> SIMD4<Float> { SIMD4(Float(color.r), Float(color.g), Float(color.b), 1) * 255 }
-        let tube = plain(color.lighter(0.55)), skin = plain(color.lighter(0.12)), veil = plain(color)
-        let wide = field.half * 2, row = wide * 4
-        var line = [UInt8](repeating: 0, count: row * field.high), glow = line
-        line.withUnsafeMutableBufferPointer { line in
-            glow.withUnsafeMutableBufferPointer { glow in
-                func put(_ value: SIMD4<Float>, _ bytes: UnsafeMutableBufferPointer<UInt8>, _ at: Int) {
-                    let round = SIMD4<UInt8>(clamping: SIMD4<Int32>(value + 0.5))
-                    (bytes[at], bytes[at + 1], bytes[at + 2], bytes[at + 3]) = (round.x, round.y, round.z, round.w)
-                }
-                for y in 0..<field.high {
-                    for x in 0..<field.half {
-                        let i = y * field.half + x, a = field.core[i], b = field.near[i] * (1 - a), c = field.far[i]
-                        if a + b + c < 0.0015 { continue }
-                        let left = y * row + x * 4, right = y * row + (wide - 1 - x) * 4
-                        let first = tube * a + skin * b, second = veil * c
-                        put(first, line, left)
-                        put(first, line, right)
-                        put(second, glow, left)
-                        put(second, glow, right)
+        let tube = color.lighter(0.55), skin = color.lighter(0.12)
+        let (tr, tg, tb) = (Float(tube.r) * 255, Float(tube.g) * 255, Float(tube.b) * 255)
+        let (sr, sg, sb) = (Float(skin.r) * 255, Float(skin.g) * 255, Float(skin.b) * 255)
+        let (cr, cg, cb) = (Float(color.r) * 255, Float(color.g) * 255, Float(color.b) * 255)
+        @inline(__always) func pack(_ r: Float, _ g: Float, _ b: Float, _ a: Float) -> UInt32 {
+            UInt32(min(255, r + 0.5)) | UInt32(min(255, g + 0.5)) << 8 | UInt32(min(255, b + 0.5)) << 16 | UInt32(min(255, a + 0.5)) << 24
+        }
+        let half = field.half, wide = half * 2, high = field.high
+        var line = [UInt32](repeating: 0, count: wide * high), glow = line
+        field.core.withUnsafeBufferPointer { core in
+            field.near.withUnsafeBufferPointer { near in
+                field.far.withUnsafeBufferPointer { far in
+                    line.withUnsafeMutableBufferPointer { line in
+                        glow.withUnsafeMutableBufferPointer { glow in
+                            for y in 0..<high {
+                                let from = y * half, start = y * wide, end = start + wide - 1
+                                for x in 0..<half {
+                                    let a = core[from + x], b = near[from + x] * (1 - a), c = far[from + x]
+                                    if a + b + c < 0.0015 { continue }
+                                    let first = pack(tr * a + sr * b, tg * a + sg * b, tb * a + sb * b, 255 * (a + b))
+                                    let second = pack(cr * c, cg * c, cb * c, 255 * c)
+                                    line[start + x] = first
+                                    line[end - x] = first
+                                    glow[start + x] = second
+                                    glow[end - x] = second
+                                }
+                            }
+                        }
                     }
                 }
             }
         }
-        func image(_ bytes: [UInt8]) -> CGImage? {
-            guard let source = CGDataProvider(data: Data(bytes) as CFData), let space = CGColorSpace(name: CGColorSpace.sRGB) else { return nil }
-            return CGImage(width: wide, height: field.high, bitsPerComponent: 8, bitsPerPixel: 32, bytesPerRow: row, space: space,
+        func image(_ pixels: [UInt32]) -> CGImage? {
+            let data = pixels.withUnsafeBytes { Data($0) }
+            guard let source = CGDataProvider(data: data as CFData), let space = CGColorSpace(name: CGColorSpace.sRGB) else { return nil }
+            return CGImage(width: wide, height: high, bitsPerComponent: 8, bitsPerPixel: 32, bytesPerRow: wide * 4, space: space,
                            bitmapInfo: CGBitmapInfo(rawValue: CGImageAlphaInfo.premultipliedLast.rawValue), provider: source, decode: nil,
                            shouldInterpolate: true, intent: .defaultIntent)
         }
