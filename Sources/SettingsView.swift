@@ -263,6 +263,7 @@ struct SettingsView: View {
                 }
                 .pickerStyle(.segmented).labelsHidden()
             }
+            .frame(maxWidth: .infinity, alignment: .leading)
             .padding(12)
             Row("film.fill", .pink, "Ta vidéo pour cet album", note: filmNote) {
                 HStack(spacing: 6) {
@@ -298,6 +299,7 @@ struct SettingsView: View {
                 }
                 .pickerStyle(.segmented).labelsHidden()
             }
+            .frame(maxWidth: .infinity, alignment: .leading)
             .padding(12)
             row("sun.max.fill", .orange, "Garder l'écran allumé", "Pendant l'ambiance. Sur batterie, 20 minutes après ton dernier geste", $model.ambientAwake, .ambient)
         }
@@ -356,6 +358,7 @@ struct SettingsView: View {
                 }
                 .pickerStyle(.segmented).labelsHidden()
             }
+            .frame(maxWidth: .infinity, alignment: .leading)
             .padding(12)
             row("speedometer", .pink, "Animations au maximum", rateNote, $model.fullRate, .halo)
         }
