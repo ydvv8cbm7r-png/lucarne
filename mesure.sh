@@ -13,7 +13,7 @@ done
 echo "MESURE $(printf '%-34s' "$nom")$r"
 if [ "$app" != "-" ]; then
   [ -n "$PHOTO" ] && screencapture -x "photo-$PHOTO.png"
-  if [ -n "$FOUILLE" ]; then sample $qui 4 -file s.txt > /dev/null 2>&1; echo "FOUILLE $nom"; sed -n '/Call graph/,/Total number/p' s.txt | sed -n 1,75p | cut -c1-190 | sed 's/^/F /'; sed -n '/Sort by top of stack/,/Binary Images/p' s.txt | sed -n 1,28p | sed 's/^/F /'; fi
+  if [ -n "$FOUILLE" ]; then sample $qui 4 -file s.txt > /dev/null 2>&1; echo "FOUILLE $nom"; sed -n '/Call graph/,/Total number/p' s.txt | sed -n 1,260p | cut -c1-230 | sed 's/^/F /'; sed -n '/Sort by top of stack/,/Binary Images/p' s.txt | sed -n 1,28p | sed 's/^/F /'; fi
   grep -a SONDE app.log | tail -2
   pkill -x $qui; for _ in 1 2 3 4 5 6 7 8; do pgrep -x $qui >/dev/null || break; sleep 0.5; done; pkill -9 -x $qui; sleep 1
 fi

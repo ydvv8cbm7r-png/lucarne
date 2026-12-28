@@ -32,8 +32,10 @@ final class FullScreenWatcher: NSObject {
         didSet {
             guard pause != oldValue else { return }
             rhythm()
-            // Plus personne ne regardait : on vérifie tout de suite.
-            if started, oldValue == nil { perform(#selector(check), with: nil, afterDelay: 0, inModes: [.common]) }
+            // On regardait moins souvent, ou plus du tout : on vérifie tout de suite.
+            if started, let pause = pause, pause < oldValue ?? .infinity {
+                perform(#selector(check), with: nil, afterDelay: 0, inModes: [.common])
+            }
         }
     }
 
