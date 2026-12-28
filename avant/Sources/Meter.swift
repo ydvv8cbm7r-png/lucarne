@@ -92,6 +92,11 @@ final class LevelMeter: ObservableObject {
         pending = false
     }
 
+    var ear: (progress: String, blocks: Int)? {
+        guard #available(macOS 14.2, *), let tap = tap as? MusicTap else { return nil }
+        return (tap.progress, tap.blocks)
+    }
+
     private func sound() -> (bars: [Float], quiet: TimeInterval)? {
         guard #available(macOS 14.2, *), connected, let tap = tap as? MusicTap else { return nil }
         return tap.read()

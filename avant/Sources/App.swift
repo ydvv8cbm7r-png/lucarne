@@ -264,7 +264,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMe
     private func rehearseEnergy(_ scene: String) {
         setvbuf(stdout, nil, _IONBF, 0)
         notch.followsPointer = false
-        model.followSound = false       // ces Mac n'ont pas de sortie audio
+        model.followSound = scene.contains("son")
         model.saving = scene.contains("secteur") ? .never : .always      // « toujours » : comme sur batterie
         model.halo = !scene.contains("sanshalo")
         model.coverStyle = scene.contains("sansdisque") ? .square : .turntable
@@ -279,6 +279,11 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMe
             if scene.hasPrefix("ambiance") { ambient.open() }
             try? await Task.sleep(for: .seconds(1))
             print("SONDE énergie \(scene) : \(model.plan), barres \(model.meter.clock.running ? "\(model.meter.clock.rate) images/s" : "arrêtées")")
+            try? await Task.sleep(for: .seconds(7))
+            let (images, blocks, from) = (model.meter.clock.frames, model.meter.ear?.blocks ?? 0, ProcessInfo.processInfo.systemUptime)
+            try? await Task.sleep(for: .seconds(5))
+            let time = ProcessInfo.processInfo.systemUptime - from
+            print("SONDE énergie \(scene) : \(Int(Double(model.meter.clock.frames - images) / time + 0.5)) battements/s, écoute \(model.meter.ear.map { "\($0.progress), \(Int(Double($0.blocks - blocks) / time + 0.5)) paquets par seconde" } ?? "non")")
         }
     }
 

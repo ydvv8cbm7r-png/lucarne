@@ -7,27 +7,40 @@ jobs:
       fail-fast: false
       matrix: {os: [macos-26-intel, macos-26]}
     runs-on: ${{ matrix.os }}
-    timeout-minutes: 18
+    timeout-minutes: 28
     steps:
       - uses: actions/checkout@v4
       - shell: bash {0}
         run: |
-          bash avant/build.sh 2>&1 | grep -E "error|Compil"
-          swiftc -O fond.swift -o fond
-          sysctl -n machdep.cpu.brand_string; sw_vers -productVersion
-          sudo mdutil -a -i off >/dev/null 2>&1; caffeinate -dimsu & sleep 15
-          A=$PWD/avant/build/Lucarne.app/Contents/MacOS/Lucarne
-          bash mesure.sh "rien" - -
-          PHOTO=complet bash mesure.sh "tout" $A LUCARNE_ENERGIE=musique 22
-          bash mesure.sh "sans lumière" $A LUCARNE_ENERGIE=musique-sanshalo
-          bash mesure.sh "sans disque" $A LUCARNE_ENERGIE=musique-sansdisque
-          bash mesure.sh "barres seules" $A LUCARNE_ENERGIE=musique-sanshalo-sansdisque
-          bash mesure.sh "repos" $A LUCARNE_ENERGIE=repos
-          PHOTO=ouvert bash mesure.sh "ouvert" $A LUCARNE_ENERGIE=ouvert
-          PHOTO=ambiance bash mesure.sh "ambiance" $A LUCARNE_ENERGIE=ambiance 24
-          ./fond & f=$!; sleep 3
-          bash mesure.sh "fond animé, sans Lucarne" - -
-          bash mesure.sh "fond animé, Lucarne au repos" $A LUCARNE_ENERGIE=repos
-          bash mesure.sh "fond animé, encore sans" - -
-          kill $f
-          for p in photo-*.png; do sips -Z 960 $p >/dev/null; echo "IMAGE $(basename $p .png)"; base64 -i $p | fold -w 200; echo FIN; done
+          for v in avant apres; do bash $v/build.sh > $v.txt 2>&1; echo "BUILD $v $?"; grep -E "error" $v.txt | head -20; done
+          swiftc -O joueur.swift -o joueur 2>&1 | grep error
+          mkdir -p Joueur.app/Contents/MacOS; cp joueur Joueur.app/Contents/MacOS/Joueur
+          printf '%s' '<?xml version="1.0" encoding="UTF-8"?><plist version="1.0"><dict><key>CFBundleExecutable</key><string>Joueur</string><key>CFBundleIdentifier</key><string>com.apple.Music.essai</string><key>CFBundlePackageType</key><string>APPL</string><key>LSUIElement</key><true/></dict></plist>' > Joueur.app/Contents/Info.plist
+          codesign --force --sign - Joueur.app 2>/dev/null
+          sysctl -n machdep.cpu.brand_string; sw_vers -productVersion; csrutil status
+          sudo mdutil -a -i off >/dev/null 2>&1; caffeinate -dimsu & sleep 12
+          A=avant/build/Lucarne.app; B=apres/build/Lucarne.app
+          m() { bash mesure.sh "$@"; }
+          m "rien" - -
+          FOUILLE=1 m "avant, musique" $A LUCARNE_ENERGIE=musique 22
+          FOUILLE=1 PHOTO=apres m "après, musique (30)" $B LUCARNE_ENERGIE=musique
+          m "après, musique (24)" $B LUCARNE_ENERGIE=musique,LUCARNE_CADENCE=24
+          m "après, musique (20)" $B LUCARNE_ENERGIE=musique,LUCARNE_CADENCE=20
+          m "après, musique (15)" $B LUCARNE_ENERGIE=musique,LUCARNE_CADENCE=15
+          m "avant, sur secteur" $A LUCARNE_ENERGIE=musique-secteur
+          m "après, sur secteur" $B LUCARNE_ENERGIE=musique-secteur
+          m "après, repos" $B LUCARNE_ENERGIE=repos
+          m "avant, ambiance" $A LUCARNE_ENERGIE=ambiance 22
+          m "après, ambiance" $B LUCARNE_ENERGIE=ambiance 22
+          # Une sortie audio pour de vrai : un appareil virtuel.
+          (brew install --cask blackhole-2ch 2>&1 | tail -2; sudo killall -9 coreaudiod; sleep 4)
+          system_profiler SPAudioDataType | grep -E "^ {8}[A-Za-z]|Default Output" | head
+          T="$HOME/Library/Application Support/com.apple.TCC/TCC.db"
+          for s in kTCCServiceAudioCapture kTCCServiceMicrophone; do for c in local.lucarne.app; do for d in "$T" "/Library/Application Support/com.apple.TCC/TCC.db"; do
+            sudo sqlite3 "$d" "INSERT OR REPLACE INTO access (service,client,client_type,auth_value,auth_reason,auth_version,indirect_object_identifier_type,indirect_object_identifier,flags,last_modified) VALUES ('$s','$c',0,2,3,1,0,'UNUSED',0,CAST(strftime('%s','now') AS INTEGER));" 2>&1 | head -2; done; done; done
+          open -n -g -o joueur.log Joueur.app; sleep 3; cat joueur.log
+          m "son joué, sans Lucarne" - -
+          m "avant, vrai son" $A LUCARNE_ENERGIE=musique-son 20
+          m "après, vrai son" $B LUCARNE_ENERGIE=musique-son 20
+          pkill -x Joueur
+          for p in photo-*.png; do sips -Z 1200 $p >/dev/null; echo "IMAGE $(basename $p .png)"; base64 -i $p | fold -w 200; echo FIN; done
