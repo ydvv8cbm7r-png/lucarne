@@ -57,6 +57,8 @@ final class AmbientController: NSObject {
     private var watching: Task<Void, Never>?
     private var picture: Int?
     private var spot = NSPoint.zero
+    private var words: (at: Date, time: String, date: String)?
+    private var safeTop: CGFloat = 24
     let gauge = GaugeView(frame: .zero)
     private var ready: (mark: Int, family: Int, art: AmbientArt, awake: Bool)?
     private var cooking: Task<Void, Never>?
@@ -154,6 +156,7 @@ final class AmbientController: NSObject {
         let shown = panel ?? make()
         panel = shown
         shown.setFrame(screen.frame, display: true)
+        safeTop = max(screen.safeAreaInsets.top, 24)
         backdrop?.moving = !NSWorkspace.shared.accessibilityDisplayShouldReduceMotion
         state.minute = Date()
         backdrop?.style = shownStyle
@@ -262,9 +265,11 @@ final class AmbientController: NSObject {
         refreshArt(at: false)
         let now = Date()
         if Calendar.current.component(.minute, from: now) != Calendar.current.component(.minute, from: state.minute) { state.minute = now }
-        let safe = max(NotchController.screen()?.safeAreaInsets.top ?? 0, 24)
-        backdrop.setClock(time: AmbientText.time(state.minute), date: AmbientText.date(state.minute),
-                          top: safe + backdrop.bounds.height * 0.035)
+        // L'heure ne s'écrit qu'une fois par minute, pas à chaque image.
+        if words?.at != state.minute { words = (state.minute, AmbientText.time(state.minute), AmbientText.date(state.minute)) }
+        if let words = words {
+            backdrop.setClock(time: words.time, date: words.date, top: safeTop + backdrop.bounds.height * 0.035)
+        }
         backdrop.step(elapsed)
     }
 
