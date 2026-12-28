@@ -127,6 +127,11 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMe
         if let folder = ProcessInfo.processInfo.environment["LUCARNE_NEON"] { showNeon(folder); return }
         notch.place()
         model.start()
+        // La lumière de l'encoche, prête avant la première ouverture.
+        Task {
+            try? await Task.sleep(for: .seconds(1.5))
+            await NeonArt.warmUp(scale: NotchController.screen()?.backingScaleFactor ?? 2)
+        }
 
         if testing {
             notch.followsPointer = false
@@ -275,6 +280,16 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMe
                 try? await Task.sleep(for: .seconds(0.05))
                 if name == "niveau" || name == "plus-tard" { camera.waitUntilExit() }
             }
+            // Ce que coûte la lumière : une forme jamais vue, puis une nouvelle couleur sur une forme connue.
+            var clock = Date()
+            for step in 0..<12 { _ = NeonArt.picture(top: 20, bottom: CGFloat(30 + step), color: RGB(r: 1, g: 0.5, b: 0.2), scale: 2) }
+            let fresh = Date().timeIntervalSince(clock) / 12 * 1000
+            clock = Date()
+            for step in 0..<12 { _ = NeonArt.picture(top: 20, bottom: CGFloat(30 + step), color: RGB(r: 0.2, g: 0.5, b: 1), scale: 2) }
+            let tinted = Date().timeIntervalSince(clock) / 12 * 1000
+            clock = Date()
+            await NeonArt.warmUp(scale: 2)
+            print("SONDE néon : \(String(format: "%.2f", fresh)) ms par forme, \(String(format: "%.2f", tinted)) ms par couleur ; préparation \(Int(Date().timeIntervalSince(clock) * 1000)) ms, \(NeonArt.ready) formes")
             let began = Date(), report = await AccessoryReader.profile()
             print("SONDE rapport Bluetooth : \(report?.count ?? -1) octets en \(Int(Date().timeIntervalSince(began) * 1000)) ms, voie rapide \(AccessoryReader.hasQuickWay)")
             if let report = report, let text = String(data: report, encoding: .utf8) { print("SONDE rapport \(text.filter { !$0.isNewline }.prefix(900))") }
