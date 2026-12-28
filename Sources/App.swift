@@ -1477,6 +1477,13 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMe
         case 213, 214, 215, 216: break
         case 217:
             photographAll("64-ciel-couchant")
+            model.rehearseBattery(from: 80, to: 80)
+            ambient.stillThere(300)
+            let held = ambient.holding
+            ambient.stillThere(21 * 60)
+            check("sur batterie, l'ambiance finit par laisser l'écran s'éteindre", held && !ambient.holding, "(\(held), \(ambient.holding))")
+            model.rehearseBattery(from: 80, to: 80, plugged: true)
+            check("rebranché, l'écran reste allumé", ambient.holding)
             ambient.close()
             savePalette()
         default:

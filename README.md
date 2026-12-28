@@ -63,7 +63,15 @@ Tu peux aussi donner ta propre vidéo à un album (mp4 ou mov) dans les réglage
 
 ## Batterie
 
-Branché, Lucarne va à la vitesse de l'écran. Sur batterie, tout ce qui bouge en continu ralentit (barres, disque, écran d'ambiance) ; les ouvertures et les alertes restent fluides. À 20 % ou en mode économie d'énergie, elle passe au minimum. Écran éteint ou verrouillé : plus d'animation ni d'analyse du son. Réglage « Économie de batterie », onglet Général.
+Tout se règle tout seul. Branché, Lucarne va à la vitesse de l'écran. Sur batterie :
+
+- les barres, le disque et la lumière avancent ensemble, 20 fois par seconde (15 à partir de 20 % ou en mode économie d'énergie). macOS ne recompose l'écran qu'à ces moments-là, et les ouvertures restent fluides ;
+- le son est écouté par gros paquets : le Mac se réveille moins souvent ;
+- l'écran d'ambiance garde l'écran allumé 20 minutes après ton dernier geste, puis laisse le Mac s'endormir. La musique continue.
+
+Sur batterie ou branché : rien ne tourne quand l'encoche est au repos, quand l'écran est éteint ou verrouillé, ou quand la fenêtre des réglages est derrière une autre app. Pendant une vidéo en plein écran, la fenêtre de Lucarne s'en va tout à fait ; elle revient quand la souris monte à l'encoche.
+
+Réglage « Économie de batterie », onglet Général : « Jamais » garde la pleine vitesse sur batterie.
 
 ## Mettre à jour
 
