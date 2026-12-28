@@ -1272,6 +1272,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMe
         case 122:
             print("SONDE info ambiance : carte graphique \(ambient.backdrop?.ready == true), sujet détaché \(ambient.backdrop?.depth == true), \(ambient.frames) images")
             check("le fond bouge", ambient.backdrop?.ready != true || ambient.frames > 10, "(\(ambient.frames))")
+            check("derrière l'ambiance, l'encoche ne bouge plus", animations(in: notch.content).isEmpty
+                  && !notch.content.all(DiscView.self).contains { $0.guided }, "\(animations(in: notch.content))")
+            check("c'est l'ambiance qui donne le rythme", model.meter.running && !model.meter.clock.running)
             photographAll("45-ambiance-etiree")
             model.ambientStyle = .framed
         case 123:
