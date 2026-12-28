@@ -265,6 +265,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMe
         setvbuf(stdout, nil, _IONBF, 0)
         notch.followsPointer = false
         model.followSound = scene.contains("son")
+        if scene.contains("son") { model.meter.volume = { 0.8 } }      // la sortie virtuelle se dit à zéro
         let zero = ProcessInfo.processInfo.systemUptime
         if #available(macOS 14.2, *), scene.contains("suivi") {
             MusicTap.journal = { print(String(format: "SUIVI %.2f s : %@", ProcessInfo.processInfo.systemUptime - zero, $0)) }

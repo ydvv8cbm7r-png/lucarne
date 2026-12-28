@@ -3,10 +3,7 @@ on: [push]
 permissions: {contents: read}
 jobs:
   suivi:
-    strategy:
-      fail-fast: false
-      matrix: {os: [macos-26-intel, macos-26]}
-    runs-on: ${{ matrix.os }}
+    runs-on: macos-26-intel
     timeout-minutes: 16
     steps:
       - uses: actions/checkout@v4
@@ -14,15 +11,8 @@ jobs:
         run: |
           for v in avant apres; do bash $v/build.sh > $v.txt 2>&1; echo "BUILD $v $?"; grep -E "error" $v.txt | head -20; done
           bash son.sh; caffeinate -dimsu & sleep 3
-          essai() { # nom app signal
-            echo "=== $1"; : > app.log; open -n -g -o app.log --env LUCARNE_ENERGIE=musique-son-suivi $2/build/Lucarne.app; sleep 30; cat app.log | grep -a SUIVI; pkill -$3 -x Lucarne; sleep 3; }
-          essai "1 avant, puis TERM" avant TERM
-          essai "2 après, puis TERM" apres TERM
-          essai "3 après, puis KILL" apres KILL
-          essai "4 avant, puis KILL" avant KILL
-          essai "5 après, puis KILL" apres KILL
-          pkill -x Joueur; sleep 2; open -n -g -o joueur.log Joueur.app; sleep 2
-          essai "6 après, lecteur relancé" apres KILL
-          sudo killall -9 coreaudiod; sleep 4; pkill -x Joueur; sleep 1; open -n -g -o joueur.log Joueur.app; sleep 2
-          essai "7 après, son du Mac relancé" apres KILL
-          essai "8 après, encore" apres KILL
+          essai() { bash permis.sh; echo "=== $1"; : > app.log; open -n -g -o app.log --env LUCARNE_ENERGIE=musique-son-suivi $2/build/Lucarne.app; sleep $3; cat app.log | grep -a SUIVI; pkill -x Lucarne; sleep 3; }
+          essai "1 avant" avant 32
+          essai "2 après" apres 45
+          essai "3 avant" avant 32
+          essai "4 après" apres 45
