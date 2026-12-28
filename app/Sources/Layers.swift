@@ -1,5 +1,6 @@
 import AppKit
 import Combine
+import CoreImage
 import SwiftUI
 
 // Ce qui bouge sans arrêt (barres, disque, lueur) est confié au moteur graphique de macOS :
@@ -29,7 +30,9 @@ class LayerView: NSView {
         arrange()
     }
 
-    var pixels: CGFloat { window?.backingScaleFactor ?? 2 }
+    var pixels: CGFloat { Self.finer ?? window?.backingScaleFactor ?? 2 }
+    /// Essai : dessiner aussi finement que sur un écran Retina.
+    static var finer: CGFloat?
 
     func arrange() {}
 
@@ -128,79 +131,6 @@ final class BarsView: LayerView {
             CATransaction.setDisableActions(true)
         }
         stretch()
-        CATransaction.commit()
-    }
-}
-
-// MARK: La lueur
-
-/// Le bord de l'encoche, éclairé au rythme des graves.
-struct GlowLayer: NSViewRepresentable, Animatable {
-    let meter: LevelMeter
-    let tint: RGB
-    var shape: NotchShape
-
-    var animatableData: AnimatablePair<CGFloat, CGFloat> {
-        get { shape.animatableData }
-        set { shape.animatableData = newValue }
-    }
-
-    func makeNSView(context: Context) -> GlowView { GlowView(meter: meter) }
-    func updateNSView(_ view: GlowView, context: Context) { view.set(tint: tint, shape: shape) }
-}
-
-final class GlowView: LayerView {
-    private let meter: LevelMeter
-    private var link: AnyCancellable?
-    // Quatre traits de plus en plus larges et pâles : une lueur, sans flou, qui coûte cher.
-    private let strokes = [20, 12, 6, 3].map { (width: Int) -> CAShapeLayer in
-        let made = CAShapeLayer()
-        made.lineWidth = CGFloat(width)
-        made.fillColor = nil
-        made.opacity = 0
-        return made
-    }
-    private var tint = RGB(r: 1, g: 1, b: 1)
-    private var shape = NotchShape(top: 0, bottom: 0, closed: false)
-
-    init(meter: LevelMeter) {
-        self.meter = meter
-        super.init(frame: .zero)
-        strokes.forEach { layer?.addSublayer($0) }
-        link = meter.$bars.sink { [weak self] found in
-            MainActor.assumeIsolated { self?.beat(found) }
-        }
-    }
-
-    required init?(coder: NSCoder) { nil }
-
-    func set(tint: RGB, shape: NotchShape) {
-        self.tint = tint
-        self.shape = NotchShape(top: shape.top, bottom: shape.bottom, closed: false)
-        arrange()
-    }
-
-    override func arrange() {
-        let path = shape.path(in: bounds).cgPath, color = tint.lighter(0.1)
-        Self.still {
-            for stroke in strokes {
-                stroke.frame = bounds
-                stroke.path = path
-                stroke.contentsScale = pixels
-                stroke.strokeColor = CGColor(srgbRed: color.r, green: color.g, blue: color.b, alpha: 1)
-            }
-        }
-        beat(meter.bars)
-    }
-
-    private func beat(_ bars: [Float]) {
-        let low = bars.prefix(2).reduce(0, +) / 2
-        let force = Float(pow(Double(low), 1.5))     // les temps forts se détachent du reste
-        CATransaction.begin()
-        CATransaction.setAnimationDuration(1 / Double(meter.clock.cap ?? 60))
-        for (stroke, wanted) in zip(strokes, [0.14 * force, 0.03 + 0.18 * force, 0.07 + 0.22 * force, 0.2 + 0.55 * force]) {
-            stroke.opacity = wanted
-        }
         CATransaction.commit()
     }
 }
@@ -372,5 +302,139 @@ enum DiscPress {
         let image = DiscArt.draw(kind, cover: nil, tint: tint)
         made[key] = image
         return image
+    }
+}
+
+// MARK: La pochette en grand
+
+/// La pochette entière, prolongée par ses propres couleurs jusqu'aux bords de la carte.
+enum Stretched {
+    /// Où commence la pochette : à droite dans une carte large (le texte prend la gauche), au milieu sinon.
+    static func start(_ size: CGSize) -> CGFloat {
+        size.width > size.height * 1.7 ? size.width - size.height : max(0, (size.width - size.height) / 2)
+    }
+
+    private static let studio = CIContext(options: [.cacheIntermediates: false])
+
+    /// Se fait hors du fil des animations. `size` : la carte, en points d'image.
+    static func draw(_ cover: CGImage, size: CGSize) -> CGImage? {
+        let wide = Int(size.width), tall = Int(size.height)
+        guard wide > 1, tall > 1, let space = CGColorSpace(name: CGColorSpace.sRGB),
+              let pen = CGContext(data: nil, width: wide, height: tall, bitsPerComponent: 8, bytesPerRow: 0, space: space,
+                                  bitmapInfo: CGImageAlphaInfo.noneSkipLast.rawValue) else { return nil }
+        pen.interpolationQuality = .high
+        let side = max(size.height, 1), from = start(size).rounded()
+        // La pochette, puis ses reflets de part et d'autre : ils se touchent sans couture.
+        let left = Int((from / side).rounded(.up)), right = Int(((size.width - from) / side).rounded(.up))
+        for step in -left..<max(1, right) {
+            let x = from + CGFloat(step) * side
+            pen.saveGState()
+            if step % 2 != 0 { pen.translateBy(x: 2 * x + side, y: 0); pen.scaleBy(x: -1, y: 1) }
+            pen.clip(to: CGRect(x: x, y: 0, width: side, height: side))
+            let fit = side / CGFloat(min(cover.width, cover.height))
+            let w = CGFloat(cover.width) * fit, h = CGFloat(cover.height) * fit
+            pen.draw(cover, in: CGRect(x: x + (side - w) / 2, y: (side - h) / 2, width: w, height: h))
+            pen.restoreGState()
+        }
+        guard let plain = pen.makeImage() else { return nil }
+        // Net sur la pochette, de plus en plus flou en s'en éloignant.
+        let reach = side * 0.42
+        func ramp(_ x0: CGFloat, _ x1: CGFloat) -> CIImage? {
+            let made = CIFilter(name: "CISmoothLinearGradient")
+            made?.setValue(CIVector(x: x0, y: 0), forKey: "inputPoint0")
+            made?.setValue(CIVector(x: x1, y: 0), forKey: "inputPoint1")
+            made?.setValue(CIColor.black, forKey: "inputColor0")
+            made?.setValue(CIColor.white, forKey: "inputColor1")
+            return made?.outputImage
+        }
+        let end = from + side, frame = CGRect(x: 0, y: 0, width: wide, height: tall)
+        guard let before = ramp(from, from - reach), let after = ramp(end, end + reach),
+              let blur = CIFilter(name: "CIMaskedVariableBlur") else { return plain }
+        let mask = after.applyingFilter("CIMaximumCompositing", parameters: [kCIInputBackgroundImageKey: before])
+        blur.setValue(CIImage(cgImage: plain).clampedToExtent(), forKey: kCIInputImageKey)
+        blur.setValue(mask, forKey: "inputMask")
+        blur.setValue(side * 0.2, forKey: kCIInputRadiusKey)
+        return blur.outputImage.flatMap { studio.createCGImage($0.cropped(to: frame), from: frame) } ?? plain
+    }
+}
+
+struct StretchLayer: NSViewRepresentable {
+    let image: CGImage?
+    func makeNSView(context: Context) -> StretchView { StretchView(frame: .zero) }
+    func updateNSView(_ view: StretchView, context: Context) { view.set(image) }
+}
+
+final class StretchView: LayerView {
+    /// Les derniers dessins, pour que la carte soit prête à chaque ouverture.
+    private static var made: [(cover: CGImage, size: CGSize, image: CGImage)] = []
+    private static var lastSize: CGSize?
+    private let sheet = CALayer()
+    private var cover: CGImage?
+    private var drawn: (cover: CGImage, size: CGSize)?
+    private var work: Task<Void, Never>?
+
+    override init(frame: NSRect) {
+        super.init(frame: frame)
+        layer?.masksToBounds = true
+        sheet.contentsGravity = .resizeAspectFill
+        layer?.addSublayer(sheet)
+    }
+
+    required init?(coder: NSCoder) { nil }
+
+    func set(_ image: CGImage?) {
+        guard image !== cover else { return }
+        cover = image
+        refresh()
+    }
+
+    override func arrange() {
+        Self.still { sheet.frame = bounds }
+        refresh()
+    }
+
+    private func refresh() {
+        guard let cover = cover, bounds.width > 1, bounds.height > 1 else { return }
+        let size = CGSize(width: (bounds.width * pixels).rounded(), height: (bounds.height * pixels).rounded())
+        guard drawn?.cover !== cover || drawn?.size != size else { return }
+        drawn = (cover, size)
+        Self.lastSize = size
+        work?.cancel()
+        if let ready = Self.found(cover, size) { put(ready); return }
+        work = Task { [weak self] in
+            let image = await Self.render(cover, size)
+            guard !Task.isCancelled, let image = image else { return }
+            self?.put(image)
+        }
+    }
+
+    private func put(_ image: CGImage) {
+        if window != nil {
+            let fade = CATransition()
+            fade.type = .fade
+            fade.duration = sheet.contents == nil ? 0.2 : 0.45
+            sheet.add(fade, forKey: "pochette")
+        }
+        Self.still { sheet.contents = image }
+    }
+
+    private static func found(_ cover: CGImage, _ size: CGSize) -> CGImage? {
+        made.first { $0.cover === cover && $0.size == size }?.image
+    }
+
+    private static func render(_ cover: CGImage, _ size: CGSize) async -> CGImage? {
+        guard let image = await Task.detached(priority: .userInitiated, operation: { Stretched.draw(cover, size: size) }).value else { return nil }
+        if found(cover, size) == nil { made.append((cover, size, image)) }
+        if made.count > 4 { made.removeFirst() }
+        return image
+    }
+
+    /// Une pochette vient d'arriver : sa carte est dessinée avant même qu'on ouvre l'encoche.
+    static func prepare(_ cover: CGImage) {
+        guard let size = lastSize, found(cover, size) == nil else { return }
+        Task {
+            try? await Task.sleep(nanoseconds: 700_000_000)
+            _ = await render(cover, size)
+        }
     }
 }

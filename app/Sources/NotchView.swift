@@ -12,7 +12,14 @@ struct NotchShape: Shape {
         set { top = newValue.first; bottom = newValue.second }
     }
 
+    /// Une encoche trop basse pour ses deux arrondis les réduit ensemble.
+    static func fit(top: CGFloat, bottom: CGFloat, height: CGFloat) -> CGFloat {
+        top + bottom > height && height > 0 ? height / (top + bottom) : 1
+    }
+
     func path(in rect: CGRect) -> Path {
+        let fit = Self.fit(top: self.top, bottom: self.bottom, height: rect.height)
+        let top = self.top * fit, bottom = self.bottom * fit
         var path = Path()
         path.move(to: CGPoint(x: rect.minX, y: rect.minY))
         path.addQuadCurve(to: CGPoint(x: rect.minX + top, y: rect.minY + top),
@@ -33,6 +40,25 @@ struct NotchShape: Shape {
 
 private let secondary = Color.white.opacity(0.6)
 
+/// Les couleurs du contour lumineux.
+private enum Tone {
+    static let green = RGB(r: 0.20, g: 0.84, b: 0.36)
+    static let orange = RGB(r: 1, g: 0.62, b: 0.10)
+    static let red = RGB(r: 1, g: 0.27, b: 0.23)
+    static let white = RGB(r: 0.88, g: 0.92, b: 1)
+    static let amber = RGB(r: 1, g: 0.72, b: 0.3)
+    static let rose = RGB(r: 1, g: 0.45, b: 0.4)
+
+    static func level(_ percent: Int, healthy: RGB) -> RGB {
+        percent <= 10 ? red : percent <= 20 ? orange : healthy
+    }
+}
+
+/// Le chiffre d'un casque : blanc, puis orange et rouge quand il se vide.
+private func earColor(_ percent: Int) -> Color {
+    percent <= 10 ? Color.red : percent <= 20 ? Color.orange : Color.white
+}
+
 /// Vert au chargeur ; orange puis rouge quand il faut le brancher.
 private func chargeColor(_ battery: BatteryState) -> Color {
     if battery.plugged { return Color.green }
@@ -49,8 +75,13 @@ struct NotchView: View {
     private var expanded: Bool { model.state == .open }
 
     private var shape: NotchShape {
-        if expanded { return NotchShape(top: 10, bottom: 24) }
-        return NotchShape(top: 6, bottom: model.banner == nil ? 10 : 16)
+        switch model.state {
+        case .open: return NotchShape(top: 10, bottom: 24)
+        // Évasée en haut : elle sort du bord de l'écran d'un seul geste, sans angle.
+        case .activity: return NotchShape(top: 12, bottom: model.banner == nil ? 14 : 18)
+        // Cachée derrière la vraie encoche.
+        case .closed: return NotchShape(top: 6, bottom: 10)
+        }
     }
 
     /// Une alerte (batterie, minuteur, rendez-vous) est affichée à côté de l'encoche fermée.
@@ -156,7 +187,7 @@ struct ActivityStrip: View {
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
     /// Le même écart au bord noir des deux côtés : chaque contenu est calé vers l'extérieur.
-    static let inset: CGFloat = 16
+    static let inset: CGFloat = 22
 
     /// L'activité en cours, ou celle qui est en train de rentrer dans l'encoche.
     private var shown: Activity? { model.activity ?? model.lastActivity }
@@ -172,6 +203,7 @@ struct ActivityStrip: View {
         case .level(let notice)?: return notice.kind.rawValue
         case .video?: return "video"
         case .charge?: return "charge"
+        case .sound?: return "sound"
         case .rung?: return "rung"
         case .event?: return "event"
         case .timer?: return "timer"
@@ -207,6 +239,8 @@ struct ActivityStrip: View {
             Image(systemName: chargeSymbol(battery))
                 .font(.system(size: 13, weight: .semibold))
                 .foregroundStyle(chargeColor(battery))
+        case .sound(let sound)?:
+            Image(systemName: sound.symbol).font(.system(size: 14, weight: .semibold))
         case .rung?:
             Image(systemName: "bell.fill").font(.system(size: 13, weight: .semibold))
                 .foregroundStyle(timerAmber)
@@ -249,6 +283,8 @@ struct ActivityStrip: View {
                 .foregroundStyle(battery.plugged ? Color.white : chargeColor(battery))
                 .contentTransition(.numericText())
                 .lineLimit(1).minimumScaleFactor(0.8)
+        case .sound(let sound)?:
+            SoundMark(sound: sound)
         case .rung?:
             Text(verbatim: "Fini").font(.system(size: 11, weight: .semibold)).foregroundStyle(timerAmber)
         case .event(let event)?:
@@ -275,6 +311,30 @@ struct ActivityStrip: View {
     }
 }
 
+/// À droite de l'annonce d'un casque : une coche, puis sa batterie dès qu'on la connaît.
+private struct SoundMark: View {
+    let sound: SoundOutput
+
+    var body: some View {
+        ZStack(alignment: .trailing) {
+            if let level = sound.charge?.level {
+                Text(verbatim: "\(level) %")
+                    .font(.system(size: 11, weight: .semibold)).monospacedDigit()
+                    .foregroundStyle(earColor(level))
+                    .contentTransition(.numericText())
+                    .lineLimit(1).minimumScaleFactor(0.8)
+                    .transition(.scale(scale: 0.6, anchor: .trailing).combined(with: .opacity))
+            } else {
+                Image(systemName: sound.link == .builtIn ? "speaker.wave.2.fill" : "checkmark")
+                    .font(.system(size: 12, weight: .bold))
+                    .foregroundStyle(sound.link == .builtIn ? Color.white : Color.green)
+                    .transition(.scale(scale: 0.6, anchor: .trailing).combined(with: .opacity))
+            }
+        }
+        .animation(.snappy(duration: 0.3), value: sound.charge?.level)
+    }
+}
+
 // MARK: Autour de l'encoche
 
 /// La lumière de la pochette, qui bat autour de l'encoche avec les graves.
@@ -292,46 +352,51 @@ struct Halo: View {
     }
 }
 
-/// Pendant une alerte : un fin contour autour de l'encoche. Sa partie vive fait d'abord le tour
-/// complet ; pour la batterie, elle redescend ensuite jusqu'à son niveau.
+/// Pendant une alerte : un néon autour de l'encoche. Sa partie vive fait d'abord le tour
+/// complet ; pour une batterie, elle redescend ensuite jusqu'à son niveau.
 struct AlertOutline: View {
     let alert: Activity
     let shape: NotchShape
     let shown: Bool
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
-    /// La partie vive, de 0 (rien) à 1 (le tour complet).
+    /// La partie vive, de 0 (rien) à 1 (le tour complet), et le temps mis à y aller.
     @LocalState private var lit: CGFloat = 0
+    @LocalState private var pace = 0.0
 
-    private var level: CGFloat {
-        guard case .charge(let battery) = alert else { return 1 }
-        return CGFloat(min(max(battery.percent, 0), 100)) / 100
+    /// La batterie dont parle l'alerte, s'il y en a une.
+    private var percent: Int? {
+        switch alert {
+        case .charge(let battery): return min(max(battery.percent, 0), 100)
+        case .sound(let sound): return sound.charge?.level
+        default: return nil
+        }
     }
 
-    private var color: Color {
+    private var level: CGFloat { percent.map { CGFloat($0) / 100 } ?? 1 }
+
+    private var color: RGB {
         switch alert {
-        case .charge(let battery): return chargeColor(battery)
-        case .rung: return timerAmber
-        default: return agendaRed
+        case .charge(let battery): return battery.plugged ? Tone.green : Tone.level(battery.percent, healthy: Tone.white)
+        case .sound: return Tone.level(percent ?? 100, healthy: Tone.green)
+        case .rung: return Tone.amber
+        default: return Tone.rose
         }
     }
 
     /// Change à chaque nouvelle alerte, pour rejouer le tour : chargeur, 20 %, 10 %, minuteur…
     private var number: Int {
         guard shown else { return 0 }
-        guard case .charge(let battery) = alert else { return color == timerAmber ? 5 : 6 }
+        guard case .charge(let battery) = alert else {
+            if case .sound = alert { return 7 }
+            return color == Tone.amber ? 5 : 6
+        }
         if battery.plugged { return 1 }
         if battery.percent <= 10 { return 2 }
         return battery.percent <= 20 ? 3 : 4
     }
 
     var body: some View {
-        let edge = NotchShape(top: shape.top, bottom: shape.bottom, closed: false)
-        let color = self.color
-        let style = StrokeStyle(lineWidth: 3, lineCap: .round)    // la moitié reste sous le noir
-        ZStack {
-            edge.stroke(color.opacity(0.35), style: style)
-            edge.trim(from: 0, to: lit).stroke(color, style: style)
-        }
+        NeonLayer(color: color, shape: shape, lit: lit, pace: pace)
         .animation(.easeOut(duration: shown ? 0.3 : 0.14)) { $0.opacity(shown ? 1 : 0) }
         .allowsHitTesting(false)
         .accessibilityHidden(true)
@@ -343,20 +408,20 @@ struct AlertOutline: View {
         guard shown else {
             // Il s'efface tel qu'il est, puis repart de zéro pour la fois suivante.
             try? await Task.sleep(nanoseconds: 300_000_000)
-            if !Task.isCancelled { lit = 0 }
+            if !Task.isCancelled { (pace, lit) = (0, 0) }
             return
         }
         if reduceMotion {
-            lit = level
+            (pace, lit) = (0, level)
             return
         }
-        lit = 0
+        (pace, lit) = (0, 0)
         try? await Task.sleep(nanoseconds: 150_000_000)     // l'encoche finit de s'ouvrir
         guard !Task.isCancelled else { return }
-        withAnimation(.easeInOut(duration: 0.65)) { lit = 1 }
+        (pace, lit) = (0.65, 1)
         try? await Task.sleep(nanoseconds: 900_000_000)
         guard !Task.isCancelled else { return }
-        withAnimation(.easeInOut(duration: 0.6)) { lit = level }
+        (pace, lit) = (0.7, level)
     }
 }
 
@@ -372,7 +437,7 @@ struct BannerStrip: View {
             case .song(let title, let artist):
                 song(title, artist).id(title + artist).transition(.opacity)
             case .note(let title, let detail):
-                song(title, detail).id(title + detail).transition(.opacity)
+                note(title, detail).id(title).transition(.opacity)
             case .video(let current, let duration):
                 video(current, duration).transition(.opacity)
             }
@@ -386,6 +451,19 @@ struct BannerStrip: View {
         HStack(spacing: 7) {
             Text(title).fontWeight(.semibold).layoutPriority(1)
             if !artist.isEmpty { Text(artist).foregroundStyle(secondary) }
+        }
+        .lineLimit(1)
+        .font(.system(size: 11.5))
+    }
+
+    /// Ici c'est le détail qui compte : un nom trop long lui laisse la place.
+    private func note(_ title: String, _ detail: String) -> some View {
+        HStack(spacing: 7) {
+            Text(title).fontWeight(.semibold).truncationMode(.tail)
+            if !detail.isEmpty {
+                Text(detail).foregroundStyle(secondary).monospacedDigit().fixedSize()
+                    .contentTransition(.numericText())
+            }
         }
         .lineLimit(1)
         .font(.system(size: 11.5))
@@ -427,7 +505,7 @@ struct OpenPanel: View {
     /// Qui prend quelle largeur : les cartes gardées se partagent tout le panneau.
     private var plan: PanelLayout {
         PanelLayout.make(width: model.geometry.openedSize.width - 2 * Self.margin,
-                         music: model.showMusic, middle: model.mirrorOn || model.timerOpen || model.showFiles,
+                         music: model.showMusic, middle: model.mirrorOn || model.timerOpen || model.clipsOpen || model.showFiles,
                          agenda: model.showAgenda, mirror: model.showMirror)
     }
 
@@ -450,6 +528,11 @@ struct OpenPanel: View {
                         .frame(width: plan.middle)
                         .modifier(Reveal(order: 2))
                         .transition(.opacity.combined(with: .scale(scale: 0.94)))
+                } else if model.clipsOpen {
+                    ClipsCard(model: model)
+                        .frame(width: plan.middle)
+                        .modifier(Reveal(order: 2))
+                        .transition(.opacity.combined(with: .scale(scale: 0.94)))
                 } else if model.showFiles {
                     FilesCard(model: model, thumbnails: model.thumbnails, roomy: plan.middle >= 400)
                         .frame(width: plan.middle)
@@ -467,9 +550,16 @@ struct OpenPanel: View {
             .frame(height: NotchGeometry.openArea.height - 22)
             .animation(Springs.content, value: model.mirrorOn)
             .animation(Springs.content, value: model.timerOpen)
+            .animation(Springs.content, value: model.clipsOpen)
         }
         .padding(.horizontal, Self.margin)
         .padding(.bottom, 14)
+    }
+
+    /// Le casque connecté et sa batterie, quand on les connaît.
+    private var earphones: (symbol: String, level: Int, help: String)? {
+        guard model.showSound, let ear = model.earphones, let charge = ear.charge, let level = charge.level else { return nil }
+        return (ear.symbol, level, "\(ear.name) : \(charge.full)")
     }
 
     /// Tout est désactivé : autant le dire, et mener aux réglages.
@@ -485,10 +575,25 @@ struct OpenPanel: View {
     private var header: some View {
         let side = max(0, (model.geometry.openedSize.width - model.geometry.notch.width) / 2 - 30)
         return HStack(spacing: 0) {
-            Text(Date(), format: .dateTime.weekday(.wide).day().month(.wide))
-                .font(.system(size: 12, weight: .semibold))
-                .lineLimit(1)
-                .frame(width: side, alignment: .leading)
+            HStack(spacing: 11) {
+                // La date se raccourcit pour laisser une place à la batterie du casque.
+                Text(Date(), format: earphones == nil ? .dateTime.weekday(.wide).day().month(.wide)
+                     : .dateTime.weekday(.abbreviated).day().month(.abbreviated))
+                    .font(.system(size: 12, weight: .semibold))
+                if let ear = earphones {
+                    HStack(spacing: 4) {
+                        Image(systemName: ear.symbol).font(.system(size: 13, weight: .medium))
+                        Text(verbatim: "\(ear.level) %").monospacedDigit().contentTransition(.numericText())
+                    }
+                    .font(.system(size: 12, weight: .medium))
+                    .foregroundStyle(earColor(ear.level))
+                    .help(ear.help)
+                    .accessibilityElement(children: .ignore)
+                    .accessibilityLabel(ear.help)
+                }
+            }
+            .lineLimit(1)
+            .frame(width: side, alignment: .leading)
             Spacer(minLength: 0)
             HStack(spacing: 10) {
                 if model.showBattery, let battery = model.battery {
@@ -507,6 +612,15 @@ struct OpenPanel: View {
                 }
                 .buttonStyle(LivelyButtonStyle(grow: 1.2))
                 .help(model.awake ? "Fin de la pause café : l'écran peut s'éteindre" : "Pause café : garder l'écran allumé")
+                if model.showClips {
+                    Button { model.clipsOpen.toggle() } label: {
+                        Image(systemName: model.clipsOpen ? "doc.on.clipboard.fill" : "doc.on.clipboard")
+                            .font(.system(size: 12, weight: .semibold))
+                            .contentTransition(.symbolEffect(.replace))
+                    }
+                    .buttonStyle(LivelyButtonStyle(grow: 1.2))
+                    .help(model.clipsOpen ? "Fermer les copies récentes" : "Copies récentes")
+                }
                 if model.showTimer {
                     Button { model.timerOpen.toggle() } label: {
                         Image(systemName: "timer").font(.system(size: 13, weight: .semibold))
@@ -618,12 +732,81 @@ struct MusicCard: View {
 
     var body: some View {
         Group {
-            if wide { large } else { compact }
+            if model.coverFull, model.track != nil, model.cover != nil {
+                full.transition(.opacity)
+            } else {
+                Group {
+                    if wide { large } else { compact }
+                }
+                .card(tint: model.track == nil ? nil : model.tint)
+                .transition(.opacity)
+            }
         }
         .animation(.easeOut(duration: 0.25), value: model.playback == nil)
-        .card(tint: model.track == nil ? nil : model.tint)
+        .animation(.easeInOut(duration: 0.35), value: model.coverFull)
         // La lumière de la pochette ne déborde pas sur le noir du panneau.
         .clipShape(RoundedRectangle(cornerRadius: 14, style: .continuous))
+    }
+
+    /// La pochette entière, ses couleurs prolongées sur toute la carte.
+    private var full: some View {
+        GeometryReader { space in
+            let side = space.size.height, column = wide ? max(150, space.size.width - side) : space.size.width
+            ZStack(alignment: .topTrailing) {
+                StretchLayer(image: model.coverSheet)
+                // Le texte reste lisible, même sur une pochette blanche. En large, la pochette garde ses vraies couleurs.
+                if wide {
+                    LinearGradient(stops: [.init(color: .black.opacity(0.5), location: 0),
+                                           .init(color: .black.opacity(0.42), location: max(0, (column - 130) / space.size.width)),
+                                           .init(color: .black.opacity(0.2), location: max(0, (column - 40) / space.size.width)),
+                                           .init(color: .black.opacity(0), location: min(1, (column + 25) / space.size.width))],
+                                   startPoint: .leading, endPoint: .trailing)
+                } else {
+                    LinearGradient(stops: [.init(color: .black.opacity(0.1), location: 0), .init(color: .black.opacity(0.15), location: 0.3),
+                                           .init(color: .black.opacity(0.58), location: 0.6), .init(color: .black.opacity(0.84), location: 1)],
+                                   startPoint: .top, endPoint: .bottom)
+                }
+                words(roomy: column > 330)
+                    .padding(.leading, 14).padding(.trailing, wide ? 12 : 14).padding(.vertical, 11)
+                    .frame(width: column, height: side)
+                    .frame(maxWidth: .infinity, alignment: .leading)
+                RoundButton(symbol: "arrow.up.left.and.arrow.down.right", help: "Écran d'ambiance", size: 22) { model.openAmbient() }
+                    .background(Circle().fill(Color.black.opacity(0.35)))
+                    .padding(9)
+            }
+        }
+        .overlay(RoundedRectangle(cornerRadius: 14, style: .continuous).strokeBorder(Color.white.opacity(0.12), lineWidth: 0.75))
+        .animation(.easeInOut(duration: 0.3), value: model.track?.title)
+    }
+
+    private func words(roomy: Bool) -> some View {
+        VStack(alignment: .leading, spacing: 0) {
+            if !wide { Spacer(minLength: 22) }
+            Text(model.track?.title ?? "")
+                .font(.system(size: wide ? 18 : 13, weight: .bold)).lineLimit(2)
+                .minimumScaleFactor(0.8)
+                .contentTransition(.opacity)
+                .layoutPriority(1)
+            Text(wide ? details : subtitle)
+                .font(.system(size: wide ? 12 : 10.5, weight: .medium)).foregroundStyle(Color.white.opacity(0.82)).lineLimit(1)
+                .contentTransition(.opacity)
+                .padding(.top, 1)
+            if wide { Spacer(minLength: 2) }
+            if let playback = model.playback {
+                SeekBar(model: model, playback: playback, clear: true).padding(.top, 3).transition(.opacity)
+            }
+            HStack(spacing: 10) {
+                VStack(alignment: wide ? .leading : .center, spacing: 2) { controls }
+                if wide {
+                    if roomy && model.controlsAllowed { LoudnessBar(model: model).padding(.leading, 8) }
+                    Spacer(minLength: 0)
+                    if model.controlsAllowed { spectrum(height: 22, tint: model.tint.lighter(0.45)) }
+                }
+            }
+            .frame(maxWidth: .infinity)
+            .padding(.top, 5)
+        }
+        .shadow(color: .black.opacity(0.45), radius: 4, y: 1)
     }
 
     private var large: some View {
@@ -658,8 +841,8 @@ struct MusicCard: View {
         }
     }
 
-    private func spectrum(height: CGFloat) -> some View {
-        Equalizer(meter: model.meter, style: model.spectrumStyle, tint: model.tint,
+    private func spectrum(height: CGFloat, tint: RGB? = nil) -> some View {
+        Equalizer(meter: model.meter, style: model.spectrumStyle, tint: tint ?? model.tint,
                   moving: model.track?.playing == true, height: height, large: true)
             .contentShape(Rectangle())
             .onTapGesture { model.spectrumStyle = model.spectrumStyle.next }
@@ -705,6 +888,20 @@ struct MusicCard: View {
                             help: "Lecture ou pause", size: 36,
                             tint: model.track == nil ? nil : model.tint) { model.press(.playPause) }
                 RoundButton(symbol: "forward.fill", help: "Suivant") { model.press(.next) }
+                if wide, let mixed = model.shuffled {
+                    Button { model.toggleShuffle() } label: {
+                        Image(systemName: "shuffle").font(.system(size: 12, weight: .bold))
+                            .foregroundStyle(mixed ? Color(model.tint.lighter(0.45)) : Color.white.opacity(0.6))
+                            .frame(width: 26, height: 26)
+                            .overlay(alignment: .bottom) {
+                                Circle().fill(Color(model.tint.lighter(0.45))).frame(width: 4, height: 4).opacity(mixed ? 1 : 0)
+                            }
+                            .contentShape(Rectangle())
+                    }
+                    .buttonStyle(LivelyButtonStyle(grow: 1.15))
+                    .help(mixed ? "Lecture aléatoire activée" : "Lecture aléatoire")
+                    .transition(.opacity)
+                }
             }
         } else {
             PillButton(title: "Autoriser les boutons", symbol: "lock.shield") {
@@ -731,6 +928,8 @@ struct MusicCard: View {
 struct SeekBar: View {
     @ObservedObject var model: NotchModel
     let playback: Playback
+    /// Posée sur une image : les temps en blanc.
+    var clear = false
     @LocalState private var held: Double? = nil     // la part tenue sous la souris
     @LocalState private var hovering = false
 
@@ -751,7 +950,7 @@ struct SeekBar: View {
         }
         .font(.system(size: 9, weight: .medium).monospacedDigit())
         .lineLimit(1).minimumScaleFactor(0.7)
-        .foregroundStyle(secondary)
+        .foregroundStyle(clear ? Color.white.opacity(0.85) : secondary)
     }
 
     /// Entre deux lectures, la ligne avance sans à-coups ; tenue, elle suit la souris.
@@ -779,6 +978,122 @@ struct SeekBar: View {
                 held = nil
                 model.seeking = false
             }
+    }
+}
+
+/// Le volume du Mac, à glisser.
+private struct LoudnessBar: View {
+    @ObservedObject var model: NotchModel
+    @LocalState private var held = false
+    @LocalState private var hovering = false
+
+    var body: some View {
+        let thick: CGFloat = held || hovering ? 7 : 5
+        HStack(spacing: 7) {
+            Image(systemName: LevelNotice(kind: .volume, value: model.loudness).symbol)
+                .font(.system(size: 11, weight: .semibold))
+                .contentTransition(.symbolEffect(.replace))
+                .frame(width: 18, alignment: .trailing)
+            GeometryReader { space in
+                ProgressLine(fraction: model.loudness, color: Color.white.opacity(0.95))
+                    .frame(height: thick)
+                    .animation(held ? nil : .easeOut(duration: 0.12), value: model.loudness)
+                    .frame(maxHeight: .infinity)
+                    .contentShape(Rectangle())
+                    .gesture(DragGesture(minimumDistance: 0)
+                        .onChanged { value in
+                            held = true
+                            model.seeking = true      // l'encoche reste ouverte
+                            model.setLoudness(Double(value.location.x / max(1, space.size.width)))
+                        }
+                        .onEnded { _ in held = false; model.seeking = false })
+            }
+            .frame(width: 84, height: 18)
+        }
+        .animation(.easeOut(duration: 0.15), value: thick)
+        .onHover { hovering = $0 }
+        .help("Volume du Mac")
+        .accessibilityElement()
+        .accessibilityLabel("Volume")
+        .accessibilityValue("\(Int((model.loudness * 100).rounded())) %")
+        .accessibilityAdjustableAction { way in model.setLoudness(model.loudness + (way == .increment ? 0.06 : -0.06)) }
+    }
+}
+
+/// Les dernières copies : un clic les remet dans le presse-papiers.
+struct ClipsCard: View {
+    @ObservedObject var model: NotchModel
+
+    var body: some View {
+        VStack(spacing: 6) {
+            HStack {
+                Text("Copies récentes").font(.system(size: 12, weight: .semibold)).foregroundStyle(secondary)
+                Spacer(minLength: 0)
+                if !model.clips.isEmpty { PillButton(title: "Vider", symbol: "trash") { model.clipboard.clear() } }
+            }
+            .frame(height: 24)
+            if model.clips.isEmpty {
+                VStack(spacing: 6) {
+                    Image(systemName: "doc.on.clipboard").font(.system(size: 20))
+                    Text("Copie quelque chose, tu le retrouveras ici").font(.system(size: 11, weight: .medium))
+                        .multilineTextAlignment(.center)
+                }
+                .foregroundStyle(secondary)
+                .frame(maxWidth: .infinity, maxHeight: .infinity)
+            } else {
+                ScrollView(.vertical, showsIndicators: false) {
+                    VStack(spacing: 4) {
+                        ForEach(model.clips) { item in ClipRow(model: model, item: item) }
+                    }
+                    .animation(Springs.content, value: model.clips.map(\.id))
+                }
+                .clipShape(RoundedRectangle(cornerRadius: 9, style: .continuous))
+            }
+        }
+        .card(edge: false)
+    }
+}
+
+private struct ClipRow: View {
+    @ObservedObject var model: NotchModel
+    let item: ClipItem
+    @LocalState private var hovering = false
+
+    var body: some View {
+        let done = model.clipped == item.id
+        Button { model.copyAgain(item) } label: {
+            HStack(spacing: 8) {
+                art.frame(width: 20, height: 20)
+                Text(verbatim: item.title).font(.system(size: 11.5, weight: .medium)).lineLimit(1).truncationMode(.tail)
+                Spacer(minLength: 0)
+                // Sa place n'est prise que quand il sert : le texte a toute la largeur.
+                if done || hovering {
+                    Image(systemName: done ? "checkmark" : "doc.on.doc")
+                        .font(.system(size: 10.5, weight: .bold))
+                        .foregroundStyle(done ? Color.green : secondary)
+                        .contentTransition(.symbolEffect(.replace))
+                }
+            }
+            .padding(.horizontal, 8)
+            .frame(height: 30)
+            .background(RoundedRectangle(cornerRadius: 9, style: .continuous).fill(Color.white.opacity(hovering ? 0.18 : 0.10)))
+            .contentShape(Rectangle())
+        }
+        .buttonStyle(LivelyButtonStyle(grow: 1.01))
+        .onHover { hovering = $0 }
+        .help("Copier à nouveau")
+        .transition(.opacity)
+    }
+
+    @ViewBuilder private var art: some View {
+        if let color = item.color {
+            Circle().fill(Color(color)).overlay(Circle().strokeBorder(Color.white.opacity(0.4), lineWidth: 1)).padding(2)
+        } else if case .image(let image, _) = item.content {
+            Image(nsImage: image).resizable().scaledToFill().frame(width: 20, height: 20)
+                .clipShape(RoundedRectangle(cornerRadius: 4, style: .continuous))
+        } else {
+            Image(systemName: item.symbol).font(.system(size: 11, weight: .semibold)).foregroundStyle(secondary)
+        }
     }
 }
 

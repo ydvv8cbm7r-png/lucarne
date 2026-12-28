@@ -120,6 +120,7 @@ struct SettingsView: View {
             row("calendar", .red, "Rendez-vous", "Le prochain dans les 48 heures", $model.showAgenda, .agenda)
             row("camera.fill", .green, "Miroir", "La caméra, avant une visio", $model.showMirror, .mirror)
             row("timer", .orange, "Minuteur", "De 5 à 50 minutes", $model.showTimer, .timer)
+            row("doc.on.clipboard.fill", .teal, "Copies récentes", "Tes 12 dernières, gardées en mémoire seulement", $model.showClips, .clips)
         }
     }
 
@@ -158,6 +159,7 @@ struct SettingsView: View {
                     }
                 }
                 .padding(10)
+                SwitchRow(symbol: "photo.fill", color: .pink, title: "Pochette en grand", note: "Entière, ses couleurs prolongées sur la carte", isOn: $model.coverFull)
             }
             RowGroup("Spectre du son") {
                 HStack(spacing: 8) {
@@ -272,6 +274,9 @@ struct SettingsView: View {
                 .controlSize(.small)
             }
         }
+        RowGroup("Quand rien ne joue") {
+            row("mountain.2.fill", .indigo, "Un paysage à l'heure qu'il est", "Aube, plein jour, couchant, nuit et vraie lune", $model.ambientSky, .ambient)
+        }
         RowGroup("L'heure") {
             row("paintpalette.fill", .purple, "Aux couleurs de la pochette", "L'heure et la date, toujours lisibles", $model.ambientInk, .ambient)
         }
@@ -314,6 +319,7 @@ struct SettingsView: View {
             if model.showAgenda {
                 row("bell.fill", .red, "Avant un rendez-vous", "Cinq minutes avant le début", $model.remind, .reminder)
             }
+            row("airpods", .gray, "Casque et enceintes", "Quand ils se connectent, avec leur batterie", $model.showSound, .sound)
             row("speaker.wave.2.fill", .blue, "Volume, lumière et vidéo",
                 model.rebordRunning ? "Avec les réglages de Rebord, qui est ouvert" : "La lumière et la vidéo demandent Rebord",
                 $model.showLevels, .levels)

@@ -4,13 +4,14 @@ permissions: {contents: read}
 jobs:
   sonde:
     runs-on: macos-26-intel
-    timeout-minutes: 8
+    timeout-minutes: 12
     steps:
       - uses: actions/checkout@v4
       - shell: bash
         run: |
-          swiftc ae.swift -o ae
+          (cd app && bash test.sh 2>&1 | grep -E "error|CHEC|atterie|rapport|annonce" )
           bash app/build.sh 2>&1 | grep -E "error|Compil"
-          mkdir -p out; swiftc probe.swift -o probe; ./probe
-          LUCARNE_IMAGES=1 LUCARNE_VIE="$PWD/out" app/build/Lucarne.app/Contents/MacOS/Lucarne
-          for f in out/*-000.jpg; do sips -Z 700 "$f" >/dev/null; for e in a b; do echo "IMAGE $(basename $f .jpg)$e"; base64 -i $f | fold -w 200; echo FIN; done; done
+          echo "SONDE accessoires"; pmset -g accps
+          mkdir -p out
+          LUCARNE_NEON="$PWD/out" app/build/Lucarne.app/Contents/MacOS/Lucarne
+          for f in out/*.png; do echo "IMAGE $(basename $f .png)"; base64 -i $f | fold -w 200; echo FIN; done

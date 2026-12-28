@@ -27,6 +27,52 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMe
         model: model, updater: updater, state: state, meter: previewMeter))
     private lazy var ambient = AmbientController(model: model)
     private var testStep = 0
+    private var comparing = false
+
+    /// Un glissement de volume sur l'écran d'ambiance : au repos, comme avant la 0.11.2, puis comme maintenant.
+    private func compareSlides() async {
+        try? await Task.sleep(nanoseconds: 2_500_000_000)
+        for turn in 1...1 {
+            _ = await slide("au repos", turn, volume: false)
+            model.rough = true
+            ambient.state.follow(everything: model)
+            _ = await slide("avant", turn, volume: true)
+            model.rough = false
+            ambient.state.follow(model)
+            // L'ancien affichage finit de s'effacer avant la mesure suivante.
+            try? await Task.sleep(nanoseconds: 3_000_000_000)
+            let shown = await slide("maintenant", turn, volume: true)
+            check("un glissement de volume ne noie pas l'écran d'ambiance", shown.placed <= shown.spent * 32 + 2)
+            check("il ne rallume pas les boutons", !ambient.state.controls)
+            try? await Task.sleep(nanoseconds: 300_000_000)
+            check("le dernier volume est affiché", ambient.gauge.notice == LevelNotice(kind: .volume, value: 0.99) && model.level == nil)
+            if turn == 1 { photographAll("53-ambiance-volume") }
+            try? await Task.sleep(nanoseconds: 2_200_000_000)
+        }
+    }
+
+    private func slide(_ name: String, _ turn: Int, volume: Bool) async -> (placed: Double, spent: Double) {
+        let before = model.placed, frames = ambient.backdrop?.frames ?? 0
+        let began = ProcessInfo.processInfo.systemUptime
+        var worst = 0.0, last = began, k = 0
+        while last - began < 2.5 {
+            if volume {
+                let value = Double(k % 98) / 100
+                DistributedNotificationCenter.default().postNotificationName(LevelNotice.name, object: nil,
+                    userInfo: ["kind": "volume", "value": value], deliverImmediately: true)
+                model.showLevel(LevelNotice(kind: .volume, value: value))
+                ambient.rehearsePointer()
+            }
+            k += 1
+            try? await Task.sleep(nanoseconds: 8_000_000)
+            let now = ProcessInfo.processInfo.systemUptime
+            worst = max(worst, now - last); last = now
+        }
+        let spent = last - began, placed = Double(model.placed - before)
+        if volume { model.showLevel(LevelNotice(kind: .volume, value: 0.99)) }
+        print("SONDE mesure glissement \(turn), \(name) : \(Int(Double((ambient.backdrop?.frames ?? 0) - frames) / spent)) images/s, pire attente \(Int(worst * 1000)) ms, \(Int(placed)) affichages")
+        return (placed, spent)
+    }
     private var testStarted = 0.0
     private var failures = 0
     private var patience = 24
@@ -78,6 +124,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMe
             self?.item.button?.toolTip = version.map { "Lucarne : la version \($0) est prête" }
         }
         if let folder = ProcessInfo.processInfo.environment["LUCARNE_VIE"] { renderCovers(URL(fileURLWithPath: folder)); return }
+        if let folder = ProcessInfo.processInfo.environment["LUCARNE_NEON"] { showNeon(folder); return }
         notch.place()
         model.start()
 
@@ -206,6 +253,36 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMe
     }
 
     /// Essai : dessine chaque pochette d'un dossier à plusieurs instants, puis quitte.
+    private func showNeon(_ folder: String) {
+        guard let screen = NSScreen.main else { exit(1) }
+        LayerView.finer = 2
+        previewMeter.screen = { NSScreen.main }
+        previewMeter.run("aperçu", listen: false)
+        let sheet = NSWindow(contentRect: screen.frame, styleMask: .borderless, backing: .buffered, defer: false)
+        sheet.level = .screenSaver
+        sheet.contentView = NSHostingView(rootView: NeonBench(meter: previewMeter))
+        sheet.setFrame(screen.frame, display: true)
+        sheet.orderFrontRegardless()
+        window = sheet
+        Task {
+            // Pendant le tour du contour, puis quand il est revenu à son niveau.
+            for (name, pause) in [("tour", 0.55), ("plein", 0.45), ("niveau", 1.6), ("plus-tard", 0.4)] {
+                try? await Task.sleep(for: .seconds(pause))
+                let camera = Process()
+                camera.executableURL = URL(fileURLWithPath: "/usr/sbin/screencapture")
+                camera.arguments = ["-x", folder + "/neon-" + name + ".png"]
+                try? camera.run()
+                try? await Task.sleep(for: .seconds(0.05))
+                if name == "niveau" || name == "plus-tard" { camera.waitUntilExit() }
+            }
+            let began = Date(), report = await AccessoryReader.profile()
+            print("SONDE rapport Bluetooth : \(report?.count ?? -1) octets en \(Int(Date().timeIntervalSince(began) * 1000)) ms, voie rapide \(AccessoryReader.hasQuickWay)")
+            if let report = report, let text = String(data: report, encoding: .utf8) { print("SONDE rapport \(text.filter { !$0.isNewline }.prefix(900))") }
+            try? await Task.sleep(for: .seconds(1))
+            exit(0)
+        }
+    }
+
     private func renderCovers(_ folder: URL) {
         let backdrop = BackdropView(frame: NSRect(x: 0, y: 0, width: 1470, height: 956))
         func save(_ image: CGImage, _ name: String) {
@@ -413,6 +490,29 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMe
     }
 
     /// Des rendez-vous inventés : les Mac de GitHub n'ont pas d'agenda.
+    private func tryClips(_ text: String, secret: Bool = false) {
+        let board = NSPasteboard.general
+        board.clearContents()
+        board.setString(text, forType: .string)
+        if secret { board.setString("", forType: NSPasteboard.PasteboardType("org.nspasteboard.ConcealedType")) }
+    }
+
+    /// Le paysage à six moments, sur une planche.
+    private func savePalette() {
+        guard let folder = ProcessInfo.processInfo.environment["LUCARNE_APERCUS"] else { return }
+        let hours: [(Double, Int, Double)] = [(8.4, 361, 0.6), (13, 361, 0.6), (17.6, 361, 0.6), (2, 361, 0.12), (6.2, 172, 0.5), (22.6, 172, 0.5)]
+        let sheet = NSImage(size: NSSize(width: 1200, height: 1125), flipped: false) { _ in
+            for (index, one) in hours.enumerated() {
+                let art = AmbientArt.draw(1024) { SkyPainter(SkyMoment(hour: one.0, day: one.1, moon: one.2)).paint($0, side: 1024) }
+                guard let picture = art?.image else { continue }
+                NSGraphicsContext.current?.cgContext.draw(picture, in: CGRect(x: Double(index % 2) * 600, y: 750 - Double(index / 2) * 375, width: 600, height: 375).insetBy(dx: 2, dy: 2))
+            }
+            return true
+        }
+        guard let data = sheet.tiffRepresentation.flatMap({ NSBitmapImageRep(data: $0) })?.representation(using: .png, properties: [:]) else { return }
+        try? data.write(to: URL(fileURLWithPath: folder + "/65-ciels.png"))
+    }
+
     private func sampleEvents() -> [NextEvent] {
         let now = Date()
         func event(_ title: String, in minutes: Double) -> NextEvent {
@@ -659,6 +759,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMe
                            "play.fill", "pause.fill", "forward.fill", "lock.shield", "bolt.fill",
                            "battery.100", "battery.75", "battery.50", "battery.25", "tray.and.arrow.down",
                            "square.and.arrow.up", "trash", "doc.fill", "xmark.circle.fill", "camera.fill",
+                           "doc.on.clipboard", "doc.on.clipboard.fill", "doc.on.doc", "link", "text.alignleft", "photo", "shuffle", "checkmark", "mountain.2.fill",
+                           "airpods", "airpodspro", "airpodsmax", "beats.headphones", "homepod.fill", "headphones", "laptopcomputer", "airplayaudio", "tv", "hifispeaker.fill",
                            "calendar", "speaker.slash.fill", "speaker.wave.1.fill", "speaker.wave.2.fill",
                            "speaker.wave.3.fill", "sun.max.fill", "keyboard", "goforward", "gobackward",
                            "arrow.clockwise", "doc.text", "timer", "bell.fill", "plus", "xmark", "video.fill",
@@ -903,7 +1005,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMe
             model.clearShelf()
             model.add([sample] + extraSamples())
             model.coverStyle = .turntable; model.spectrumStyle = .bars
-            if let cover = ArtworkLoader.Found(testCover()) { model.rememberCover(cover, for: longSong) }
+            if let cover = ArtworkLoader.Found(balloonCover()) { model.rememberCover(cover, for: longSong) }
             post(NowPlaying.musicNotice, ["Player State": "Playing", "Name": longSong.title,
                                           "Artist": longSong.artist, "Album": longSong.album])
             model.showFiles = false; model.showAgenda = false; model.showMirror = false
@@ -921,6 +1023,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMe
         case 62: break
         case 63:
             snapshot(notch.content, "22-musique-agenda", scale: 2)
+            photograph("56-pochette-et-agenda", size: model.geometry.openedSize)
+            model.coverFull = false
             model.mirrorOn = true
         case 64: break
         case 65:
@@ -950,10 +1054,12 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMe
         case 76: break
         case 77:
             snapshot(notch.content, "29-rien", scale: 2)
+            model.coverFull = true
             model.showMusic = true; model.showFiles = true
         case 78: break
         case 79:
             snapshot(notch.content, "30-musique-fichiers", scale: 2)
+            photograph("57-pochette-et-fichiers", size: model.geometry.openedSize)
             model.showAgenda = true; model.showMirror = true
             model.rehearseAgenda(nil)
             model.setOpen(false)
@@ -1118,8 +1224,13 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMe
             check("en plus grand, sans relancer l'animation", ambient.lively && (ambient.backdrop?.shows ?? 0) == showsBefore + 1,
                   "(\((ambient.backdrop?.shows ?? 0) - showsBefore) affichage)")
             photographAll("46-ambiance-encadree")
+            model.ambientStyle = .stretched
+            ambient.state.controls = false
+            comparing = true
+            Task { await compareSlides(); comparing = false }
+        case 127:
+            if comparing { testStep -= 1; break }
             model.ambientStyle = .colors
-        case 127: break
         case 128:
             // La vidéo d'un album : on en fabrique une, verte, et on la range.
             Task {
@@ -1193,6 +1304,78 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMe
             model.rehearseSleep(false)
             check("l'écran se rallume : les barres repartent", model.meter.clock.running)
             model.saving = .auto
+            // Un casque se connecte.
+            model.soundMoved(SoundOutput(name: "AirPods Pro de Timéo", link: .bluetooth))
+        case 183: break
+        case 184:
+            check("casque annoncé", model.activity == .sound(SoundOutput(name: "AirPods Pro de Timéo", link: .bluetooth))
+                  && model.banner == .note(title: "AirPods Pro de Timéo", detail: "Connecté"))
+            photographAll("60-casque")
+            // macOS apprend sa batterie : l'annonce se complète.
+            let pods = SoundOutput(name: "AirPods Pro de Timéo", link: .bluetooth), charge = AccessoryCharge(left: 85, right: 88, box: 60)
+            model.charged(pods, charge)
+            check("casque : sa batterie s'affiche", model.activity == .sound(SoundOutput(name: pods.name, link: .bluetooth, charge: charge))
+                  && model.banner == .note(title: pods.name, detail: "Boîtier 60 %") && model.earphones?.charge?.level == 85)
+            // Les copies récentes, avec un vrai presse-papiers.
+            model.showClips = true
+            check("copies récentes : la surveillance tourne", model.clipboard.running)
+            tryClips("https://www.apple.com/fr/")
+        case 185: model.clipboard.look(); tryClips("#1E90FF")
+        case 186: model.clipboard.look(); tryClips("mot-de-passe", secret: true)
+        case 187:
+            photographAll("66-casque-batterie")
+            model.clipboard.look()
+            check("copies : le mot de passe est ignoré", model.clips.map(\.title) == ["#1E90FF", "https://www.apple.com/fr/"], "\(model.clips.map(\.title))")
+            let board = NSPasteboard.general
+            board.clearContents()
+            let small = NSImage(size: NSSize(width: 120, height: 80), flipped: false) { NSColor.systemPink.setFill(); $0.fill(); return true }
+            if let data = small.tiffRepresentation { board.setData(data, forType: .tiff) }
+        case 188:
+            model.clipboard.look()
+            check("copies : une image", model.clips.first?.symbol == "photo")
+            tryClips("On se retrouve à 19 h devant la gare, je prends les billets et tu ramènes le dessert ?")
+        case 189:
+            model.clipboard.look()
+            model.setOpen(true)
+            model.clipsOpen = true
+        case 190: break
+        case 191:
+            photographAll("61-copies")
+            if let link = model.clips.last {
+                model.copyAgain(link)
+                check("copier à nouveau", NSPasteboard.general.string(forType: .string) == "https://www.apple.com/fr/" && model.clips.first?.id == link.id)
+            }
+        case 192:
+            model.clipboard.look()
+            check("copier à nouveau ne double pas", model.clips.count == 4, "(\(model.clips.count))")
+            model.showClips = false
+            check("copies éteintes : tout est oublié", model.clips.isEmpty && !model.clipboard.running && !model.clipsOpen)
+            // La carte de la musique au large : volume et lecture aléatoire.
+            model.showFiles = false; model.showAgenda = false; model.showMirror = false
+            model.showPlayback(Playback(position: 42, duration: 215, read: Date().timeIntervalSinceReferenceDate, playing: true), shuffled: true)
+            model.setLoudness(0.45)
+        case 193: break
+        case 194:
+            photographAll("62-musique-volume")
+            model.soundMoved(SoundOutput(name: "Haut-parleurs", link: .builtIn))
+            check("casque parti : plus de batterie dans l'encoche", model.earphones == nil)
+            model.showFiles = true; model.showAgenda = true; model.showMirror = true
+            notch.dismiss()
+            post(NowPlaying.musicNotice, ["Player State": "Stopped"])
+        case 195:
+            ambient.pretend = SkyMoment(hour: 23.5, day: 361, moon: 0.62)
+            ambient.open()
+        case 196, 197, 198: if !ambient.skyShown, patience > 0 { patience -= 1; testStep -= 1 }
+        case 199, 200: break
+        case 201:
+            check("paysage de nuit", ambient.backdrop?.ready != true || ambient.skyShown)
+            photographAll("63-ciel-nuit")
+            ambient.pretend = SkyMoment(hour: 16.7, day: 361, moon: 0.62)
+        case 202, 203, 204, 205: break
+        case 206:
+            photographAll("64-ciel-couchant")
+            ambient.close()
+            savePalette()
         default:
             model.clearShelf()
             try? FileManager.default.removeItem(at: sample)
